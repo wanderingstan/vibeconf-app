@@ -937,6 +937,9 @@ body[data-menu-open] .bot-hero { -webkit-app-region: no-drag; }
 .link-providers .reach-sep { width: 1px; height: 14px; margin: 0 3px; background: var(--on-art); opacity: 0.6; }
 .link-provider.answers { width: auto; padding: 0 8px 0 4px; border-radius: 11px; gap: 4px; }
 .link-provider.answers .reach-label { font-size: 10.5px; font-weight: 700; color: var(--ink); white-space: nowrap; }
+/* Signed out under the bot (#964): it can't answer until it signs in again. */
+.link-provider.answers.broken .reach-label { color: var(--pink-deep); }
+.link-provider.answers.broken .conn-logo { opacity: 0.5; }
 
 /* The art layer — fills the banner and is the only thing that clips.
    container-type lets the face size itself as a fraction of the banner (cqmin)

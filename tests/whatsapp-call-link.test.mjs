@@ -67,7 +67,7 @@ test('joining needs the bot signed in to WhatsApp, and a link room is joinable',
   const main = readFileSync(join(root, 'electron-app/main.js'), 'utf8');
   const fn = main.slice(main.indexOf('function activateWhatsAppCallLink('));
   const body = fn.slice(0, fn.indexOf('\n}\n'));
-  assert.match(body, /\.whatsapp\)\) \{/);
+  assert.match(body, /if \(!waAccount \|\| waAccount\.problem\) \{/, 'signed in, and not signed out under it (#964)');
   assert.match(body, /activateCallingAppStandby\('whatsapp', 'call link', \{ startUrl: canonical \}\)/);
   assert.match(main, /\['join-detected-whatsapp', 'whatsapp', 'WhatsApp'\]/);
   assert.match(main, /case 'whatsapp': return activateWhatsAppCallLink\(t\.url\);/);

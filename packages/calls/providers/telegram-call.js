@@ -102,6 +102,15 @@ function callPhase(doc) {
   return 'active';
 }
 
+// Is the client signed in? 'signed-out' only on Telegram's own login steps
+// (#auth-qr-form, -phone-number-, -code-, -password-), never on a page that is
+// still loading. Checked signed out, 2026-11-28 (#964).
+function readSessionState(doc) {
+  if (doc.querySelector('#LeftColumn, #MiddleColumn')) return 'signed-in';
+  if (doc.querySelector('.auth-form, [id^="auth-"][id$="-form"]')) return 'signed-out';
+  return 'unknown';
+}
+
 // The incoming-call dialog's whole text is ~150 characters ("If the emoji on
 // X's screen are the same… X is calling you... unmute start video screencast
 // accept decline"); the app around it is thousands.
@@ -214,4 +223,5 @@ module.exports = {
   messageText,
   readChatMessages,
   sendChatMessage,
+  readSessionState,
 };

@@ -9,6 +9,8 @@ const PAGE_PROBES = {
   // WhatsApp Web keeps the linked number as a JSON string like
   // "15551234567:12@c.us" (number:device@server).
   whatsapp: function probeWhatsApp() {
+    // The login page can leave the last number in storage: signed out wins.
+    if (typeof document !== 'undefined' && document.querySelector('canvas[aria-label^="Scan this QR code"], [data-ref] canvas')) return null;
     const wid = localStorage.getItem('last-wid-md') || localStorage.getItem('last-wid');
     if (!wid) return null;
     let pushname = null;
@@ -23,7 +25,7 @@ const PAGE_PROBES = {
   // signed in, and the poll fills the rest in once it's cached.
   telegram: async function probeTelegram() {
     const auth = localStorage.getItem('user_auth');
-    if (!auth) return null;
+    if (!auth || (typeof document !== 'undefined' && document.querySelector('.auth-form, [id^="auth-"][id$="-form"]'))) return null;
     let id = null;
     try { id = String(JSON.parse(auth).id || '') || null; } catch { /* keep null */ }
     const pick = (g) => {

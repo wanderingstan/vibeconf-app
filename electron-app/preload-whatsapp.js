@@ -26,6 +26,7 @@ const { ipcRenderer } = require('electron');
 const fs = require('fs');
 const path = require('path');
 const whatsappCall = require('@vibeconferencing/calls/providers/whatsapp-call');
+const { createSessionWatch } = require('@vibeconferencing/calls/core/session-watch');
 const { CALL_EVENTS } = require('@vibeconferencing/calls/core/call-provider');
 const { WhatsAppProvider } = require('@vibeconferencing/calls/providers/whatsapp-provider');
 const { bindToIpc } = require('@vibeconferencing/calls/core/calling-app-provider');
@@ -210,8 +211,19 @@ function joinCallLinkPage() {
 }
 
 let linkRoster = '';
+// Signed out under the bot (#964): this view is on WhatsApp's login page, so
+// it can't answer anything. Tell main, which marks the account as needing
+// attention rather than leaving it showing as connected.
+const watchSession = createSessionWatch({
+  report: (session) => {
+    console.log(`[whatsapp] session: ${session}`);
+    ipcRenderer.invoke('calling-app-session', { app: 'whatsapp', state: session }).catch(() => {});
+  },
+});
+
 function tick() {
   dismissWhatsNew();
+  try { watchSession(whatsappCall.readSessionState(document)); } catch { /* page mid-load */ }
   if (joinCallLinkPage()) return;
   let call;
   try { call = whatsappCall.readCall(window); } catch { return; }

@@ -3251,13 +3251,13 @@ async function refreshAnswersForLinks() {
   try {
     const cfg = await api.invoke('get-config', Object.keys(ANSWER_NAMES).map((a) => a + 'AnswerCalls'));
     const app = Object.keys(ANSWER_NAMES).find((a) => cfg?.[a + 'AnswerCalls'] && callingAccountsForLinks[a]);
-    answersForLinks = app ? { app, label: callingAccountsForLinks[app].label || '' } : null;
+    answersForLinks = app ? { app, label: callingAccountsForLinks[app].label || '', problem: !!callingAccountsForLinks[app].problem } : null;
   } catch { /* keep the last */ }
   renderLinkProviders();
 }
 function renderLinkProviders() {
   const usable = LINK_PROVIDERS.filter((p) => (!p.needsSignIn || slackSignedInForLinks)
-    && (!p.needsWhatsApp || !!callingAccountsForLinks.whatsapp));
+    && (!p.needsWhatsApp || (!!callingAccountsForLinks.whatsapp && !callingAccountsForLinks.whatsapp.problem)));
   const row = document.getElementById('linkProviders');
   if (row) {
     row.textContent = '';
@@ -3279,8 +3279,10 @@ function renderLinkProviders() {
       sep.className = 'reach-sep';
       row.appendChild(sep);
       const chip = document.createElement('span');
-      chip.className = 'link-provider answers';
-      chip.title = `Answers ${ANSWER_NAMES[a.app]} calls from its allowlist${a.label ? ': ' + a.label : ''}`;
+      chip.className = 'link-provider answers' + (a.problem ? ' broken' : '');
+      chip.title = a.problem
+        ? `Signed out of ${ANSWER_NAMES[a.app]}: can't answer calls until it signs in again (Bot accounts)`
+        : `Answers ${ANSWER_NAMES[a.app]} calls from its allowlist${a.label ? ': ' + a.label : ''}`;
       const logo = document.createElement('span');
       if (a.app === 'twilio') { logo.className = 'conn-logo'; logo.textContent = '📞'; logo.style.cssText = 'font-size:11px;line-height:14px;text-align:center'; }
       else logo.className = 'conn-logo provider-' + a.app;
@@ -3288,7 +3290,8 @@ function renderLinkProviders() {
       chip.appendChild(logo);
       const label = document.createElement('span');
       label.className = 'reach-label';
-      label.textContent = a.app === 'twilio' && a.label ? 'answers ' + a.label : 'answers ' + ANSWER_NAMES[a.app] + ' calls';
+      label.textContent = a.problem ? '⚠ signed out of ' + ANSWER_NAMES[a.app]
+        : a.app === 'twilio' && a.label ? 'answers ' + a.label : 'answers ' + ANSWER_NAMES[a.app] + ' calls';
       chip.appendChild(label);
       row.appendChild(chip);
     }
@@ -3601,14 +3604,20 @@ function applyCallingAppStatus(status) {
   for (const btn of document.querySelectorAll('button[data-calling-app-sign-out]')) {
     btn.style.display = status?.[btn.dataset.callingAppSignOut] ? '' : 'none';
   }
-  // One account per bot: signed in shows sign-out instead of sign-in.
+  // One account per bot: signed in shows sign-out instead of sign-in. A bot
+  // signed out under it (#964) gets sign-in back, as "Sign in again".
   for (const btn of document.querySelectorAll('button[data-calling-app]')) {
-    btn.style.display = status?.[btn.dataset.callingApp] ? 'none' : '';
+    const account = status?.[btn.dataset.callingApp];
+    btn.style.display = account && !account.problem ? 'none' : '';
+    if (!btn.dataset.connectLabel) btn.dataset.connectLabel = btn.textContent;
+    btn.textContent = account?.problem ? 'Sign in again' : btn.dataset.connectLabel;
   }
   for (const el of document.querySelectorAll('[data-calling-app-account]')) {
     const account = status?.[el.dataset.callingAppAccount];
-    el.textContent = account ? `✓ ${account.label}` : 'Not connected';
-    el.className = account ? 'conn-status ok' : 'conn-status';
+    el.textContent = !account ? 'Not connected'
+      : account.problem ? `⚠ Signed out (${account.label}). Sign in again to answer calls.`
+        : `✓ ${account.label}`;
+    el.className = !account ? 'conn-status' : account.problem ? 'conn-status bad' : 'conn-status ok';
   }
   for (const row of document.querySelectorAll('[data-calling-app-row]')) {
     row.classList.toggle('unusable', !status?.[row.dataset.callingAppRow]);

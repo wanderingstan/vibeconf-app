@@ -20,6 +20,7 @@ const { ipcRenderer } = require('electron');
 const fs = require('fs');
 const path = require('path');
 const telegramCall = require('@vibeconferencing/calls/providers/telegram-call');
+const { createSessionWatch } = require('@vibeconferencing/calls/core/session-watch');
 const { CALL_EVENTS } = require('@vibeconferencing/calls/core/call-provider');
 const { TelegramProvider } = require('@vibeconferencing/calls/providers/telegram-provider');
 const { bindToIpc } = require('@vibeconferencing/calls/core/calling-app-provider');
@@ -187,7 +188,18 @@ async function decide() {
   state = 'answering';
 }
 
+// Signed out under the bot (#964): this view is on Telegram's login page, so
+// it can't answer anything. Tell main, which marks the account as needing
+// attention rather than leaving it showing as connected.
+const watchSession = createSessionWatch({
+  report: (session) => {
+    console.log(`[telegram] session: ${session}`);
+    ipcRenderer.invoke('calling-app-session', { app: 'telegram', state: session }).catch(() => {});
+  },
+});
+
 function tick() {
+  try { watchSession(telegramCall.readSessionState(document)); } catch { /* page mid-load */ }
   let phase;
   try { phase = telegramCall.callPhase(document); } catch { return; }
 

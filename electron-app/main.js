@@ -11777,8 +11777,9 @@ function activateWhatsAppCallLink(url) {
   const wa = require('@vibeconferencing/calls/providers/whatsapp-call');
   const link = wa.parseCallLink(url);
   if (!link) { console.warn('[electron] WhatsApp: not a call link —', url); return null; }
-  if (!(store && (store.get('callingAppAccounts') || {}).whatsapp)) {
-    console.warn('[electron] WhatsApp call link: this bot is not signed in to WhatsApp (Settings → Bot accounts)');
+  const waAccount = store && (store.get('callingAppAccounts') || {}).whatsapp;
+  if (!waAccount || waAccount.problem) {
+    console.warn(`[electron] WhatsApp call link: this bot is ${waAccount ? 'signed out of' : 'not signed in to'} WhatsApp (Settings → Bot accounts)`);
     return null;
   }
   const canonical = `https://call.whatsapp.com/${link.kind}/${link.token}`;
@@ -14872,7 +14873,8 @@ function setupIPC() {
   ipcMain.handle('calling-app-status', () => callingAppAccounts());
   const { probeSource, describeAccount } = require('./calling-app-accounts');
   const callingAppSignInWindows = {};
-  ipcMain.handle('calling-app-sign-in', (_event, { app: which } = {}) => {
+  ipcMain.handle('calling-app-sign-in', (_event, { app: which } = {}) => openCallingAppSignIn(which));
+  function openCallingAppSignIn(which) {
     const target = CALLING_APP_SIGN_IN[which];
     if (!target) return { ok: false, error: `unknown calling app: ${which}` };
     const open = callingAppSignInWindows[which];
@@ -14898,7 +14900,14 @@ function setupIPC() {
       if (!win.webContents.getURL().startsWith(target.origin)) return;
       try {
         const raw = await win.webContents.executeJavaScript(probeSource(which));
-        setCallingAppAccount(which, describeAccount(which, raw));
+        const before = callingAppAccounts()[which];
+        const account = describeAccount(which, raw);
+        // Signing back in after a sign-out (#964): the login page reads as no
+        // account, which must not forget who the bot was until it's back.
+        if (!account && before?.problem) return;
+        setCallingAppAccount(which, account);
+        // Back: the standby view is still on its stale login page, so reload it.
+        if (account && before?.problem && callingApp() === which) activateCallingAppStandby(which, 'signed back in');
       } catch { /* page mid-load */ }
     }, 2000);
     win.on('closed', () => { clearInterval(poll); delete callingAppSignInWindows[which]; });
@@ -14906,7 +14915,7 @@ function setupIPC() {
     presentHeadlessWindow(win);
     console.log(`[electron] Opened ${which} sign-in for this bot (${target.url})`);
     return { ok: true };
-  });
+  }
 
   // Sign the bot out: wipe that client's storage from the partition (other
   // logins untouched). This forgets the login on this machine only; the linked
@@ -14939,6 +14948,45 @@ function setupIPC() {
     if (callingApp() === which) refreshCallingAppStandby('signed out of ' + which);
     return { ok: true };
   });
+
+  // Connected but broken (#963, #964): the standby view reports its client
+  // signed out under the bot (WhatsApp's QR page, Telegram's login form). The
+  // account stays listed, with who it was, marked as needing attention, so the
+  // panel says "sign in again" instead of still showing it as connected. Seeing
+  // the client signed in again clears it.
+  ipcMain.handle('calling-app-session', (_event, { app: which, state } = {}) => {
+    const account = callingAppAccounts()[which];
+    if (!account) return { ok: false }; // never connected: nothing to mark
+    if (state === 'signed-out' && !account.problem) {
+      setCallingAppAccount(which, { ...account, problem: { reason: 'signed-out', since: Date.now() } });
+      notifyCallingAppSignedOut(which, account);
+    } else if (state === 'signed-in' && account.problem) {
+      const { problem: _cleared, ...healthy } = account;
+      setCallingAppAccount(which, healthy);
+    }
+    return { ok: true };
+  });
+
+  // Once per sign-out (the mark above is what dedupes it). The bot may be on a
+  // machine nobody is watching, so this is the first of the ways it should
+  // reach the owner (#963).
+  function notifyCallingAppSignedOut(which, account) {
+    const name = CALLING_APP_NAMES[which] || which;
+    console.warn(`[electron] ${which}: the bot was signed out (${account.label}); it can't answer ${name} calls until it signs in again`);
+    try {
+      const { Notification } = require('electron');
+      if (!Notification.isSupported()) return;
+      const n = new Notification({
+        title: `${getActiveBotName() || 'The bot'} was signed out of ${name}`,
+        body: `It can't answer ${name} calls until it signs in again (${account.label}). Open Bot accounts to sign in.`,
+      });
+      n.on('click', () => openCallingAppSignIn(which));
+      n.show();
+    } catch (err) {
+      console.warn('[electron] sign-out notification failed:', err.message);
+    }
+  }
+  const CALLING_APP_NAMES = { whatsapp: 'WhatsApp', telegram: 'Telegram' };
 
   // --- Twilio phone (#882) ---
   // Connect: check the credentials and the number against Twilio, store them,

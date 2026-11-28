@@ -130,6 +130,7 @@ function findCaptionsPopupToggle(toolbar) {
   return null;
 }
 
+let captionsPopupInUse = 0;
 // Turn captions on or off. Does nothing when they already are, so it can never
 // toggle them the wrong way. Resolves to whether it acted.
 function setCaptions(on) {
@@ -144,6 +145,7 @@ function setCaptions(on) {
     btn.click();
     return Promise.resolve(true);
   }
+  captionsPopupInUse++;
   return new Promise((resolve) => {
     const wasOpen = toolbar.getAttribute('aria-expanded') === 'true';
     if (!wasOpen) toolbar.click();
@@ -160,7 +162,7 @@ function setCaptions(on) {
       }, 250);
     };
     setTimeout(step, 150);
-  });
+  }).finally(() => { captionsPopupInUse--; });
 }
 
 // The last-resort aria-label match for the JOIN button. `joinLabel` is "Join",
@@ -191,11 +193,11 @@ function findByJoinAriaLabel() {
 // jsname attributes Meet ships are minified build output and change whenever
 // Google rebuilds, which is exactly how this file lost speaker detection once
 // already.
-function findCloseAffordance(dlg) {
+function findCloseAffordance(dlg, isClose = (label) => MEET.modals.closeTexts.includes(label)) {
   return [...dlg.querySelectorAll('button, [role="button"]')].find((b) => {
     const lbl = (b.textContent || '').trim().toLowerCase();
     const aria = (b.getAttribute('aria-label') || '').trim().toLowerCase();
-    return (MEET.modals.closeTexts.includes(lbl) || MEET.modals.closeTexts.includes(aria)) && isVisible(b);
+    return (isClose(lbl, b) || isClose(aria, b)) && isVisible(b);
   }) || null;
 }
 
@@ -203,7 +205,20 @@ const KNOWN_MODAL_HEADINGS = MEET.modals.knownHeadings; // for clearer logging o
 let _lastModalDumpAt = 0;
 // #141: distinct dialog titles we've already sampled — one DOM dump each.
 const _unknownModalDumped = new Set();
-function dismissBlockingModals() {
+function dismissBlockingModals({ captionsMode = false } = {}) {
+  // Leave the popup alone while setCaptions is using its toggle.
+  if (captionsMode && !captionsPopupInUse) {
+    for (const captionDialog of document.querySelectorAll('[role="dialog"]')) {
+      const title = captionDialog.getAttribute('aria-label') || '';
+      if (!isVisible(captionDialog) || !/captions and translation/i.test(title + ' ' + captionDialog.textContent)) continue;
+      const close = findCloseAffordance(captionDialog, (label, button) =>
+        /^(close|dismiss)( (dialog|captions and translation))?$/.test(label) && button.closest('[role="dialog"]') === captionDialog);
+      if (!close) continue;
+      close.click();
+      return true;
+    }
+  }
+
   // Click any visible "Got it" button (label may be nested in a span; match by
   // text or aria-label across all candidates).
   const clickables = document.querySelectorAll('button, [role="button"]');
@@ -1363,6 +1378,10 @@ function installCallHealthTick() {
   let last = {};
   let lastMicReported = 'unknown';
   let lastParticipantsKey = '';
+  let captionsMode = false;
+  Promise.resolve().then(() => host.getConfig(['captionsMode'])).then((config) => {
+    captionsMode = config?.captionsMode === true;
+  }).catch(() => {});
   // #417 call-ended detection state (see the block near the end of tick()).
   let _everInCall = false;     // have we ever confirmed admission (seen Leave)?
   let _leaveGoneTicks = 0;     // consecutive ticks with no in-call ground truth
@@ -1393,7 +1412,12 @@ function installCallHealthTick() {
     // the overlay sits on top of the UI and would otherwise skew pane /
     // present / button detection below (#227). Also accept the AI-recording
     // disclosure if it appears mid-call (e.g. recording toggled on later) (#130).
-    try { dismissBlockingModals(); } catch { /* non-fatal */ }
+    try {
+      // The health timer can outlive an admission during a same-page rejoin.
+      const admittedCaptions = captionsMode && !_leftOnPurpose && inCallToolbarPresent() &&
+        !!(findByAriaLabel(MEET.join.leaveCallLabel) || document.querySelector(MEET.join.leaveCallTooltip));
+      dismissBlockingModals({ captionsMode: admittedCaptions });
+    } catch { /* non-fatal */ }
     try { acceptRecordingConsentIfPresent(); } catch { /* non-fatal */ }
 
     // #242: clear a stale error banner once we're actually in the call. The
@@ -4405,6 +4429,7 @@ window.addEventListener('DOMContentLoaded', () => {
 //   getBotName()       → Promise<string>, the name to join as
 //   getMode()          → Promise<{ mode: 'guest' | 'account' }>
 //   getConfig(keys)    → Promise<object>, the app's values for those keys
+//                        captionsMode: true opts in to post-admission captions popup dismissal
 //   statusIconUri      optional data: URI for the bot-view banner's face
 function startGoogleMeet(h) {
   host = h;

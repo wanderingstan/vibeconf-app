@@ -41,6 +41,46 @@
 
       this.stream = this.canvas.captureStream(config.fps);
       this._startRenderLoop();
+      this._startFrameMonitor();
+    }
+
+    // #968: count what the camera track actually SENDS, next to what we draw.
+    // canvas.captureStream() only emits a frame when the page runs a rendering
+    // update, which macOS stops when the bot's account is not the one in front:
+    // the draw loop keeps going but the call gets no frames, so the far end shows
+    // a placeholder. One line a minute: draws vs frames delivered by the track.
+    _startFrameMonitor() {
+      this._renders = 0;
+      let delivered = 0;
+      let lastRenders = 0;
+      let lastDelivered = 0;
+      try {
+        const master = this.stream && this.stream.getVideoTracks()[0];
+        if (!master || typeof MediaStreamTrackProcessor !== 'function') return;
+        const probe = master.clone();
+        this._frameProbe = probe;
+        const reader = new MediaStreamTrackProcessor({ track: probe }).readable.getReader();
+        const pump = () => reader.read().then(({ value, done }) => {
+          if (done || this.stopped) return;
+          if (value) { delivered++; value.close(); }
+          pump();
+        }).catch(() => {});
+        pump();
+      } catch (e) {
+        console.warn('[bots-in-calls] camera frame monitor unavailable: ' + (e && e.message));
+        return;
+      }
+      this._frameMonitorId = setInterval(() => {
+        if (this.stopped) { clearInterval(this._frameMonitorId); return; }
+        const drew = this._renders - lastRenders;
+        const sent = delivered - lastDelivered;
+        lastRenders = this._renders;
+        lastDelivered = delivered;
+        const stalled = drew > 0 && sent === 0;
+        console.log(`[bots-in-calls] camera fps (60s): drew ${(drew / 60).toFixed(1)}, sent ${(sent / 60).toFixed(1)}` +
+          (stalled ? ' ⚠️ STALLED: drawing but the track sends no frames (#968)' : '') +
+          ` hidden=${document.hidden}`);
+      }, 60000);
     }
 
     // Start with setInterval (works without user gesture), then upgrade to
@@ -109,6 +149,7 @@
     }
 
     _render() {
+      this._renders = (this._renders || 0) + 1;
       const { canvas, ctx } = this;
       const w = canvas.width;
       const h = canvas.height;
@@ -144,6 +185,8 @@
     }
     destroy() {
       this.stopped = true;
+      if (this._frameMonitorId) clearInterval(this._frameMonitorId);
+      if (this._frameProbe) this._frameProbe.stop();
       this.stream.getTracks().forEach((t) => t.stop());
     }
   }

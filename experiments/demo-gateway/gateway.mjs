@@ -693,6 +693,193 @@ async function handleMcp(req, res, s) {
   await transport.handleRequest(req, res, await readJson(req));
 }
 
+// --- OAuth for the MCP endpoint (#971 step 2) ------------------------------
+// The gateway is the OAuth authorization server for POST /mcp, so claude.ai,
+// Claude Desktop and Claude Code can add it as a connector by URL: discovery
+// (RFC 9728 / 8414), dynamic client registration (RFC 7591), and the
+// authorization code flow with PKCE (S256 only). People sign in on the website
+// (MCP_AUTH_URL), which shows a consent page and sends back a signed assertion
+// of who they are; MCP_ALLOWED_EMAILS decides who gets in.
+//
+// Nothing is stored: client ids, codes and tokens are all signed, so a restart
+// or deploy signs nobody out. Each is HMAC-SHA256 under a key derived from
+// MCP_HANDOFF_SECRET (shared with the website for the hand-off only).
+const HANDOFF_SECRET = env.MCP_HANDOFF_SECRET || "";
+const MCP_AUTH_URL = env.MCP_AUTH_URL || "";
+const ALLOWED_EMAILS = new Set((env.MCP_ALLOWED_EMAILS || "").split(",").map((e) => e.trim().toLowerCase()).filter(Boolean));
+const OAUTH_ON = HANDOFF_SECRET.length >= 32 && !!MCP_AUTH_URL;
+const GW_KEY = crypto.createHash("sha256").update(HANDOFF_SECRET + "|gateway-tokens").digest();
+const ACCESS_TTL = 3600, REFRESH_TTL = 30 * 86400;
+const RESOURCE = `${PUBLIC_BASE}/mcp`;
+const PRM_URL = `${PUBLIC_BASE}/.well-known/oauth-protected-resource/mcp`;
+
+const b64u = (b) => Buffer.from(b).toString("base64url");
+const hmac = (key, data) => b64u(crypto.createHmac("sha256", key).update(data).digest());
+const nowS = () => Math.floor(Date.now() / 1000);
+function signTok(key, payload) { const body = b64u(JSON.stringify(payload)); return `${body}.${hmac(key, body)}`; }
+function verifyTok(key, tok, typ) {
+  if (typeof tok !== "string" || tok.length > 6000) return null;
+  const [body, sig, extra] = tok.split(".");
+  if (!body || !sig || extra !== undefined) return null;
+  const a = Buffer.from(hmac(key, body)), b = Buffer.from(sig);
+  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return null;
+  try {
+    const p = JSON.parse(Buffer.from(body, "base64url").toString("utf8"));
+    return p.typ === typ && typeof p.exp === "number" && p.exp >= nowS() ? p : null;
+  } catch { return null; }
+}
+const sha = (x) => b64u(crypto.createHash("sha256").update(x).digest());
+const allowed = (email) => ALLOWED_EMAILS.has(String(email || "").toLowerCase());
+
+// Loopback http, any https, or an app's own scheme; never javascript:, data: and the like.
+function okRedirect(u) {
+  let url; try { url = new URL(u); } catch { return false; }
+  if (url.hash) return false;
+  if (url.protocol === "https:") return true;
+  if (url.protocol === "http:") return ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
+  return /^[a-z][a-z0-9+.-]*:$/.test(url.protocol) && !["javascript:", "data:", "file:", "vbscript:", "blob:"].includes(url.protocol);
+}
+function withParams(u, params) {
+  const url = new URL(u);
+  for (const [k, v] of Object.entries(params)) if (v != null) url.searchParams.set(k, v);
+  return url.toString();
+}
+const usedCodes = new Map(); // code id -> expiry, so a code works once
+function redirect(res, location) { res.writeHead(302, { location, "cache-control": "no-store" }); res.end(); }
+
+async function readForm(req) {
+  const raw = await new Promise((resolve, reject) => {
+    let size = 0; const chunks = [];
+    req.on("data", (c) => { size += c.length; if (size > MAX_BODY) { reject(new Error("body too large")); req.destroy(); } else chunks.push(c); });
+    req.on("end", () => resolve(Buffer.concat(chunks).toString("utf8")));
+    req.on("error", reject);
+  });
+  if (/json/.test(req.headers["content-type"] || "")) { try { return JSON.parse(raw || "{}"); } catch { return {}; } }
+  return Object.fromEntries(new URLSearchParams(raw));
+}
+
+const oauthMeta = () => ({
+  issuer: PUBLIC_BASE,
+  authorization_endpoint: `${PUBLIC_BASE}/oauth/authorize`,
+  token_endpoint: `${PUBLIC_BASE}/oauth/token`,
+  registration_endpoint: `${PUBLIC_BASE}/oauth/register`,
+  response_types_supported: ["code"],
+  grant_types_supported: ["authorization_code", "refresh_token"],
+  code_challenge_methods_supported: ["S256"],
+  token_endpoint_auth_methods_supported: ["none"],
+  scopes_supported: ["mcp"],
+});
+
+function issueTokens(sub, name, cid) {
+  return {
+    access_token: signTok(GW_KEY, { typ: "at", exp: nowS() + ACCESS_TTL, sub, name, aud: RESOURCE }),
+    token_type: "Bearer", expires_in: ACCESS_TTL, scope: "mcp",
+    refresh_token: signTok(GW_KEY, { typ: "rt", exp: nowS() + REFRESH_TTL, sub, name, cid, jti: b64u(crypto.randomBytes(9)) }),
+  };
+}
+
+// Returns [status, body] for JSON endpoints, or null once it has answered (redirects).
+async function oauth(req, res, parts, url) {
+  const route = `${req.method} ${parts.join("/")}`;
+  if (route === "GET .well-known/oauth-protected-resource" || route === "GET .well-known/oauth-protected-resource/mcp") {
+    return [200, { resource: RESOURCE, authorization_servers: [PUBLIC_BASE], scopes_supported: ["mcp"], bearer_methods_supported: ["header"] }];
+  }
+  if (route === "GET .well-known/oauth-authorization-server" || route === "GET .well-known/oauth-authorization-server/mcp") return [200, oauthMeta()];
+
+  if (route === "POST oauth/register") {
+    const b = await readForm(req);
+    const uris = Array.isArray(b.redirect_uris) ? b.redirect_uris.map(String) : [];
+    if (!uris.length || uris.length > 10 || !uris.every(okRedirect)) {
+      return [400, { error: "invalid_redirect_uri", error_description: "redirect_uris must be https, loopback http, or an app scheme" }];
+    }
+    const name = String(b.client_name || "An MCP client").slice(0, 80);
+    const client_id = signTok(GW_KEY, { typ: "client", exp: nowS() + 10 * 365 * 86400, name, uris });
+    return [201, {
+      client_id, client_name: name, redirect_uris: uris, client_id_issued_at: nowS(),
+      grant_types: ["authorization_code", "refresh_token"], response_types: ["code"], token_endpoint_auth_method: "none",
+    }];
+  }
+
+  if (route === "GET oauth/authorize") {
+    const q = url.searchParams;
+    const client = verifyTok(GW_KEY, q.get("client_id"), "client");
+    if (!client) return [400, "Unknown client. Remove the connector and add it again."];
+    const redirectUri = q.get("redirect_uri") || (client.uris.length === 1 ? client.uris[0] : "");
+    if (!client.uris.includes(redirectUri)) return [400, "That redirect_uri isn't registered for this client."];
+    const back = (params) => redirect(res, withParams(redirectUri, { ...params, state: q.get("state"), iss: PUBLIC_BASE }));
+    if (q.get("response_type") !== "code") return back({ error: "unsupported_response_type" }), null;
+    if (q.get("code_challenge_method") !== "S256" || !/^[A-Za-z0-9_-]{43,128}$/.test(q.get("code_challenge") || "")) {
+      return back({ error: "invalid_request", error_description: "PKCE with S256 is required" }), null;
+    }
+    const resource = q.get("resource");
+    if (resource && resource.replace(/\/$/, "") !== RESOURCE) return back({ error: "invalid_target" }), null;
+    const pending = signTok(HANDOFF_SECRET, {
+      typ: "pending", exp: nowS() + 600, clientName: client.name, redirectUri,
+      cid: sha(q.get("client_id")), challenge: q.get("code_challenge"), clientState: q.get("state"),
+    });
+    redirect(res, withParams(MCP_AUTH_URL, { state: pending }));
+    return null;
+  }
+
+  if (route === "GET oauth/callback") {
+    const q = url.searchParams;
+    const p = verifyTok(HANDOFF_SECRET, q.get("state"), "pending");
+    if (!p) return [400, "This sign-in took too long or was already used. Go back to your app and connect again."];
+    const back = (params) => redirect(res, withParams(p.redirectUri, { ...params, state: p.clientState, iss: PUBLIC_BASE }));
+    if (q.get("error")) return back({ error: "access_denied" }), null;
+    const who = verifyTok(HANDOFF_SECRET, q.get("assertion"), "assertion");
+    if (!who) return back({ error: "access_denied", error_description: "sign-in failed" }), null;
+    if (!allowed(who.email)) {
+      console.log(`[gateway] oauth: ${who.email} is not on the allowlist`);
+      return back({ error: "access_denied", error_description: "this account doesn't have access to the hosted bot yet" }), null;
+    }
+    const code = signTok(GW_KEY, {
+      typ: "code", exp: nowS() + 120, jti: b64u(crypto.randomBytes(9)),
+      sub: who.email.toLowerCase(), name: who.name, cid: p.cid, redirectUri: p.redirectUri, challenge: p.challenge,
+    });
+    console.log(`[gateway] oauth: code issued for ${who.email}`);
+    back({ code });
+    return null;
+  }
+
+  if (route === "POST oauth/token") {
+    const b = await readForm(req);
+    const bad = (error, error_description) => [400, { error, ...(error_description ? { error_description } : {}) }];
+    if (b.grant_type === "authorization_code") {
+      const c = verifyTok(GW_KEY, b.code, "code");
+      if (!c || usedCodes.has(c.jti)) return bad("invalid_grant", "code is invalid, expired or already used");
+      if (b.client_id && sha(b.client_id) !== c.cid) return bad("invalid_grant", "code was issued to another client");
+      if (b.redirect_uri && b.redirect_uri !== c.redirectUri) return bad("invalid_grant", "redirect_uri mismatch");
+      if (!b.code_verifier || sha(String(b.code_verifier)) !== c.challenge) return bad("invalid_grant", "PKCE check failed");
+      usedCodes.set(c.jti, c.exp);
+      for (const [k, exp] of usedCodes) if (exp < nowS()) usedCodes.delete(k);
+      if (!allowed(c.sub)) return bad("invalid_grant", "no access");
+      console.log(`[gateway] oauth: tokens issued for ${c.sub}`);
+      return [200, issueTokens(c.sub, c.name, c.cid)];
+    }
+    if (b.grant_type === "refresh_token") {
+      const r = verifyTok(GW_KEY, b.refresh_token, "rt");
+      if (!r) return bad("invalid_grant", "refresh token is invalid or expired");
+      if (b.client_id && sha(b.client_id) !== r.cid) return bad("invalid_grant");
+      if (!allowed(r.sub)) return bad("invalid_grant", "no access");
+      return [200, issueTokens(r.sub, r.name, r.cid)];
+    }
+    return bad("unsupported_grant_type");
+  }
+  return undefined; // not an OAuth route
+}
+
+// One gateway session per signed-in user, made on first use.
+const userSessions = new Map(); // email -> session
+function sessionForUser(email) {
+  let s = userSessions.get(email);
+  if (!s || s.state === "ended") {
+    s = makeSession({ hours: Infinity, label: `mcp ${email}`, minutes: MCP_CALL_MINUTES, speechBudget: 200_000 });
+    userSessions.set(email, s);
+  }
+  return s;
+}
+
 // --- server -----------------------------------------------------------------
 if (DEMO_TOKEN) makeSession({ token: DEMO_TOKEN, hours: Infinity, label: "standing (DEMO_TOKEN)" });
 // Standing MCP users until there's real sign-in: MCP_TOKENS="Stan:<token>,Seth:<token>".
@@ -716,7 +903,33 @@ http.createServer(async (req, res) => {
   const parts = new URL(req.url, "http://x").pathname.split("/").filter(Boolean);
   let status = 404, body = "Not found.", what = parts[0] || "/";
   try {
-    if (parts[0] === "mcp" && parts.length === 2) {
+    if (OAUTH_ON && (parts[0] === ".well-known" || parts[0] === "oauth")) {
+      what = parts.join("/");
+      res.setHeader("access-control-allow-origin", "*");
+      res.setHeader("access-control-allow-headers", "authorization, content-type, mcp-protocol-version");
+      if (req.method === "OPTIONS") [status, body] = [204, ""];
+      else {
+        const r = await oauth(req, res, parts, new URL(req.url, "http://x"));
+        if (r === null) { console.log(`[gateway] ${req.method} ${what} -> ${res.statusCode} in ${Date.now() - t0}ms`); return; }
+        if (r) [status, body] = r;
+      }
+    } else if (parts[0] === "mcp" && parts.length === 1) {
+      what = "mcp (oauth)";
+      const auth = String(req.headers.authorization || "");
+      const at = OAUTH_ON && /^Bearer\s+/i.test(auth) ? verifyTok(GW_KEY, auth.replace(/^Bearer\s+/i, ""), "at") : null;
+      if (!at || at.aud !== RESOURCE || !allowed(at.sub)) {
+        res.setHeader("www-authenticate", `Bearer resource_metadata="${PRM_URL}"${auth ? ', error="invalid_token"' : ""}`);
+        [status, body] = [401, { error: "unauthorized" }];
+      } else if (req.method !== "POST") {
+        [status, body] = [405, { error: "POST only (stateless Streamable HTTP)" }];
+      } else {
+        const s = sessionForUser(at.sub);
+        what = `${tokenId(s.token)} mcp (${at.sub})`;
+        await handleMcp(req, res, s);
+        console.log(`[gateway] POST ${what} -> ${res.statusCode} in ${Date.now() - t0}ms`);
+        return;
+      }
+    } else if (parts[0] === "mcp" && parts.length === 2) {
       const s = sessions.get(parts[1]);
       what = `${s ? tokenId(s.token) : "?"} mcp`;
       if (!s || s.state === "ended") { status = s ? 410 : 404; body = { error: s ? "session ended" : "unknown token" }; }
@@ -749,4 +962,5 @@ http.createServer(async (req, res) => {
   // Never log a token: sessions show as 6-character ids.
   console.log(`[gateway] ${req.method} ${what} -> ${status} in ${Date.now() - t0}ms`);
   send(res, status, body);
-}).listen(PORT, "127.0.0.1", () => console.log(`[gateway] listening on 127.0.0.1:${PORT} with ${bots.length} bot(s)`));
+}).listen(PORT, "127.0.0.1", () => console.log(`[gateway] listening on 127.0.0.1:${PORT} with ${bots.length} bot(s)` +
+  (OAUTH_ON ? `, OAuth on (${ALLOWED_EMAILS.size} allowed)` : ", OAuth off")));

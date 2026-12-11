@@ -102,7 +102,29 @@ function send(res, status, text) {
   res.end(text.endsWith("\n") ? text : text + "\n");
 }
 
-const MEET_URL = /^https:\/\/meet\.google\.com\/[a-z]{3}-[a-z]{4}-[a-z]{3}(\?[^\s]*)?$/;
+// The supervisor lists every bot with its callStatus; find ours by port.
+const SUPERVISOR = env.VIBECONF_SUPERVISOR_URL || "http://127.0.0.1:7864";
+const BOT_PORT = Number(new URL(env.VIBECONF_BASE_URL || "http://127.0.0.1:7865").port);
+async function callStatus() {
+  try {
+    const r = await fetch(`${SUPERVISOR}/api/instances`, { signal: AbortSignal.timeout(3000) });
+    const j = await r.json();
+    return (j.instances || []).find((i) => i.port === BOT_PORT)?.callStatus || null;
+  } catch { return null; }
+}
+async function waitForCallStatus(wanted, ms) {
+  const end = Date.now() + ms;
+  let s = null;
+  while (Date.now() < end) {
+    s = await callStatus();
+    if (wanted.includes(s)) return s;
+    if (s === "idle" && Date.now() > end - ms + 8000) return s; // the join gave up (ignore the first seconds, before it starts)
+    await new Promise((r) => setTimeout(r, 1500));
+  }
+  return s;
+}
+
+const MEET_URL =/^https:\/\/meet\.google\.com\/[a-z]{3}-[a-z]{4}-[a-z]{3}(\?[^\s]*)?$/;
 
 const handlers = {
   async "POST join"(b) {
@@ -110,7 +132,15 @@ const handlers = {
     if (!MEET_URL.test(url)) return [400, 'Send {"url": "https://meet.google.com/abc-defg-hij"}. Only Google Meet links are accepted in this demo.'];
     spoken = 0; shared = false;
     const r = await tool("join_call", { room_id: url });
-    return [r.ok ? 200 : 502, r.text];
+    if (!r.ok) return [502, r.text];
+    // Wait until the bot is really in the call, so the agent's next step (the
+    // hello) lands. Agents tend to skip straight to listen otherwise.
+    const status = await waitForCallStatus(["in-call"], 75_000);
+    if (status === "in-call") {
+      return [200, "You're in the call now. Say a short hello (POST say), then start the listen loop."];
+    }
+    return [504, `The bot hasn't got into the call yet (status: ${status || "unknown"}). ` +
+      "Call listen to keep waiting, or try join again in a minute."];
   },
   async "GET listen"() {
     if (listening) return [409, "Already listening: wait for the previous listen to return, then call it again."];

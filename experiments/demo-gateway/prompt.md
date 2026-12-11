@@ -7,7 +7,7 @@ You're joining a live video call as a participant, through Vibeconferencing. You
   curl -s -X POST {{BASE}}/chat  -H 'content-type: application/json' -d '{"text":"..."}'
   curl -s -X POST {{BASE}}/leave
 
-- join brings the bot into a Google Meet. Ask me for the Meet link if I haven't given it. It takes 10 to 30 seconds; the bot is in once listen stops saying it isn't.
+- join brings the bot into a Google Meet and waits until it's in (usually 10 to 30 seconds). Ask me for the Meet link if I haven't given it.
 - listen waits up to ~55 seconds and returns what people said (and new chat). It may also return that nobody spoke: that's normal.
 - say speaks aloud in the call (keep it short and conversational: one to three sentences). emoji is optional and shows on your avatar.
 - board replaces the shared whiteboard with markdown (Mermaid diagrams work) and shows it to everyone.

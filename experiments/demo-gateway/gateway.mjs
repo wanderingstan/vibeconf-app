@@ -36,6 +36,11 @@
 //   POST chat   {text}
 //   POST leave               the bot leaves and the call is over
 //
+// REMOTE MCP (#971 step 1). POST /mcp/<token> is a Streamable HTTP MCP server
+// for the same session: an allowlist of the bot's real tools, plus join_call /
+// leave_call / call_status run through the pool. Standing users come from
+// MCP_TOKENS="Stan:<token>,Seth:<token>" (OAuth replaces this later).
+//
 // Operator endpoints, under /admin/, with "Authorization: Bearer <ADMIN_TOKEN>"
 // (JSON replies):
 //   POST   /admin/sessions   {meetUrl?, minutes?, hours?, label?}
@@ -98,6 +103,8 @@ const WEBSITE_URL = (env.WEBSITE_URL || "https://vibeconferencing.com").replace(
 const ALONE_POLL_MS = Number(env.ALONE_POLL_MS || 10_000); // keep ended sessions this long, to answer "ended" instead of 404
 const MEET_URL = /^https:\/\/meet\.google\.com\/[a-z]{3}-[a-z]{4}-[a-z]{3}(\?[^\s]*)?$/;
 const meetCode = (url) => url.match(/[a-z]{3}-[a-z]{4}-[a-z]{3}/)[0];
+// Replies name the caller's own commands: MCP tools, or the curl endpoints.
+const cmd = (s, verb) => (s.viaMcp ? { join: "join_call", say: "speak", leave: "leave_call" } : { join: "POST join", say: "POST say", leave: "POST leave" })[verb];
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const PROMPT_TEMPLATE = readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), "prompt.md"), "utf8");
 
@@ -105,6 +112,9 @@ const PROMPT_TEMPLATE = readFileSync(path.join(path.dirname(fileURLToPath(import
 const sdk = (p) => import(pathToFileURL(path.join(MCP_DIR, "node_modules/@modelcontextprotocol/sdk/dist/esm", p)).href);
 const { Client } = await sdk("client/index.js");
 const { StdioClientTransport } = await sdk("client/stdio.js");
+const { Server: McpServer } = await sdk("server/index.js");
+const { StreamableHTTPServerTransport } = await sdk("server/streamableHttp.js");
+const { ListToolsRequestSchema, CallToolRequestSchema } = await sdk("types.js");
 
 const botSpecs = (env.BOTS || `${env.VIBECONF_BOT_NAME || "Bot"}=${env.VIBECONF_BASE_URL || "http://127.0.0.1:7865"}`)
   .split(",").map((x) => x.trim()).filter(Boolean).map((x) => {
@@ -212,14 +222,14 @@ const sessions = new Map(); // token -> session
 const newToken = () => crypto.randomBytes(24).toString("base64url");
 const tokenId = (t) => t.slice(0, 6);
 
-function makeSession({ token = newToken(), meetUrl = null, hours, minutes = CALL_MINUTES, label = "" } = {}) {
+function makeSession({ token = newToken(), meetUrl = null, hours, minutes = CALL_MINUTES, label = "", speechBudget = SPEECH_BUDGET } = {}) {
   const s = {
     token, label: String(label).slice(0, 80), meetUrl, bound: !!meetUrl,
     createdAt: Date.now(),
     expiresAt: hours === Infinity ? Infinity : Date.now() + hours * 3600_000,
     callMs: Math.round(minutes * 60_000),
     state: "idle", bot: null, joinPromise: null,
-    callEndsAt: null, timers: [], spoken: 0, shared: false, listening: false,
+    callEndsAt: null, timers: [], spoken: 0, speechBudget, shared: false, listening: false,
     hits: new Map(), endedReason: null, expiryTimer: null,
     agentConnected: false, greeter: null, greetedAloud: false,
   };
@@ -246,7 +256,7 @@ function startCall(s, url) {
     if (s.bot !== bot) return [410, "The call ended while the bot was joining."];
     if (st !== "in-call") {
       await endCall(s, `join stuck (${st || "unknown"})`, { retryable: true });
-      return [504, `The bot couldn't get into the call (status: ${st || "unknown"}). Try POST join again in a minute.`];
+      return [504, `The bot couldn't get into the call (status: ${st || "unknown"}). Try ${cmd(s, "join")} again in a minute.`];
     }
     s.state = "in-call";
     s.callEndsAt = Date.now() + s.callMs;
@@ -265,7 +275,7 @@ function startCall(s, url) {
     return [200, (hearing
       ? "You're in the call now and can hear it."
       : "You're in the call now, but hearing may take a few more seconds.") +
-      ` Say a short hello (POST say), then start the listen loop. The call lasts ${mins} minute${mins === 1 ? "" : "s"}.` + ABOUT];
+      ` Say a short hello (${cmd(s, "say")}), then start the listen loop. The call lasts ${mins} minute${mins === 1 ? "" : "s"}.` + about(s)];
   })().catch(async (e) => {
     await endCall(s, `join error: ${e.message}`, { retryable: true });
     return [502, `Join failed: ${e.message}`];
@@ -409,9 +419,9 @@ function statusText(s) {
   switch (s.state) {
     case "ended": return `This session has ended (${s.endedReason || "over"}).`;
     case "idle": return s.bound
-      ? "The bot isn't in the call. POST join to bring it in."
-      : 'No call yet. Send POST join with {"url": "https://meet.google.com/..."} to bring the bot in.';
-    case "joining": return `${s.bot.name} is joining the call. POST join waits until it's in.`;
+      ? `The bot isn't in the call. ${cmd(s, "join")} brings it in.`
+      : `No call yet. ${cmd(s, "join")} with a Meet link (https://meet.google.com/...) brings the bot in.`;
+    case "joining": return `${s.bot.name} is joining the call. ${cmd(s, "join")} waits until it's in.`;
     case "in-call": return `${s.bot.name} is in the call. ${left(s.callEndsAt)} left.`;
   }
   return s.state;
@@ -455,6 +465,11 @@ const ABOUT = "\n\nAbout the tool you're using, in case anyone asks: this is a s
   "installs on the user's own computer and connects to agents like you through MCP. It joins their own calls on Google Meet, " +
   "Zoom, Microsoft Teams, WhatsApp, Telegram and ordinary phone calls, and adds screen sharing, recording, a choice of voices, " +
   "and more. If someone wants their agent in their own calls, point them to the website.";
+const ABOUT_MCP = "\n\nAbout the tool you're using, in case anyone asks: this is the hosted version of Vibeconferencing " +
+  "(https://vibeconferencing.com), a free, open-source app that gives AI agents a body in video calls. Here the bot runs " +
+  "on a server, so it can't see the user's screen or use their logins. The desktop app runs on the user's own computer " +
+  "and adds Zoom, Microsoft Teams, WhatsApp, Telegram and phone calls, recording, and more.";
+const about = (s) => (s.viaMcp ? ABOUT_MCP : ABOUT);
 
 const NOT_IN_CALL = [409, "The bot isn't in a call. POST join first."];
 const handlers = {
@@ -490,7 +505,7 @@ const handlers = {
     const text = String(b.text || "").trim();
     if (!text) return [400, 'Send {"text": "..."}'];
     if (text.length > MAX_SAY) return [413, `Keep each say under ${MAX_SAY} characters.`];
-    if (s.spoken + text.length > SPEECH_BUDGET) return [429, "This demo call's speech budget is used up. Say goodbye in chat and leave."];
+    if (s.spoken + text.length > s.speechBudget) return [429, "This demo call's speech budget is used up. Say goodbye in chat and leave."];
     s.spoken += text.length;
     const args = { text };
     if (b.emoji) args.emoji = String(b.emoji).slice(0, 8);
@@ -566,8 +581,126 @@ async function admin(req, parts) {
   return [404, { error: "unknown admin endpoint" }];
 }
 
+// --- the remote MCP endpoint (#971, step 1) ---------------------------------
+// POST /mcp/<token>: a Streamable HTTP MCP server, stateless (a fresh server per
+// request; the gateway session carries the state). It passes an allowlist of the
+// bot's REAL tools straight through, with their real schemas and replies, and
+// handles join_call / leave_call itself so the pool stays in charge. Tools that
+// reach the host or persist settings across users stay out (see #971).
+const MCP_PASSTHROUGH = new Set([
+  "wait_for_speech", "speak", "read_transcripts", "read_chat", "send_chat",
+  "set_avatar_emoji", "set_camera", "play_sound", "hold_voice",
+  "update_whiteboard", "read_whiteboard", "set_whiteboard_style", "share_whiteboard",
+  "start_share", "stop_sharing", "load_url", "reload_share", "get_shared_screenshot",
+]);
+// Arguments that pick a room or a bot: the session decides those, not the caller.
+const ROUTING_ARGS = ["room_id", "bot_name", "instance", "port", "force"];
+const MCP_CALL_MINUTES = Number(env.MCP_CALL_MINUTES || 60);
+const MCP_PER_MIN = 120;
+
+const stripRouting = (schema) => {
+  const props = { ...(schema?.properties || {}) };
+  ROUTING_ARGS.forEach((k) => delete props[k]);
+  return { ...schema, properties: props, required: (schema?.required || []).filter((k) => !ROUTING_ARGS.includes(k)) };
+};
+let mcpTools = null; // built once, from the first bot's own tool list
+async function mcpToolList() {
+  if (mcpTools) return mcpTools;
+  const { tools } = await bots[0].client.listTools();
+  const pass = tools.filter((t) => MCP_PASSTHROUGH.has(t.name)).map((t) => ({ ...t, inputSchema: stripRouting(t.inputSchema) }));
+  mcpTools = [
+    {
+      name: "join_call",
+      description: "Send the hosted bot into a Google Meet call. Pass the Meet link. Returns once the bot is in the call " +
+        "(up to two minutes), or says why it couldn't get in. Then say hello with speak and loop on wait_for_speech. " +
+        "There is one shared bot, so it may be busy: try again in a few minutes.",
+      inputSchema: { type: "object", properties: { url: { type: "string", description: "The Meet link, e.g. https://meet.google.com/abc-defg-hij" } }, required: ["url"] },
+    },
+    {
+      name: "leave_call",
+      description: "Take the bot out of the call and give it back to the pool. Always call this when the conversation is over.",
+      inputSchema: { type: "object", properties: {} },
+    },
+    {
+      name: "call_status",
+      description: "Where the bot stands: not in a call, joining, or in the call (and how long is left).",
+      inputSchema: { type: "object", properties: {} },
+    },
+    ...pass,
+  ];
+  return mcpTools;
+}
+
+const mcpText = (text, isError = false) => ({ content: [{ type: "text", text }], ...(isError ? { isError: true } : {}) });
+async function mcpCall(s, name, args = {}) {
+  if (!rateOk(s, "mcp", MCP_PER_MIN)) return mcpText("Too many requests, slow down.", true);
+  s.viaMcp = true;
+  if (name === "call_status") return mcpText(statusText(s));
+  if (name === "join_call") {
+    await agentArrived(s);
+    if (s.state === "in-call") return mcpText("Already in the call." + about(s));
+    const raw = String(args.url || args.room_id || "").trim();
+    const url = /^[a-z]{3}-[a-z]{4}-[a-z]{3}$/.test(raw) ? `https://meet.google.com/${raw}` : raw;
+    if (!s.bound && !MEET_URL.test(url)) return mcpText("Pass a Google Meet link, e.g. https://meet.google.com/abc-defg-hij.", true);
+    const [code, text] = s.state === "joining" ? await s.joinPromise : await startCall(s, s.bound ? s.meetUrl : url);
+    return mcpText(text, code >= 400);
+  }
+  if (name === "leave_call") {
+    if (!s.bot) return mcpText("Not in a call.");
+    await endCall(s, "left");
+    return mcpText("Left the call.");
+  }
+  if (!MCP_PASSTHROUGH.has(name)) return mcpText(`Unknown tool: ${name}`, true);
+  if (s.state === "joining") await s.joinPromise;
+  if (s.state !== "in-call") return mcpText("The bot isn't in a call. Call join_call first.", true);
+  await agentArrived(s);
+  const a = { ...args };
+  ROUTING_ARGS.forEach((k) => delete a[k]);
+  if (name === "load_url" && !/^https:\/\//i.test(String(a.url || ""))) return mcpText("The hosted bot only loads https:// pages.", true);
+  if (name === "speak") {
+    const n = String(a.text || "").length;
+    if (s.spoken + n > s.speechBudget) return mcpText("This session's speech budget is used up.", true);
+    s.spoken += n;
+  }
+  if (name === "wait_for_speech") {
+    if (s.listening) return mcpText("Already listening: wait for the previous wait_for_speech to return.", true);
+    s.listening = true;
+  }
+  try {
+    const bot = s.bot;
+    const res = await bot.client.callTool({ name, arguments: a }, undefined, { timeout: 120_000 });
+    if (name === "update_whiteboard" && !res.isError && !s.shared && s.bot === bot) {
+      const sh = await tool(bot, "start_share"); s.shared = sh.ok;
+    }
+    return res;
+  } finally {
+    if (name === "wait_for_speech") s.listening = false;
+  }
+}
+
+async function handleMcp(req, res, s) {
+  const server = new McpServer({ name: "vibeconferencing-hosted", version: "0.1.0" }, {
+    capabilities: { tools: {} },
+    instructions: "These tools drive a hosted Vibeconferencing bot in a Google Meet call. Ask the user for the Meet link, " +
+      "call join_call with it, say hello with speak, then loop on wait_for_speech and answer with speak until the " +
+      "conversation is over, and finish with leave_call. update_whiteboard shows markdown on the bot's shared screen.",
+  });
+  server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: await mcpToolList() }));
+  server.setRequestHandler(CallToolRequestSchema, async (r) => mcpCall(s, r.params.name, r.params.arguments || {}));
+  const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
+  res.on("close", () => { transport.close(); server.close(); });
+  await server.connect(transport);
+  await transport.handleRequest(req, res, await readJson(req));
+}
+
 // --- server -----------------------------------------------------------------
 if (DEMO_TOKEN) makeSession({ token: DEMO_TOKEN, hours: Infinity, label: "standing (DEMO_TOKEN)" });
+// Standing MCP users until there's real sign-in: MCP_TOKENS="Stan:<token>,Seth:<token>".
+for (const entry of (env.MCP_TOKENS || "").split(",").map((x) => x.trim()).filter(Boolean)) {
+  const [label, token] = entry.split(":");
+  if (!token || token.length < 16) { console.error(`[gateway] MCP_TOKENS entry for ${label} is too short, skipped`); continue; }
+  makeSession({ token, hours: Infinity, label: `mcp ${label}`, minutes: MCP_CALL_MINUTES, speechBudget: 200_000 });
+}
 
 // Sessions don't survive a restart, so a bot left in a call is an orphan: send it home.
 for (const bot of bots) {
@@ -583,7 +716,17 @@ http.createServer(async (req, res) => {
   const parts = new URL(req.url, "http://x").pathname.split("/").filter(Boolean);
   let status = 404, body = "Not found.", what = parts[0] || "/";
   try {
-    if (parts[0] === "s" && parts.length === 3) {
+    if (parts[0] === "mcp" && parts.length === 2) {
+      const s = sessions.get(parts[1]);
+      what = `${s ? tokenId(s.token) : "?"} mcp`;
+      if (!s || s.state === "ended") { status = s ? 410 : 404; body = { error: s ? "session ended" : "unknown token" }; }
+      else if (req.method !== "POST") { status = 405; body = { error: "POST only (stateless Streamable HTTP)" }; }
+      else {
+        await handleMcp(req, res, s);
+        console.log(`[gateway] POST ${what} -> ${res.statusCode} in ${Date.now() - t0}ms`);
+        return;
+      }
+    } else if (parts[0] === "s" && parts.length === 3) {
       const s = sessions.get(parts[1]);
       what = `${s ? tokenId(s.token) : "?"} ${parts[2]}`;
       if (!s) { /* 404 */ }
@@ -600,6 +743,7 @@ http.createServer(async (req, res) => {
       else { what = `admin ${parts[1] || ""}`; [status, body] = await admin(req, parts); }
     }
   } catch (e) {
+    if (res.headersSent) { console.log(`[gateway] ${req.method} ${what} failed mid-reply: ${e.message}`); res.end(); return; }
     [status, body] = [500, `Gateway error: ${e.message}`];
   }
   // Never log a token: sessions show as 6-character ids.

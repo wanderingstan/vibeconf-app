@@ -16,6 +16,6 @@ done
 [ "$(busy)" = "False" ] || { echo "Still busy after 30 min: not deploying."; exit 1; }
 scp -q -i $K "$D/gateway.mjs" "$D/prompt.md" $H:demo-gateway/
 ssh -i $K $H 'pkill -f "demo-gateway/gateway[.]mjs"; sleep 1' < /dev/null || true
-ssh -f -n -i $K $H 'cd ~/demo-gateway && setsid ./run.sh >> gateway.log 2>&1 < /dev/null &'
+ssh -f -n -i $K $H 'cd ~/demo-gateway && setsid ./run.sh >> gateway.log 2>&1 < /dev/null &' > /dev/null 2>&1
 sleep 8
 ssh -i $K $H 'grep "listening on" ~/demo-gateway/gateway.log | tail -1' < /dev/null

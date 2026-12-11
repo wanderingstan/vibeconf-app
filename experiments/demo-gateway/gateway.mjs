@@ -19,8 +19,15 @@
 // A bot is borrowed from the pool when a call starts and given back when it
 // ends, so a token never holds a bot while nobody is in a call.
 //
+// GREETER. In a bound session the bot is in the call before the visitor's agent
+// connects, so until then it greets: it shares a welcome card (the disclaimer,
+// and the one line that connects an agent: "Read <base>/prompt and follow it"),
+// posts the same line in the Meet chat, and the first time someone speaks it
+// says the disclaimer aloud. It steps aside on the agent's first request.
+//
 // Visitor endpoints, all under /s/<token>/ (plain text replies, made for agents):
-//   GET  status              where the session stands
+//   GET  status              where the session stands (JSON with Accept: application/json)
+//   GET  prompt              the full prompt for an agent, with this session's address in it
 //   POST join   {url?}       bring the bot into the call (url only for open sessions)
 //   GET  listen              wait for speech (long poll, up to ~55 s); returns text
 //   POST say    {text, emoji?}
@@ -60,6 +67,7 @@ import crypto from "node:crypto";
 import { pathToFileURL } from "node:url";
 import os from "node:os";
 import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 
 const env = process.env;
 const ADMIN_TOKEN = env.ADMIN_TOKEN || "";
@@ -83,6 +91,7 @@ const ENDED_KEEP_MS = 60 * 60_000; // keep ended sessions this long, to answer "
 const MEET_URL = /^https:\/\/meet\.google\.com\/[a-z]{3}-[a-z]{4}-[a-z]{3}(\?[^\s]*)?$/;
 const meetCode = (url) => url.match(/[a-z]{3}-[a-z]{4}-[a-z]{3}/)[0];
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const PROMPT_TEMPLATE = readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), "prompt.md"), "utf8");
 
 // --- the bot pool -----------------------------------------------------------
 const sdk = (p) => import(pathToFileURL(path.join(MCP_DIR, "node_modules/@modelcontextprotocol/sdk/dist/esm", p)).href);
@@ -172,6 +181,7 @@ function makeSession({ token = newToken(), meetUrl = null, hours, minutes = CALL
     state: "idle", bot: null, joinPromise: null,
     callEndsAt: null, timers: [], spoken: 0, shared: false, listening: false,
     hits: new Map(), endedReason: null, expiryTimer: null,
+    agentConnected: false, greeter: null, greetedAloud: false,
   };
   sessions.set(token, s);
   if (s.expiresAt !== Infinity) s.expiryTimer = setTimeout(() => endSession(s, "expired"), s.expiresAt - Date.now());
@@ -205,6 +215,7 @@ function startCall(s, url) {
         if (s.bot === bot) tool(bot, "send_chat", { text: "This demo call ends in one minute." }).catch(() => {});
       }, s.callMs - 60_000));
     }
+    if (!s.agentConnected) s.greeter = greet(s, bot).catch((e) => console.warn(`[gateway] greeter: ${e.message}`));
     // In the call isn't the same as hearing it: wait for captions too, or the
     // visitor's first words land before the bot can hear them.
     const hearing = await waitForCaptions(bot, meetCode(url), 30_000);
@@ -227,7 +238,7 @@ async function endCall(s, reason, { retryable = false } = {}) {
   const bot = s.bot;
   if (!bot) return;
   s.timers.forEach(clearTimeout); s.timers = [];
-  s.bot = null; s.callEndsAt = null; s.shared = false;
+  s.bot = null; s.callEndsAt = null; s.shared = false; s.agentConnected = false;
   const final = s.bound && !retryable;
   s.state = final ? "ended" : "idle";
   if (final) { s.endedReason = reason; retire(s); }
@@ -247,6 +258,70 @@ async function endSession(s, reason) {
 function retire(s) {
   clearTimeout(s.expiryTimer);
   setTimeout(() => sessions.delete(s.token), ENDED_KEEP_MS).unref();
+}
+
+const sessionBase = (s) => `${PUBLIC_BASE}/s/${s.token}`;
+const connectLine = (s) => `Read ${sessionBase(s)}/prompt and follow it.`;
+function renderPrompt(s) {
+  return PROMPT_TEMPLATE
+    .replaceAll("{{BASE}}", sessionBase(s))
+    .replaceAll("{{MEET_URL}}", s.meetUrl || "https://meet.google.com/abc-defg-hij")
+    .replaceAll("{{MINUTES}}", String(Math.round(s.callMs / 60_000)));
+}
+
+const DISCLAIMER_SPOKEN = "Hi! I'm a demo bot from Vibeconferencing, waiting for your AI agent to take over my voice. " +
+  "This call is transcribed so the agent can follow it. To connect yours, see the chat or my shared screen.";
+
+async function greet(s, bot) {
+  const still = () => s.bot === bot && s.state === "in-call" && !s.agentConnected;
+  const mins = Math.round(s.callMs / 60_000);
+  const card = [
+    "# Waiting for your agent",
+    "",
+    "This bot is a body for **your own AI agent**: it will hear the call, talk, and draw here.",
+    "",
+    "**To connect your agent, give it this line:**",
+    "",
+    "`" + connectLine(s) + "`",
+    "",
+    "Or paste the full prompt from the page where you started the call.",
+    "",
+    "---",
+    "",
+    `*Vibeconferencing demo. This call is transcribed so an AI agent can follow it, and it ends after ${mins} minutes.*`,
+  ].join("\n");
+  if (!still()) return;
+  const b = await tool(bot, "update_whiteboard", { content: card });
+  if (b.ok && still()) { const sh = await tool(bot, "start_share"); s.shared = sh.ok; }
+  if (still()) await tool(bot, "send_chat", { text: `Vibeconferencing demo: this call is transcribed so an AI agent can follow it. To connect your agent, give it this line: ${connectLine(s)}` });
+  // Listen in short slices, so the agent never waits long for the greeter to let go.
+  while (still()) {
+    const r = await tool(bot, "wait_for_speech", { timeout_seconds: 5 });
+    if (!still()) break;
+    const spoke = r.ok && !/^\(No one spoke/.test(r.text) && !/^(Error|Call failed|Session displaced)/.test(r.text);
+    if (spoke && !s.greetedAloud) {
+      s.greetedAloud = true;
+      await tool(bot, "speak", { text: DISCLAIMER_SPOKEN });
+    }
+    if (!r.ok) await sleep(2000);
+  }
+}
+
+// The visitor's agent has made a real request: the greeter steps aside. Waits
+// for a greeter listen in flight (at most ~5 s) so the two never overlap.
+async function agentArrived(s) {
+  if (s.agentConnected) return;
+  s.agentConnected = true;
+  console.log(`[gateway] session ${tokenId(s.token)} agent connected`);
+  if (s.greeter) await s.greeter;
+}
+
+function statusJson(s) {
+  return {
+    state: s.state, bot: s.bot?.name || null, agentConnected: s.agentConnected,
+    secondsLeft: s.callEndsAt ? Math.max(0, Math.round((s.callEndsAt - Date.now()) / 1000)) : null,
+    endedReason: s.endedReason, text: statusText(s),
+  };
 }
 
 function statusText(s) {
@@ -295,9 +370,13 @@ function send(res, status, body) {
 // --- visitor endpoints ------------------------------------------------------
 const NOT_IN_CALL = [409, "The bot isn't in a call. POST join first."];
 const handlers = {
-  async "GET status"(s) { return [200, statusText(s)]; },
+  async "GET status"(s, _b, req) {
+    return [200, /application\/json/.test(req.headers.accept || "") ? statusJson(s) : statusText(s)];
+  },
+  async "GET prompt"(s) { return [200, renderPrompt(s)]; },
   async "POST join"(s, b) {
-    if (s.state === "in-call") return [200, `${s.bot.name} is already in the call. Start (or keep) the listen loop.`];
+    await agentArrived(s);
+    if (s.state === "in-call") return [200, "You're in the call now. Say a short hello (POST say), then start the listen loop."];
     if (s.state === "joining") return s.joinPromise;
     let url = s.meetUrl;
     if (!s.bound) {
@@ -307,6 +386,7 @@ const handlers = {
     return startCall(s, url);
   },
   async "GET listen"(s) {
+    await agentArrived(s);
     if (s.state === "joining") await s.joinPromise;
     if (s.state !== "in-call") return NOT_IN_CALL;
     if (s.listening) return [409, "Already listening: wait for the previous listen to return, then call it again."];
@@ -318,6 +398,7 @@ const handlers = {
   },
   async "POST say"(s, b) {
     if (s.state !== "in-call") return NOT_IN_CALL;
+    await agentArrived(s);
     const text = String(b.text || "").trim();
     if (!text) return [400, 'Send {"text": "..."}'];
     if (text.length > MAX_SAY) return [413, `Keep each say under ${MAX_SAY} characters.`];
@@ -330,6 +411,7 @@ const handlers = {
   },
   async "POST board"(s, b) {
     if (s.state !== "in-call") return NOT_IN_CALL;
+    await agentArrived(s);
     const md = String(b.markdown ?? b.content ?? "");
     if (!md.trim()) return [400, 'Send {"markdown": "..."}'];
     const bot = s.bot;
@@ -339,6 +421,7 @@ const handlers = {
   },
   async "POST chat"(s, b) {
     if (s.state !== "in-call") return NOT_IN_CALL;
+    await agentArrived(s);
     const text = String(b.text || "").trim();
     if (!text) return [400, 'Send {"text": "..."}'];
     const r = await tool(s.bot, "send_chat", { text: text.slice(0, MAX_CHAT) });
@@ -351,11 +434,11 @@ const handlers = {
     return [200, bound ? "Left the call. This session is over: thanks for trying it!" : "Left the call."];
   },
 };
-const LIMITS = { status: 30, join: 3, listen: 30, say: 20, board: 10, chat: 10, leave: 3 };
+const LIMITS = { status: 30, prompt: 10, join: 3, listen: 30, say: 20, board: 10, chat: 10, leave: 3 };
 
 // --- operator endpoints -----------------------------------------------------
 const pub = (s) => ({
-  id: tokenId(s.token), label: s.label, bound: s.bound, state: s.state,
+  id: tokenId(s.token), label: s.label, bound: s.bound, state: s.state, agentConnected: s.agentConnected,
   bot: s.bot?.name || null,
   meetCode: s.meetUrl ? meetCode(s.meetUrl) : null,
   callEndsAt: s.callEndsAt ? new Date(s.callEndsAt).toISOString() : null,
@@ -378,7 +461,7 @@ async function admin(req, parts) {
     if (meetUrl && !bots.some((x) => !x.session)) return [503, { error: "all bots busy" }];
     const s = makeSession({ meetUrl, minutes, hours, label: b.label || "" });
     if (meetUrl) startCall(s, meetUrl); // don't wait: the visitor's page polls status
-    return [200, { token: s.token, base: `${PUBLIC_BASE}/s/${s.token}`, ...pub(s) }];
+    return [200, { token: s.token, base: sessionBase(s), connectLine: connectLine(s), prompt: renderPrompt(s), ...pub(s) }];
   }
   if (key === "GET sessions" && parts.length === 2) {
     return [200, { sessions: [...sessions.values()].map(pub) }];
@@ -419,9 +502,9 @@ http.createServer(async (req, res) => {
       else if (s.state === "ended") [status, body] = [410, statusText(s)];
       else {
         const name = parts[2], h = handlers[`${req.method} ${name}`];
-        if (!h) [status, body] = [404, "Unknown endpoint. Use: GET status, POST join, GET listen, POST say, POST board, POST chat, POST leave."];
+        if (!h) [status, body] = [404, "Unknown endpoint. Use: GET status, GET prompt, POST join, GET listen, POST say, POST board, POST chat, POST leave."];
         else if (!rateOk(s, name, LIMITS[name])) [status, body] = [429, "Too many requests, slow down."];
-        else [status, body] = await h(s, req.method === "POST" ? await readJson(req) : {});
+        else [status, body] = await h(s, req.method === "POST" ? await readJson(req) : {}, req);
       }
     } else if (parts[0] === "admin") {
       const auth = String(req.headers.authorization || "").replace(/^Bearer\s+/i, "");

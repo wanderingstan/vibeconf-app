@@ -200,6 +200,44 @@ function findCloseAffordance(dlg) {
 }
 
 const KNOWN_MODAL_HEADINGS = MEET.modals.knownHeadings; // for clearer logging only — NOT a gate
+// Signed-out pre-join: "sign in ... or continue as a guest". A bot that isn't
+// signed in can only continue as a guest, so pick that. Signed-in bots never
+// see this dialog, so it can't downgrade an account join. Called from the modal
+// sweep AND from autoJoin's name step: the "Your name" field only exists once
+// this dialog is gone, so the join flow can't leave it to the sweep's timing.
+function clickContinueAsGuest() {
+  const want = MEET.modals.continueAsGuestText;
+  const gdlg = [...document.querySelectorAll(MEET.modals.anyDialog)].find(isVisible);
+  if (!gdlg) return false;
+  // startsWith, not ===: the visible label carries an arrow ("Continue as guest →").
+  const btn = [...gdlg.querySelectorAll('button, [role="button"]')].filter(isVisible).find((b) =>
+    (b.getAttribute('aria-label') || '').trim().toLowerCase().startsWith(want) ||
+    (b.textContent || '').trim().toLowerCase().startsWith(want));
+  if (!btn) return false;
+  btn.click();
+  console.log('[electron-meet] Clicked "Continue as guest" on the sign-in-or-guest dialog');
+  return true;
+}
+
+// The guest pre-join "Your name" field. Meet now puts the sign-in-or-guest
+// dialog in front of it, so in guest mode a single look 3 s in found nothing:
+// the bot warned, the sweep clicked "Continue as guest" a second later, and the
+// join went ahead with the field empty, which leaves the bot on the pre-join
+// screen without ever asking to be admitted (2026-12-11). So: clear the dialog
+// here, and give the field time to render. Account mode has no such field
+// (#170), so it gets one look and no wait.
+const NAME_INPUT_WAIT_MS = 10000;
+async function findNameInput({ wait }) {
+  const deadline = Date.now() + (wait ? NAME_INPUT_WAIT_MS : 0);
+  for (;;) {
+    const input = MEET.join.nameInputs.map((sel) => document.querySelector(sel)).find(Boolean) || null;
+    if (input) return input;
+    if (wait && clickContinueAsGuest()) { await delay(500); continue; }
+    if (Date.now() >= deadline) return null;
+    await delay(250);
+  }
+}
+
 let _lastModalDumpAt = 0;
 // #141: distinct dialog titles we've already sampled — one DOM dump each.
 const _unknownModalDumped = new Set();
@@ -385,24 +423,7 @@ function dismissBlockingModals() {
     return false;
   }
 
-  // Signed-out pre-join: "sign in ... or continue as a guest". A bot that isn't
-  // signed in can only continue as a guest, so pick that. Signed-in bots never
-  // see this dialog, so it can't downgrade an account join.
-  {
-    const want = MEET.modals.continueAsGuestText;
-    const gdlg = [...document.querySelectorAll(MEET.modals.anyDialog)].find(isVisible);
-    if (gdlg) {
-      // startsWith, not ===: the visible label carries an arrow ("Continue as guest →").
-      const btn = [...gdlg.querySelectorAll('button, [role="button"]')].filter(isVisible).find((b) =>
-        (b.getAttribute('aria-label') || '').trim().toLowerCase().startsWith(want) ||
-        (b.textContent || '').trim().toLowerCase().startsWith(want));
-      if (btn) {
-        btn.click();
-        console.log('[electron-meet] Clicked "Continue as guest" on the sign-in-or-guest dialog');
-        return true;
-      }
-    }
-  }
+  if (clickContinueAsGuest()) return true;
 
   // General case (#141): a dialog whose ONLY actionable control is a
   // close/dismiss affordance has nothing to decide, so closing it is always
@@ -2035,8 +2056,14 @@ async function autoJoin(botName) {
     // Electron session is signed in to a Google account and Meet will show
     // the bot under that account's display name instead (see #167). Warn so
     // the mismatch isn't silent.
-    const nameInput =
-      MEET.join.nameInputs.map((sel) => document.querySelector(sel)).find(Boolean) || null;
+    let mode = 'guest';
+    try {
+      const info = await host.getMode();
+      if (info?.mode) mode = info.mode;
+    } catch (err) {
+      console.warn('[electron-meet] get-meet-mode failed, assuming guest:', err.message);
+    }
+    const nameInput = await findNameInput({ wait: mode === 'guest' });
 
     if (nameInput) {
       await typeIntoInput(nameInput, botName);
@@ -2053,15 +2080,8 @@ async function autoJoin(botName) {
       // is signed in to Google, so Meet skips the guest pre-join and uses the
       // account's display name. Only warn when we're actually in guest mode
       // and the input genuinely wasn't found (something's off).
-      let mode = 'guest';
-      try {
-        const info = await host.getMode();
-        if (info?.mode) mode = info.mode;
-      } catch (err) {
-        console.warn('[electron-meet] get-meet-mode failed, assuming guest:', err.message);
-      }
       if (mode === 'guest') {
-        const msg = `Guest mode but no "Your name" input on pre-join — the bot will appear under whatever Meet picks. Persona was "${botName}".`;
+        const msg = `Guest mode but no "Your name" input on pre-join after ${NAME_INPUT_WAIT_MS / 1000}s — the bot will appear under whatever Meet picks. Persona was "${botName}".`;
         console.warn('[electron-meet] ⚠️  ' + msg);
         meetProvider.emit(CALL_EVENTS.notice, { action: 'error', message: msg });
       } else {

@@ -301,7 +301,9 @@ async function greet(s, bot) {
   if (!still()) return;
   const b = await tool(bot, "update_whiteboard", { content: card });
   if (b.ok && still()) { const sh = await tool(bot, "start_share"); s.shared = sh.ok; }
-  if (still()) await tool(bot, "send_chat", { text: `Vibeconferencing demo: this call is transcribed so an AI agent can follow it. To connect your agent, give it this line: ${connectLine(s)}` });
+  // Two messages, so the line stands alone and copies cleanly.
+  if (still()) await tool(bot, "send_chat", { text: "Vibeconferencing demo: this call is transcribed so an AI agent can follow it. To connect your agent, paste the prompt from the page where you started this call, or give your agent the next line:" });
+  if (still()) await tool(bot, "send_chat", { text: connectLine(s) });
   // Listen in short slices, so the agent never waits long for the greeter to let go.
   while (still()) {
     const r = await tool(bot, "wait_for_speech", { timeout_seconds: 5 });

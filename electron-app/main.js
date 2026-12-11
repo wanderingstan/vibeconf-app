@@ -5114,6 +5114,12 @@ let shareTitleBar = true;
 // handler uses frame capture instead. Persisted, so someone who wants it around
 // (to drive the board by hand) keeps it across shares.
 let shareWindowVisible = false;  // seeded from the store in createWhiteboardWindow
+// Whether the current share window renders offscreen (the shareWindowOffscreen
+// preference, read in createWhiteboardWindow). An offscreen window keeps
+// sending frames when this bot's macOS account isn't the one at the screen,
+// where a normal one stops drawing and the share goes blank. It can never be
+// shown, so the visibility toggle refuses while it is on.
+let shareWindowOffscreen = false;
 // How long the Present-now trigger waits for the bot to actually be in the call
 // before clicking, and how long it then keeps retrying. Both were effectively
 // one combined 10s budget, which a slow Meet join could consume on its own.
@@ -5285,10 +5291,11 @@ function broadcastShareWindowState() {
   try {
     broadcastToRenderers('share-window-state', {
       exists,
-      visible: exists && shareWindowVisible,
+      visible: exists && shareWindowVisible && !shareWindowOffscreen,
       // Capture is always frame-based now, so hiding the window never blacks
-      // out a live share — nothing for the toggle to refuse.
+      // out a live share. An offscreen window can't be shown at all.
       lockedVisible: false,
+      offscreen: exists && shareWindowOffscreen,
     });
   } catch { /* panel not up yet */ }
 }
@@ -5302,7 +5309,14 @@ function createWhiteboardWindow(roomUrl) {
     console.warn('[electron] Could not read shareWindowVisible:', err.message);
     shareWindowVisible = false;
   }
-  console.log('[electron] Share window will start', shareWindowVisible ? 'VISIBLE' : 'hidden');
+  try {
+    shareWindowOffscreen = store.get('shareWindowOffscreen') === true;
+  } catch (err) {
+    console.warn('[electron] Could not read shareWindowOffscreen:', err.message);
+    shareWindowOffscreen = false;
+  }
+  console.log('[electron] Share window will start',
+    shareWindowOffscreen ? 'OFFSCREEN (30 fps, never shown)' : (shareWindowVisible ? 'VISIBLE' : 'hidden'));
 
   // Square share surface (#4): Meet stacks the participant tiles down the RIGHT
   // of a shared screen, so a 16:9 board wasted width behind the tiles and left the
@@ -5344,8 +5358,16 @@ function createWhiteboardWindow(roomUrl) {
     // deliberately clamps it into the work area, since macOS won't reliably keep
     // a window off it). Hidden or occluded, Chromium would throttle its
     // timers/rAF and freeze whiteboard/page animations in what participants see.
-    webPreferences: { contextIsolation: true, nodeIntegration: false, partition: SESSION_PARTITION, backgroundThrottling: false },
+    webPreferences: { contextIsolation: true, nodeIntegration: false, partition: SESSION_PARTITION, backgroundThrottling: false, offscreen: shareWindowOffscreen },
   });
+  if (shareWindowOffscreen) {
+    // Offscreen rendering paces itself on this clock, not on a display, so it
+    // keeps drawing (and the frame capture keeps getting frames) when another
+    // macOS account has the screen. Measured 2026-12-11 on the mini: a normal
+    // share window's capture froze at the switch; an offscreen one kept ~30 fps.
+    win.webContents.setFrameRate(30);
+    win.webContents.on('paint', () => { /* frames go to the capture, not here */ });
+  }
   // Pin the BrowserWindow title so the loaded page can't overwrite it. The
   // share-handler matches the desktopCapturer source by this exact title to
   // avoid accidentally picking the main app window (which holds the Meet
@@ -5376,7 +5398,7 @@ function createWhiteboardWindow(roomUrl) {
   positionShareWindow(win, { force: true });
   // showInactive, never show(): even when visible this window must not steal
   // focus from the call.
-  if (shareWindowVisible) win.showInactive();
+  if (shareWindowVisible && !shareWindowOffscreen) win.showInactive();
 
   // Follow the app window. Same mechanism as the Slack huddle popup, minus the
   // parenting: parenting would force the board to float above the app, and this
@@ -14366,16 +14388,20 @@ function setupIPC() {
     const exists = !!(whiteboardWindow && !whiteboardWindow.isDestroyed());
     return {
       exists,
-      visible: exists && shareWindowVisible,
+      visible: exists && shareWindowVisible && !shareWindowOffscreen,
       // Capture is always frame-based, so hiding the window never blacks out
-      // a live share.
+      // a live share. An offscreen window can't be shown at all.
       lockedVisible: false,
+      offscreen: exists && shareWindowOffscreen,
     };
   });
 
   ipcMain.handle('toggle-share-window', () => {
     if (!whiteboardWindow || whiteboardWindow.isDestroyed()) {
       return { ok: false, error: 'Nothing is being shared' };
+    }
+    if (shareWindowOffscreen) {
+      return { ok: false, error: 'The share window renders offscreen (shareWindowOffscreen), so it cannot be shown' };
     }
     const want = !shareWindowVisible;
     shareWindowVisible = want;
@@ -14683,7 +14709,8 @@ function setupIPC() {
     // would drive it somewhere and have nothing to look at — seeing where the
     // browser landed IS the point of this command. showInactive, not show: it
     // must not steal focus from the URL prompt or, worse, from Meet mid-call.
-    try { whiteboardWindow.showInactive(); } catch { /* ignore */ }
+    // (An offscreen share window has nothing to show.)
+    if (!shareWindowOffscreen) { try { whiteboardWindow.showInactive(); } catch { /* ignore */ } }
     return { ok: true, url, sharing: !!localServer.sharing };
   });
 

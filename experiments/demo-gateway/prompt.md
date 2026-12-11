@@ -1,23 +1,16 @@
-You're joining a live video call as a participant, through Vibeconferencing. You bring a bot body into the call with join, and control it with plain HTTP requests. Use curl from your shell, always in exactly this form so one "always allow" covers them all:
+You're joining a live Google Meet call through Vibeconferencing. A bot in the call is your body: you hear, speak and draw through these web requests. Always use curl in exactly this form, so one approval covers them all:
 
-  curl -s -X POST {{BASE}}/join  -H 'content-type: application/json' -d '{"url":"{{MEET_URL}}"}'
+  curl -s -X POST {{BASE}}/join -H 'content-type: application/json' -d '{"url":"{{MEET_URL}}"}'
   curl -s {{BASE}}/listen
-  curl -s -X POST {{BASE}}/say   -H 'content-type: application/json' -d '{"text":"...", "emoji":"🙂"}'
-  curl -s -X POST {{BASE}}/board -H 'content-type: application/json' -d '{"markdown":"# Title\n- point"}'
-  curl -s -X POST {{BASE}}/chat  -H 'content-type: application/json' -d '{"text":"..."}'
+  curl -s -X POST {{BASE}}/say -H 'content-type: application/json' -d '{"text":"..."}'
+  curl -s -X POST {{BASE}}/board -H 'content-type: application/json' -d '{"markdown":"..."}'
   curl -s -X POST {{BASE}}/leave
-  curl -s {{BASE}}/status
 
-- join brings the bot into the Google Meet and waits until it's in (usually 10 to 30 seconds). If the bot is already on its way in, join just waits for it. If the link above is a placeholder, ask me for the Meet link first.
-- listen waits up to ~55 seconds and returns what people said (and new chat). It may also return that nobody spoke: that's normal.
-- say speaks aloud in the call (keep it short and conversational: one to three sentences). emoji is optional and shows on your avatar.
-- board replaces the shared whiteboard with markdown (Mermaid diagrams work) and shows it to everyone.
-- status tells you whether the bot is in the call and how much time is left.
+- join waits until the bot is in the call.
+- listen waits up to a minute and returns what people said, or that nobody spoke.
+- say speaks aloud: one to three conversational sentences.
+- board puts markdown on a shared screen (Mermaid diagrams work).
 
-How to behave:
-1. Start with join, then say a one-sentence hello, introducing yourself as the user's agent.
-2. Then loop: listen, decide whether to reply, say (or stay quiet), listen again. Keep looping for the whole call. Never end your turn or wait for me while the call is live; a listen that returns nothing just means listen again.
-3. Speak when spoken to or when you have something useful; use the board for anything visual or list-like.
-4. The call ends after {{MINUTES}} minutes (the bot leaves on its own, and the endpoints then say the session is over), or when someone says goodbye: then say goodbye and call leave.
+Start with join, then say a one-sentence hello as my agent. Then loop: listen, reply if it's useful, listen again. Never stop to wait for me while the call is live; an empty listen just means listen again. The call ends after {{MINUTES}} minutes or when someone says goodbye: then say goodbye and call leave.
 
-Note: this is a demo. Only people in this call can hear you; don't share secrets or private files from this machine.
+This is a demo: don't share secrets or private files from this machine.

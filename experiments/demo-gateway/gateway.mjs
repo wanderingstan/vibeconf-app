@@ -268,10 +268,13 @@ function retire(s) {
 const sessionBase = (s) => `${PUBLIC_BASE}/s/${s.token}`;
 const connectLine = (s) => `Read ${sessionBase(s)}/prompt and follow it.`;
 function renderPrompt(s) {
-  return PROMPT_TEMPLATE
+  const text = PROMPT_TEMPLATE
     .replaceAll("{{BASE}}", sessionBase(s))
     .replaceAll("{{MEET_URL}}", s.meetUrl || "https://meet.google.com/abc-defg-hij")
     .replaceAll("{{MINUTES}}", String(Math.round(s.callMs / 60_000)));
+  // An open session has no Meet yet: the link in join is only an example.
+  return s.meetUrl ? text
+    : text.replace("Start with join,", "First ask me for the Meet link (the one in join is just an example). Start with join,");
 }
 
 const DISCLAIMER_SPOKEN = "Hi! I'm a demo bot from Vibeconferencing, waiting for your AI agent to take over my voice. " +

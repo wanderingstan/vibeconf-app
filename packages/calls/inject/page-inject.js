@@ -5,6 +5,80 @@
   'use strict';
 
   // ---------------------------------------------------------------------------
+  // Animation-frame fallback: keep requestAnimationFrame callbacks running when
+  // the page gets no animation frames.
+  //
+  // The bug (2026-12-11, Ted on the Mac mini): a bot whose macOS account is
+  // logged in but NOT the one at the screen (fast user switching) answers
+  // WhatsApp calls with working audio and NO video. Measured on the mini with a
+  // test Electron app started while its account was at the screen: once the
+  // screen switched to another account, requestAnimationFrame stopped firing
+  // (Chromium paces frames on the display, which that account no longer has),
+  // while timers, the AudioContext, the camera canvas, its captureStream track
+  // and a WebRTC encoder all kept running at full rate. So our camera keeps
+  // producing frames; what stops is whatever the call page drives from
+  // requestAnimationFrame. The same stall is why get_call_screenshot hangs.
+  //
+  // The fix: wrap requestAnimationFrame. Callbacks still go to the native one,
+  // and a heartbeat on the native one notes when frames last arrived. If none
+  // have for stallMs, a timer runs the waiting callbacks itself, once each, in
+  // order, with performance.now() as the timestamp. When native frames return,
+  // the timer goes quiet again. It installs at document_start, before the
+  // page's scripts can keep their own reference to the native function.
+  // ---------------------------------------------------------------------------
+
+  function installRafFallback(win, { stallMs = 100, tickMs = 33, log = () => {} } = {}) {
+    const nativeRaf = win.requestAnimationFrame && win.requestAnimationFrame.bind(win);
+    const nativeCancel = win.cancelAnimationFrame && win.cancelAnimationFrame.bind(win);
+    if (!nativeRaf || !nativeCancel) return null;
+    const now = () => win.performance.now();
+    const pending = new Map(); // our id -> { cb, nativeId }, in request order
+    let nextId = 1;
+    let lastNativeFrame = now();
+    let stalled = false;
+
+    const heartbeat = () => {
+      lastNativeFrame = now();
+      if (stalled) { stalled = false; log('animation frames are back; native requestAnimationFrame again'); }
+      nativeRaf(heartbeat);
+    };
+    nativeRaf(heartbeat);
+
+    win.requestAnimationFrame = function requestAnimationFrame(cb) {
+      const id = nextId++;
+      const entry = { cb, nativeId: 0 };
+      pending.set(id, entry);
+      entry.nativeId = nativeRaf((t) => { if (pending.delete(id)) cb(t); });
+      return id;
+    };
+    win.cancelAnimationFrame = function cancelAnimationFrame(id) {
+      const entry = pending.get(id);
+      if (!entry) return;
+      pending.delete(id);
+      nativeCancel(entry.nativeId);
+    };
+
+    // Runs the callbacks waiting when it starts; ones they request wait for the
+    // next tick, as with native frames.
+    const flush = () => {
+      if (now() - lastNativeFrame < stallMs) return;
+      if (!stalled) { stalled = true; log(`no animation frames for ${stallMs}ms; a ${tickMs}ms timer runs requestAnimationFrame callbacks`); }
+      if (!pending.size) return;
+      const batch = [...pending.values()];
+      pending.clear();
+      const t = now();
+      for (const entry of batch) {
+        nativeCancel(entry.nativeId);
+        try { entry.cb(t); } catch (err) { win.setTimeout(() => { throw err; }, 0); }
+      }
+    };
+    win.setInterval(flush, tickMs);
+    return { flush, isStalled: () => stalled, pendingCount: () => pending.size };
+  }
+
+  installRafFallback(window, { log: (m) => console.log(`[bots-in-calls] ${m}`) });
+
+  // ---------------------------------------------------------------------------
   // Configuration (updated via postMessage from content script / popup)
   // ---------------------------------------------------------------------------
 

@@ -87,7 +87,12 @@ const MAX_BODY = 64 * 1024;
 const MAX_SAY = 600;        // characters per say
 const MAX_CHAT = 500;
 const SPEECH_BUDGET = 6000; // characters spoken per call (demo cap)
-const ENDED_KEEP_MS = 60 * 60_000; // keep ended sessions this long, to answer "ended" instead of 404
+const ENDED_KEEP_MS = 60 * 60_000;
+// Leaving an empty call: wait longer before anyone has shown up (the visitor is
+// still pasting the prompt) than after everyone has left.
+const ALONE_BEFORE_ANYONE_MS = Number(env.ALONE_BEFORE_ANYONE_MS || 5 * 60_000);
+const ALONE_AFTER_LEFT_MS = Number(env.ALONE_AFTER_LEFT_MS || 60_000);
+const ALONE_POLL_MS = Number(env.ALONE_POLL_MS || 10_000); // keep ended sessions this long, to answer "ended" instead of 404
 const MEET_URL = /^https:\/\/meet\.google\.com\/[a-z]{3}-[a-z]{4}-[a-z]{3}(\?[^\s]*)?$/;
 const meetCode = (url) => url.match(/[a-z]{3}-[a-z]{4}-[a-z]{3}/)[0];
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -150,6 +155,38 @@ function localToken(bot) {
     return readFileSync(path.join(os.homedir(), ".vibeconferencing", "local-tokens", `${bot.port}.token`), "utf8").trim();
   } catch { return ""; }
 }
+// Who's in the room, from the same sync endpoint. Returns null when unknown.
+async function roomPeople(bot, roomId) {
+  try {
+    const r = await fetch(`${bot.baseUrl}/api/sync/${roomId}`, {
+      headers: { Authorization: `Bearer ${localToken(bot)}` },
+      signal: AbortSignal.timeout(3000),
+    });
+    const list = (await r.json())?.participants;
+    return Array.isArray(list) ? list : null;
+  } catch { return null; }
+}
+
+// Leave a call nobody else is in. Only trusts a participant list that includes
+// the bot itself: an empty or missing list means tracking isn't working, and a
+// glitch there must never eject a live call.
+function watchAlone(s, bot) {
+  let seenOthers = false, aloneSince = null;
+  const timer = setInterval(async () => {
+    if (s.bot !== bot || s.state !== "in-call") return clearInterval(timer);
+    const people = await roomPeople(bot, meetCode(s.meetUrl));
+    if (!people || !people.some((p) => p.isSelf)) { aloneSince = null; return; }
+    const others = people.filter((p) => !p.isSelf && !p.isPseudo).length;
+    if (others > 0) { seenOthers = true; aloneSince = null; return; }
+    aloneSince ??= Date.now();
+    if (Date.now() - aloneSince >= (seenOthers ? ALONE_AFTER_LEFT_MS : ALONE_BEFORE_ANYONE_MS)) {
+      clearInterval(timer);
+      endCall(s, seenOthers ? "everyone left" : "nobody joined");
+    }
+  }, ALONE_POLL_MS);
+  s.timers.push(timer);
+}
+
 async function waitForCaptions(bot, roomId, ms) {
   const end = Date.now() + ms;
   while (Date.now() < end) {
@@ -215,6 +252,7 @@ function startCall(s, url) {
         if (s.bot === bot) tool(bot, "send_chat", { text: "This demo call ends in one minute." }).catch(() => {});
       }, s.callMs - 60_000));
     }
+    watchAlone(s, bot);
     if (!s.agentConnected) s.greeter = greet(s, bot).catch((e) => console.warn(`[gateway] greeter: ${e.message}`));
     // In the call isn't the same as hearing it: wait for captions too, or the
     // visitor's first words land before the bot can hear them.
@@ -223,7 +261,7 @@ function startCall(s, url) {
     return [200, (hearing
       ? "You're in the call now and can hear it."
       : "You're in the call now, but hearing may take a few more seconds.") +
-      ` Say a short hello (POST say), then start the listen loop. The call lasts ${mins} minute${mins === 1 ? "" : "s"}.`];
+      ` Say a short hello (POST say), then start the listen loop. The call lasts ${mins} minute${mins === 1 ? "" : "s"}.` + ABOUT];
   })().catch(async (e) => {
     await endCall(s, `join error: ${e.message}`, { retryable: true });
     return [502, `Join failed: ${e.message}`];
@@ -378,6 +416,14 @@ function send(res, status, body) {
 }
 
 // --- visitor endpoints ------------------------------------------------------
+// Context for the agent, in its join reply: what it's using, in case anyone in
+// the call asks. Facts it may pass on, not instructions to sell.
+const ABOUT = "\n\nAbout the tool you're using, in case anyone asks: this is a short demo of Vibeconferencing " +
+  "(https://vibeconferencing.com), a free, open-source app that gives AI agents a body in video calls. The full version " +
+  "installs on the user's own computer and connects to agents like you through MCP. It joins their own calls on Google Meet, " +
+  "Zoom, Microsoft Teams, WhatsApp, Telegram and ordinary phone calls, and adds screen sharing, recording, a choice of voices, " +
+  "and more. If someone wants their agent in their own calls, point them to the website.";
+
 const NOT_IN_CALL = [409, "The bot isn't in a call. POST join first."];
 const handlers = {
   async "GET status"(s, _b, req) {
@@ -386,7 +432,7 @@ const handlers = {
   async "GET prompt"(s) { return [200, renderPrompt(s)]; },
   async "POST join"(s, b) {
     await agentArrived(s);
-    if (s.state === "in-call") return [200, "You're in the call now. Say a short hello (POST say), then start the listen loop."];
+    if (s.state === "in-call") return [200, "You're in the call now. Say a short hello (POST say), then start the listen loop." + ABOUT];
     if (s.state === "joining") return s.joinPromise;
     let url = s.meetUrl;
     if (!s.bound) {

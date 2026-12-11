@@ -81,7 +81,7 @@
   // TEMPORARY DIAGNOSTIC (remove before merge): how does the call page consume
   // the camera, and does its connection keep encoding video in the background?
   (function mediaDiag() {
-    const d = (m) => console.log(`[diag] ${m}`);
+    const d = (m) => console.log(`[bots-in-calls] diag ${m}`);
     const where = () => { const s = (new Error().stack || '').split('\n'); return (s[3] || '').trim().slice(0, 140); };
     const pcs = new Set();
     const P = window.RTCPeerConnection && window.RTCPeerConnection.prototype;

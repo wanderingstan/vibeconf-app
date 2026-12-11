@@ -23,7 +23,9 @@
                                last night's lanes are all inspectable for a day and
                                only failures persist. (`fails` = only failures kept;
                                `all` = everything kept.) Newest VIBECONF_RECORD_MAX
-                               (default 5) kept per kind. -->
+                               (default 5) kept per kind; set to 2 here, since a failing
+                               etiquette .mov alone runs 6 GB and a red streak
+                               kept ~20 GB on the mini (2026-12-11). -->
   <key>EnvironmentVariables</key>
   <dict>
     <key>VIBECONF_RECORD</key>
@@ -32,6 +34,8 @@
     <string>1</string>
     <key>VIBECONF_RECORD_KEEP</key>
     <string>nightly</string>
+    <key>VIBECONF_RECORD_MAX</key>
+    <string>2</string>
 
     <!-- The Linux lane's target box (#329/#367). It lives HERE, not in a shell
          profile, for two reasons.

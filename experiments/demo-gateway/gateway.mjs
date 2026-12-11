@@ -9,6 +9,7 @@
 // (inspect_dom, eval_share, logs, preferences, load_url, ...) is unreachable.
 //
 // Endpoints, all under /s/<DEMO_TOKEN>/:
+//   POST join   {url}        bring the bot into a Google Meet (meet.google.com only)
 //   GET  listen          wait for speech (long poll, up to ~55 s); returns text
 //   POST say    {text, emoji?}
 //   POST board  {markdown}   replaces the whiteboard and presents it
@@ -101,7 +102,16 @@ function send(res, status, text) {
   res.end(text.endsWith("\n") ? text : text + "\n");
 }
 
+const MEET_URL = /^https:\/\/meet\.google\.com\/[a-z]{3}-[a-z]{4}-[a-z]{3}(\?[^\s]*)?$/;
+
 const handlers = {
+  async "POST join"(b) {
+    const url = String(b.url || "").trim();
+    if (!MEET_URL.test(url)) return [400, 'Send {"url": "https://meet.google.com/abc-defg-hij"}. Only Google Meet links are accepted in this demo.'];
+    spoken = 0; shared = false;
+    const r = await tool("join_call", { room_id: url });
+    return [r.ok ? 200 : 502, r.text];
+  },
   async "GET listen"() {
     if (listening) return [409, "Already listening: wait for the previous listen to return, then call it again."];
     listening = true;
@@ -139,7 +149,7 @@ const handlers = {
   },
 };
 
-const LIMITS = { listen: 30, say: 20, board: 10, chat: 10, leave: 3 };
+const LIMITS = { join: 3, listen: 30, say: 20, board: 10, chat: 10, leave: 3 };
 
 http.createServer(async (req, res) => {
   const t0 = Date.now();
@@ -148,7 +158,7 @@ http.createServer(async (req, res) => {
   try {
     if (parts[0] === "s" && parts.length === 3 && tokenOk(parts[1], DEMO_TOKEN)) {
       const name = parts[2], h = handlers[`${req.method} ${name}`];
-      if (!h) [status, body] = [404, "Unknown endpoint. Use: GET listen, POST say, POST board, POST chat, POST leave."];
+      if (!h) [status, body] = [404, "Unknown endpoint. Use: POST join, GET listen, POST say, POST board, POST chat, POST leave."];
       else if (!rateOk(name, LIMITS[name])) [status, body] = [429, "Too many requests, slow down."];
       else [status, body] = await h(req.method === "POST" ? await readJson(req) : {});
     } else if (parts[0] === "admin" && parts[2] === "join" && req.method === "POST" && tokenOk(parts[1], ADMIN_TOKEN)) {

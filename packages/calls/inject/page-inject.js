@@ -78,6 +78,56 @@
 
   installRafFallback(window, { log: (m) => console.log(`[bots-in-calls] ${m}`) });
 
+  // TEMPORARY DIAGNOSTIC (remove before merge): how does the call page consume
+  // the camera, and does its connection keep encoding video in the background?
+  (function mediaDiag() {
+    const d = (m) => console.log(`[diag] ${m}`);
+    const where = () => { const s = (new Error().stack || '').split('\n'); return (s[3] || '').trim().slice(0, 140); };
+    const pcs = new Set();
+    const P = window.RTCPeerConnection && window.RTCPeerConnection.prototype;
+    if (P) {
+      for (const m of ['addTrack', 'addTransceiver']) {
+        const o = P[m];
+        if (o) P[m] = function (t, ...r) { pcs.add(this); d(`pc.${m} ${t && t.kind ? `${t.kind} id=${t.id} label=${t.label}` : t}`); return o.call(this, t, ...r); };
+      }
+      const sld = P.setLocalDescription;
+      P.setLocalDescription = function (...a) { pcs.add(this); return sld.apply(this, a); };
+    }
+    if (window.RTCRtpSender) {
+      const rt = RTCRtpSender.prototype.replaceTrack;
+      RTCRtpSender.prototype.replaceTrack = function (t) { d(`sender.replaceTrack ${t ? `${t.kind} id=${t.id} label=${t.label}` : 'null'}`); return rt.call(this, t); };
+    }
+    const cs = HTMLCanvasElement.prototype.captureStream;
+    HTMLCanvasElement.prototype.captureStream = function (...a) { d(`canvas.captureStream ${this.width}x${this.height} from ${where()}`); return cs.apply(this, a); };
+    const so = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, 'srcObject');
+    if (so && so.set) {
+      Object.defineProperty(HTMLMediaElement.prototype, 'srcObject', { ...so, set(v) { const vt = v && v.getVideoTracks && v.getVideoTracks()[0]; if (vt) d(`<${this.tagName.toLowerCase()}>.srcObject video id=${vt.id} label=${vt.label} from ${where()}`); return so.set.call(this, v); } });
+    }
+    let encodes = 0, procReads = 0, rvfc = 0, drawVideo = 0;
+    if (window.MediaStreamTrackProcessor) {
+      const MSTP = window.MediaStreamTrackProcessor;
+      window.MediaStreamTrackProcessor = function (init) { d(`MediaStreamTrackProcessor on ${init && init.track && init.track.kind} id=${init && init.track && init.track.id}`); return new MSTP(init); };
+      window.MediaStreamTrackProcessor.prototype = MSTP.prototype;
+    }
+    if (window.VideoEncoder) { const e = VideoEncoder.prototype.encode; VideoEncoder.prototype.encode = function (...a) { encodes++; return e.apply(this, a); }; }
+    if (HTMLVideoElement.prototype.requestVideoFrameCallback) { const r = HTMLVideoElement.prototype.requestVideoFrameCallback; HTMLVideoElement.prototype.requestVideoFrameCallback = function (cb) { rvfc++; return r.call(this, cb); }; }
+    const di = CanvasRenderingContext2D.prototype.drawImage;
+    CanvasRenderingContext2D.prototype.drawImage = function (img, ...a) { if (img instanceof HTMLVideoElement) drawVideo++; return di.call(this, img, ...a); };
+    setInterval(async () => {
+      const parts = [`VideoEncoder.encode=${encodes} rVFC=${rvfc} drawImage(video)=${drawVideo} procReads=${procReads}`];
+      for (const pc of pcs) {
+        if (pc.connectionState === 'closed') { pcs.delete(pc); continue; }
+        try {
+          (await pc.getStats()).forEach((s) => {
+            if (s.type === 'outbound-rtp' && s.kind === 'video') parts.push(`out-video encoded=${s.framesEncoded} sent=${s.framesSent} ${s.frameWidth}x${s.frameHeight} fps=${s.framesPerSecond} limit=${s.qualityLimitationReason}`);
+            if (s.type === 'media-source' && s.kind === 'video') parts.push(`media-source frames=${s.frames} fps=${s.framesPerSecond} ${s.width}x${s.height}`);
+          });
+        } catch { /* closing */ }
+      }
+      if (pcs.size || encodes || drawVideo) d(parts.join(' | '));
+    }, 5000);
+  })();
+
   // ---------------------------------------------------------------------------
   // Configuration (updated via postMessage from content script / popup)
   // ---------------------------------------------------------------------------

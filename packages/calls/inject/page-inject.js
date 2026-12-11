@@ -5,41 +5,46 @@
   'use strict';
 
   // ---------------------------------------------------------------------------
-  // Animation-frame fallback: keep requestAnimationFrame callbacks running when
-  // the page gets no animation frames.
+  // Frame-callback fallback: keep requestAnimationFrame and
+  // requestVideoFrameCallback callbacks running when the page gets no frames.
   //
   // The bug (2026-12-11, Ted on the Mac mini): a bot whose macOS account is
   // logged in but NOT the one at the screen (fast user switching) answers
-  // WhatsApp calls with working audio and NO video. Measured on the mini with a
-  // test Electron app started while its account was at the screen: once the
-  // screen switched to another account, requestAnimationFrame stopped firing
-  // (Chromium paces frames on the display, which that account no longer has),
-  // while timers, the AudioContext, the camera canvas, its captureStream track
-  // and a WebRTC encoder all kept running at full rate. So our camera keeps
-  // producing frames; what stops is whatever the call page drives from
-  // requestAnimationFrame. The same stall is why get_call_screenshot hangs.
+  // WhatsApp calls with working audio and NO video, camera or screen share.
+  // Measured on the mini: once the screen switches to another account, an
+  // already-running Chromium stops producing display frames, so
+  // requestAnimationFrame and requestVideoFrameCallback stop firing, while
+  // timers, the AudioContext, the camera canvas and its captureStream track
+  // keep running at full rate. WhatsApp Web puts each outgoing video track
+  // (our camera, the whiteboard share) into a <video> and pulls frames with
+  // requestVideoFrameCallback (__monitorFrameProduction in its bundle): with no
+  // callbacks it sends no video. The same stall is why get_call_screenshot hangs.
   //
-  // The fix: wrap requestAnimationFrame. Callbacks still go to the native one,
-  // and a heartbeat on the native one notes when frames last arrived. If none
-  // have for stallMs, a timer runs the waiting callbacks itself, once each, in
-  // order, with performance.now() as the timestamp. When native frames return,
+  // The fix: wrap both. Callbacks still go to the native functions, and a
+  // heartbeat on native requestAnimationFrame notes when frames last arrived. If
+  // none have for stallMs, a timer runs the waiting callbacks itself, once each,
+  // in request order: animation-frame ones with performance.now(), video-frame
+  // ones with metadata built from the <video>'s current state, and only once the
+  // <video> has a frame to give (readyState >= 2). When native frames return,
   // the timer goes quiet again. It installs at document_start, before the
-  // page's scripts can keep their own reference to the native function.
+  // page's scripts can keep their own references to the native functions.
   // ---------------------------------------------------------------------------
 
-  function installRafFallback(win, { stallMs = 100, tickMs = 33, log = () => {} } = {}) {
+  function installFrameCallbackFallback(win, { stallMs = 100, tickMs = 33, log = () => {} } = {}) {
     const nativeRaf = win.requestAnimationFrame && win.requestAnimationFrame.bind(win);
     const nativeCancel = win.cancelAnimationFrame && win.cancelAnimationFrame.bind(win);
     if (!nativeRaf || !nativeCancel) return null;
     const now = () => win.performance.now();
     const pending = new Map(); // our id -> { cb, nativeId }, in request order
+    const pendingVideo = new Map(); // our id -> { video, cb, nativeId }, in request order
     let nextId = 1;
     let lastNativeFrame = now();
     let stalled = false;
+    let presentedFrames = 0;
 
     const heartbeat = () => {
       lastNativeFrame = now();
-      if (stalled) { stalled = false; log('animation frames are back; native requestAnimationFrame again'); }
+      if (stalled) { stalled = false; log('display frames are back; native frame callbacks again'); }
       nativeRaf(heartbeat);
     };
     nativeRaf(heartbeat);
@@ -58,25 +63,58 @@
       nativeCancel(entry.nativeId);
     };
 
+    const VP = win.HTMLVideoElement && win.HTMLVideoElement.prototype;
+    const nativeRvfc = VP && VP.requestVideoFrameCallback;
+    const nativeCancelRvfc = VP && VP.cancelVideoFrameCallback;
+    if (nativeRvfc && nativeCancelRvfc) {
+      VP.requestVideoFrameCallback = function requestVideoFrameCallback(cb) {
+        const id = nextId++;
+        const entry = { video: this, cb, nativeId: 0 };
+        pendingVideo.set(id, entry);
+        entry.nativeId = nativeRvfc.call(this, (t, meta) => { if (pendingVideo.delete(id)) cb(t, meta); });
+        return id;
+      };
+      VP.cancelVideoFrameCallback = function cancelVideoFrameCallback(id) {
+        const entry = pendingVideo.get(id);
+        if (!entry) return;
+        pendingVideo.delete(id);
+        nativeCancelRvfc.call(entry.video, entry.nativeId);
+      };
+    }
+
+    const run = (fn) => { try { fn(); } catch (err) { win.setTimeout(() => { throw err; }, 0); } };
+
     // Runs the callbacks waiting when it starts; ones they request wait for the
     // next tick, as with native frames.
     const flush = () => {
       if (now() - lastNativeFrame < stallMs) return;
-      if (!stalled) { stalled = true; log(`no animation frames for ${stallMs}ms; a ${tickMs}ms timer runs requestAnimationFrame callbacks`); }
-      if (!pending.size) return;
-      const batch = [...pending.values()];
-      pending.clear();
+      if (!stalled) { stalled = true; log(`no display frames for ${stallMs}ms; a ${tickMs}ms timer runs frame callbacks`); }
       const t = now();
-      for (const entry of batch) {
-        nativeCancel(entry.nativeId);
-        try { entry.cb(t); } catch (err) { win.setTimeout(() => { throw err; }, 0); }
+      if (pending.size) {
+        const batch = [...pending.values()];
+        pending.clear();
+        for (const entry of batch) { nativeCancel(entry.nativeId); run(() => entry.cb(t)); }
+      }
+      if (pendingVideo.size) {
+        const due = [...pendingVideo].filter(([, e]) => e.video.readyState >= 2);
+        for (const [id, entry] of due) {
+          pendingVideo.delete(id);
+          nativeCancelRvfc.call(entry.video, entry.nativeId);
+          const v = entry.video;
+          const meta = {
+            presentationTime: t, expectedDisplayTime: t + tickMs,
+            width: v.videoWidth, height: v.videoHeight,
+            mediaTime: v.currentTime, presentedFrames: ++presentedFrames, processingDuration: 0,
+          };
+          run(() => entry.cb(t, meta));
+        }
       }
     };
     win.setInterval(flush, tickMs);
-    return { flush, isStalled: () => stalled, pendingCount: () => pending.size };
+    return { flush, isStalled: () => stalled, pendingCount: () => pending.size + pendingVideo.size };
   }
 
-  installRafFallback(window, { log: (m) => console.log(`[bots-in-calls] ${m}`) });
+  installFrameCallbackFallback(window, { log: (m) => console.log(`[bots-in-calls] ${m}`) });
 
   // TEMPORARY DIAGNOSTIC (remove before merge): how does the call page consume
   // the camera, and does its connection keep encoding video in the background?

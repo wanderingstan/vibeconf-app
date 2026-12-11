@@ -76,9 +76,12 @@ jobs:
         run: npm ci
       # speak-listen-after drives the real MCP server over stdio, which needs
       # the MCP SDK. It fails rather than skips without it, on purpose.
+      # npm install, not npm ci: mcp-server's package-lock.json is stale (its
+      # real lock is pnpm-lock.yaml, which smoke/canary install from), and
+      # npm ci refuses an out-of-sync lock.
       - name: Install deps (mcp-server)
         working-directory: mcp-server
-        run: npm ci
+        run: npm install --no-audit --no-fund
       - name: Run unit tests
         run: node --test tests/*.test.mjs
 

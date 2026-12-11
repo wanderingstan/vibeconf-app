@@ -385,6 +385,25 @@ function dismissBlockingModals() {
     return false;
   }
 
+  // Signed-out pre-join: "sign in ... or continue as a guest". A bot that isn't
+  // signed in can only continue as a guest, so pick that. Signed-in bots never
+  // see this dialog, so it can't downgrade an account join.
+  {
+    const want = MEET.modals.continueAsGuestText;
+    const gdlg = [...document.querySelectorAll(MEET.modals.anyDialog)].find(isVisible);
+    if (gdlg) {
+      // startsWith, not ===: the visible label carries an arrow ("Continue as guest →").
+      const btn = [...gdlg.querySelectorAll('button, [role="button"]')].filter(isVisible).find((b) =>
+        (b.getAttribute('aria-label') || '').trim().toLowerCase().startsWith(want) ||
+        (b.textContent || '').trim().toLowerCase().startsWith(want));
+      if (btn) {
+        btn.click();
+        console.log('[electron-meet] Clicked "Continue as guest" on the sign-in-or-guest dialog');
+        return true;
+      }
+    }
+  }
+
   // General case (#141): a dialog whose ONLY actionable control is a
   // close/dismiss affordance has nothing to decide, so closing it is always
   // safe — and it covers the next variant of this without another round trip.

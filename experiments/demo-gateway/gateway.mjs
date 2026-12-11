@@ -241,7 +241,8 @@ function startCall(s, url) {
     if (!r.ok) { await endCall(s, "join failed", { retryable: true }); return [502, r.text]; }
     // Wait until the bot is really in the call, so the agent's next step (the
     // hello) lands. Agents tend to skip straight to listen otherwise.
-    const st = await waitForCallStatus(bot, ["in-call"], 75_000);
+    // Two minutes: Meet sometimes fails the first attempt and the app retries.
+    const st = await waitForCallStatus(bot, ["in-call"], 120_000);
     if (s.bot !== bot) return [410, "The call ended while the bot was joining."];
     if (st !== "in-call") {
       await endCall(s, `join stuck (${st || "unknown"})`, { retryable: true });
@@ -279,8 +280,11 @@ async function endCall(s, reason, { retryable = false } = {}) {
   const bot = s.bot;
   if (!bot) return;
   s.timers.forEach(clearTimeout); s.timers = [];
+  // A failed join is only worth keeping open for an agent that is there to
+  // retry it. A bound call with no agent yet (the website's /try) would sit
+  // "on its way" forever, while the empty Meet can't even be restarted.
+  const final = s.bound && !(retryable && s.agentConnected);
   s.bot = null; s.callEndsAt = null; s.shared = false; s.agentConnected = false;
-  const final = s.bound && !retryable;
   s.state = final ? "ended" : "idle";
   if (final) { s.endedReason = reason; retire(s); }
   console.log(`[gateway] session ${tokenId(s.token)} call over (${reason}), bot ${bot.name} leaving`);

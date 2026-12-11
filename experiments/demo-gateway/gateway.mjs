@@ -290,6 +290,11 @@ async function endCall(s, reason, { retryable = false } = {}) {
   const bot = s.bot;
   if (!bot) return;
   s.timers.forEach(clearTimeout); s.timers = [];
+  if (s.createdSpace) { // a Meet start_call made: close it, so nobody can wander back in
+    const spaceName = s.createdSpace; s.createdSpace = null;
+    meetRequest({ action: "end", email: s.userEmail, spaceName })
+      .catch((e) => console.log(`[gateway] session ${tokenId(s.token)} couldn't close its Meet (${e.message}); the reaper will`));
+  }
   // A failed join is only worth keeping open for an agent that is there to
   // retry it. A bound call with no agent yet (the website's /try) would sit
   // "on its way" forever, while the empty Meet can't even be restarted.
@@ -617,6 +622,13 @@ async function mcpToolList() {
       inputSchema: { type: "object", properties: { url: { type: "string", description: "The Meet link, e.g. https://meet.google.com/abc-defg-hij" } }, required: ["url"] },
     },
     {
+      name: "start_call",
+      description: "Create a new Google Meet and send the hosted bot into it. Returns the Meet link at once: give it to the " +
+        "user so they can join (on any device). The bot joins in the background, usually within a minute; " +
+        "wait_for_speech and speak wait for it. Use join_call instead when the user already has a Meet link.",
+      inputSchema: { type: "object", properties: {} },
+    },
+    {
       name: "leave_call",
       description: "Take the bot out of the call and give it back to the pool. Always call this when the conversation is over.",
       inputSchema: { type: "object", properties: {} },
@@ -644,6 +656,28 @@ async function mcpCall(s, name, args = {}) {
     if (!s.bound && !MEET_URL.test(url)) return mcpText("Pass a Google Meet link, e.g. https://meet.google.com/abc-defg-hij.", true);
     const [code, text] = s.state === "joining" ? await s.joinPromise : await startCall(s, s.bound ? s.meetUrl : url);
     return mcpText(text, code >= 400);
+  }
+  if (name === "start_call") {
+    if (s.state === "in-call" || s.state === "joining") return mcpText("The bot is already in a call. leave_call first.", true);
+    if (!s.userEmail) return mcpText("start_call needs a signed-in connector (OAuth). Use join_call with a Meet link instead.", true);
+    if (!bots.some((b) => !b.session)) return mcpText("The hosted bot is busy in another call. Try again in a few minutes.", true);
+    let room;
+    try {
+      room = await meetRequest({ action: "create", email: s.userEmail, idemKey: b64u(crypto.randomBytes(12)) });
+    } catch (e) {
+      return mcpText(`Couldn't create a Meet: ${e.message}`, true);
+    }
+    await agentArrived(s);
+    const started = startCall(s, room.meetingUri);
+    if (s.state !== "joining") { // lost the race for the bot
+      meetRequest({ action: "end", email: s.userEmail, spaceName: room.spaceName }).catch(() => {});
+      const [, text] = await started;
+      return mcpText(text, true);
+    }
+    s.createdSpace = room.spaceName;
+    console.log(`[gateway] session ${tokenId(s.token)} created a Meet for its call`);
+    return mcpText(`Created a new Google Meet: ${room.meetingUri}\n\nGive this link to the user so they can join. ` +
+      `The bot is joining now (usually under a minute). Then say hello with speak and loop on wait_for_speech.` + about(s));
   }
   if (name === "leave_call") {
     if (!s.bot) return mcpText("Not in a call.");
@@ -869,12 +903,28 @@ async function oauth(req, res, parts, url) {
   return undefined; // not an OAuth route
 }
 
+// Meet rooms for start_call come from the website (it holds the Google service
+// account): one signed request, valid for a minute.
+const WEBSITE_API = MCP_AUTH_URL ? new URL(MCP_AUTH_URL).origin : "";
+async function meetRequest(fields) {
+  if (!OAUTH_ON) throw new Error("not configured");
+  const request = signTok(HANDOFF_SECRET, { typ: "meet-request", exp: nowS() + 60, ...fields });
+  const r = await fetch(`${WEBSITE_API}/api/mcp/meet`, {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ request }), signal: AbortSignal.timeout(30_000),
+  });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error || `website said ${r.status}`);
+  return j;
+}
+
 // One gateway session per signed-in user, made on first use.
 const userSessions = new Map(); // email -> session
 function sessionForUser(email) {
   let s = userSessions.get(email);
   if (!s || s.state === "ended") {
     s = makeSession({ hours: Infinity, label: `mcp ${email}`, minutes: MCP_CALL_MINUTES, speechBudget: 200_000 });
+    s.userEmail = email;
     userSessions.set(email, s);
   }
   return s;

@@ -7,7 +7,8 @@
 // tools, so all the conversation logic (transcript cursors, barge-in,
 // formatting) is the shipped code, not a reimplementation. Everything the MCP
 // server can do beyond the allowlist (inspect_dom, eval_share, logs,
-// preferences, load_url, ...) is unreachable.
+// preferences, load_url, ...) is unreachable to visitors (the greeter uses
+// load_url itself, to put the board back on screen).
 //
 // SESSIONS. Every visitor gets their own token. A session is either:
 //   - bound: made by the operator (the website) for one Meet. A bot starts
@@ -92,6 +93,8 @@ const ENDED_KEEP_MS = 60 * 60_000;
 // still pasting the prompt) than after everyone has left.
 const ALONE_BEFORE_ANYONE_MS = Number(env.ALONE_BEFORE_ANYONE_MS || 5 * 60_000);
 const ALONE_AFTER_LEFT_MS = Number(env.ALONE_AFTER_LEFT_MS || 60_000);
+// Where the bot's shared board lives (vibeconferencing.com/room/<meet code>).
+const WEBSITE_URL = (env.WEBSITE_URL || "https://vibeconferencing.com").replace(/\/$/, "");
 const ALONE_POLL_MS = Number(env.ALONE_POLL_MS || 10_000); // keep ended sessions this long, to answer "ended" instead of 404
 const MEET_URL = /^https:\/\/meet\.google\.com\/[a-z]{3}-[a-z]{4}-[a-z]{3}(\?[^\s]*)?$/;
 const meetCode = (url) => url.match(/[a-z]{3}-[a-z]{4}-[a-z]{3}/)[0];
@@ -318,6 +321,20 @@ function renderPrompt(s) {
 const DISCLAIMER_SPOKEN = "Hi! I'm a demo bot from Vibeconferencing, waiting for your AI agent to take over my voice. " +
   "This call is transcribed so the agent can follow it. To connect yours, see the chat or my shared screen.";
 
+// The board page shows a dead end if it loads before its room exists, and never
+// looks again. Wait for the room (the website creates it as the call starts).
+async function waitForBoardRoom(code, ms = 60_000) {
+  const end = Date.now() + ms;
+  while (Date.now() < end) {
+    try {
+      const r = await fetch(`${WEBSITE_URL}/api/sync/${code}`, { signal: AbortSignal.timeout(5000) });
+      if (r.ok) return true;
+    } catch { /* retry */ }
+    await new Promise((r) => setTimeout(r, 2000));
+  }
+  return false;
+}
+
 async function greet(s, bot) {
   const still = () => s.bot === bot && s.state === "in-call" && !s.agentConnected;
   const mins = Math.round(s.callMs / 60_000);
@@ -337,8 +354,19 @@ async function greet(s, bot) {
     `*Vibeconferencing demo. This call is transcribed so an AI agent can follow it, and it ends after ${mins} minutes.*`,
   ].join("\n");
   if (!still()) return;
-  const b = await tool(bot, "update_whiteboard", { content: card });
-  if (b.ok && still()) { const sh = await tool(bot, "start_share"); s.shared = sh.ok; }
+  const code = meetCode(s.meetUrl);
+  const roomReady = await waitForBoardRoom(code);
+  if (!roomReady) console.log(`[gateway] session ${tokenId(s.token)} board room never appeared; sharing anyway`);
+  const b = still() ? await tool(bot, "update_whiteboard", { content: card }) : { ok: false };
+  if (b.ok && still()) {
+    const sh = await tool(bot, "start_share"); s.shared = sh.ok;
+    // Belt and braces: load the board once more after the share settles, so a
+    // page that loaded too early (or wandered off) shows the board.
+    if (sh.ok) {
+      await new Promise((r) => setTimeout(r, 5000));
+      if (still()) await tool(bot, "load_url", { url: `${WEBSITE_URL}/room/${code}?mode=whiteboard&surface=share` });
+    }
+  }
   // Two messages, so the line stands alone and copies cleanly.
   if (still()) await tool(bot, "send_chat", { text: "Vibeconferencing demo: this call is transcribed so an AI agent can follow it. To connect your agent, paste the prompt from the page where you started this call, or give your agent the next line:" });
   if (still()) await tool(bot, "send_chat", { text: connectLine(s) });

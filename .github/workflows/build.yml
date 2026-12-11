@@ -74,6 +74,11 @@ jobs:
       - name: Install deps (electron-app)
         working-directory: electron-app
         run: npm ci
+      # speak-listen-after drives the real MCP server over stdio, which needs
+      # the MCP SDK. It fails rather than skips without it, on purpose.
+      - name: Install deps (mcp-server)
+        working-directory: mcp-server
+        run: npm ci
       - name: Run unit tests
         run: node --test tests/*.test.mjs
 

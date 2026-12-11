@@ -385,7 +385,7 @@ const SERVER_INSTRUCTIONS = [
   "These tools drive a bot in a video call (Google Meet, Zoom, Teams, Slack huddles) through the Vibeconferencing app running on this machine.",
   "To join a call: call get_room_info with no arguments. If the app is already in a call it says so; otherwise it lists the call URLs it has detected in the user's browser. Pass that URL to join_call. If several bots are running, list_call_instances shows them.",
   "Don't look for calls yourself (AppleScript, osascript, reading browser tabs): the app already scans the browsers, and get_room_info reports what it found. If nothing is detected, ask the user for the link.",
-  "Once in the call, loop on wait_for_speech and answer with speak.",
+  "Once in the call, call wait_for_speech to hear the room, then answer with speak. speak keeps listening by default and returns what is said next, so answer that with speak again: the loop is speak, speak, speak. Call wait_for_speech again only after a timeout or a speak with listen_after: false.",
 ].join("\n\n");
 
 const server = new McpServer({
@@ -574,7 +574,7 @@ server.tool(
 // --- wait_for_speech ---
 server.tool(
   "wait_for_speech",
-  "Long-poll: blocks until someone in the call finishes speaking (a pause in conversation). Returns the complete transcript of what was said. Much more efficient than polling read_transcripts repeatedly. The server waits for new speech, then waits for a conversation break (silence) before returning, so you get complete thoughts rather than fragments.",
+  "Long-poll: blocks until someone in the call finishes speaking (a pause in conversation). Returns the complete transcript of what was said. Much more efficient than polling read_transcripts repeatedly. The server waits for new speech, then waits for a conversation break (silence) before returning, so you get complete thoughts rather than fragments. Note that speak already does this by default (listen_after), so you only need this after a speak with listen_after: false, after a timeout, or to start listening.",
   {
     room_id: z.string().optional().describe("Room/Meet code. Uses VIBECONF_ROOM_ID env var if not provided."),
     silence_seconds: z.number().optional().describe("How many seconds of silence to wait before considering speech 'done'. If omitted, the app's defaultSilenceSeconds preference is used (1.4 by default)."),
@@ -585,235 +585,242 @@ server.tool(
     if (!roomId) {
       return { content: [{ type: "text", text: "Error: No room_id provided and VIBECONF_ROOM_ID not set." }] };
     }
+    return listenForSpeech({ roomId, silence_seconds, timeout_seconds });
+  }
+);
 
-    // Only send silence= when the agent explicitly overrides it; otherwise omit
-    // it so the server applies the defaultSilenceSeconds preference (tunable via
-    // set_preference). Previously this hardcoded a default and ALWAYS sent it,
-    // which dead-lettered the pref entirely.
-    const silenceParam = silence_seconds != null ? `&silence=${silence_seconds}` : '';
-    const waitSec = Math.min(55, timeout_seconds || 55);
+// The body of wait_for_speech, shared with speak's listen_after (#974). Both
+// MUST go through this one function: the poll cursor (lastPollTime) advances
+// on every call, so a second copy of this logic would be a second reader of
+// the same stream, and each would silently eat turns the other never saw.
+async function listenForSpeech({ roomId, silence_seconds, timeout_seconds }) {
+  // Only send silence= when the agent explicitly overrides it; otherwise omit
+  // it so the server applies the defaultSilenceSeconds preference (tunable via
+  // set_preference). Previously this hardcoded a default and ALWAYS sent it,
+  // which dead-lettered the pref entirely.
+  const silenceParam = silence_seconds != null ? `&silence=${silence_seconds}` : '';
+  const waitSec = Math.min(55, timeout_seconds || 55);
 
-    // Get baseline timestamp if we don't have one
-    if (!lastPollTime) {
-      const baseline = await vfetch(`${BASE_URL}/api/sync/${roomId}`);
-      const baseData = await baseline.json();
-      lastPollTime = baseData.asOf;
-    }
+  // Get baseline timestamp if we don't have one
+  if (!lastPollTime) {
+    const baseline = await vfetch(`${BASE_URL}/api/sync/${roomId}`);
+    const baseData = await baseline.json();
+    lastPollTime = baseData.asOf;
+  }
 
-    // Single server-side long-poll request
-    const url = `${BASE_URL}/api/sync/${roomId}?since=${lastPollTime}&wait=${waitSec}${silenceParam}&bot=${encodeURIComponent(BOT_NAME)}`;
-    const startTime = Date.now();
-    const resp = await vfetch(url);
-    const data = await resp.json();
+  // Single server-side long-poll request
+  const url = `${BASE_URL}/api/sync/${roomId}?since=${lastPollTime}&wait=${waitSec}${silenceParam}&bot=${encodeURIComponent(BOT_NAME)}`;
+  const startTime = Date.now();
+  const resp = await vfetch(url);
+  const data = await resp.json();
 
-    lastPollTime = data.asOf;
+  lastPollTime = data.asOf;
 
-    // Terminal conditions — exit the conversation loop without retrying.
-    if (data.callFailed) {
-      return {
-        content: [{
-          type: "text",
-          text: "Call failed: the bot couldn't enter the Meet (denied or removed). Exiting the conversation loop. Do not retry — tell the user the join failed.",
-        }],
-      };
-    }
-    // Single-agent enforcement: server displaced us because another agent
-    // started a wait_for_speech against this room. Bail out cleanly so the
-    // skill ends its loop instead of fighting for the call.
-    if (data.displaced) {
-      return {
-        content: [{
-          type: "text",
-          text: "Session displaced: another agent started listening on this call. Exiting the conversation loop. Do not retry wait_for_speech.",
-        }],
-      };
-    }
-    // Auto-leave: the bot ended up alone and signed off on its own (#145).
-    // Exit the loop — leave_call already fired.
-    //
-    // #757: say WHICH ending this was. This used to report "everyone else left
-    // and the bot was alone" for every autoLeft, which was already loose for the
-    // call-ended path and is flatly untrue for a meeting nobody came to — an
-    // agent told that goes off and writes up a discussion that never happened.
-    // The after-call work is genuinely different work in each case, so the
-    // distinction has to survive the trip.
-    if (data.autoLeft) {
-      const mins = Number.isFinite(data.aloneMinutes) ? data.aloneMinutes : null;
-      const waited = mins === null ? "" : ` after about ${mins} minute${mins === 1 ? "" : "s"} alone`;
-      const what = {
-        "no-show": "Auto-left the call: NOBODY ELSE EVER JOINED" + waited + ". "
-          + "There was no meeting — you have no transcript and nothing was discussed, so do not "
-          + "write one up. If there is a follow-up to do, it is with whoever did not come.",
-        "left-alone": "Auto-left the call: everyone else left and the bot was alone" + waited + ".",
-        "call-ended": "Auto-left the call: it ended (the room emptied out or the call was closed).",
-      }[data.autoLeftReason] || "Auto-left the call: everyone else left and the bot was alone.";
-      return {
-        content: [{
-          type: "text",
-          text: what + " The app has already hung up. "
-            + "Do not retry wait_for_speech and do not call leave_call."
-            + afterCallWorkNote(data.afterCallWork),
-        }],
-      };
-    }
-
-    const entries = (data.transcript?.entries || []).filter(
-      (e) => e.participantName !== BOT_NAME
-    );
-
-    const status = data.status || {};
-    const statusLine = status.callStatus && status.callStatus !== 'in-call'
-      ? `\n[Call status: ${status.callStatus}]` : '';
-    // #617 — the bot's sense of time. Bethany: the bots don't know where they
-    // are in an hour-long meeting. Both facts were already in this payload and
-    // simply never rendered, so the agent could not see what the app knew.
-    // Printed on EVERY outcome below, including the silent ones: a bot that has
-    // been quiet for ten minutes is the one that most needs to know that.
-    const clockLine = '\n' + formatCallClock(status);
-    const errorLines = (status.errors || []).length > 0
-      ? '\n[Errors: ' + status.errors.map(e => e.message).join('; ') + ']' : '';
-    // Surface unread chat on every lull — this is the natural moment to check
-    // chat without missing speech. The agent should call read_chat when it sees this.
-    const chatLine = data.chatUnread
-      ? '\n[Unread chat messages — call read_chat to see them, then respond.]' : '';
-    // #673: the shared screen changed while the room was silent. The app noticed
-    // it (electron-app/screen-settle.js) and handed us a finished verdict — this
-    // side just phrases it. Nothing is computed across the packaging boundary.
-    // `attached` is passed in, NOT inferred from data.screenShot: the picture is
-    // spliced into one branch only, and this line is appended to three. Keying
-    // the wording on the payload told the agent "the picture is attached" in
-    // branches that attach nothing.
-    //
-    // And when a picture IS attached, what it shows depends on whether the crop
-    // succeeded — reported by the app as screenShotCropped rather than assumed
-    // here. An uncropped capture is the whole Meet view, faces and Meet chrome
-    // included; describing that as "the shared screen itself" would have the
-    // agent reason from a false account of its own evidence.
-    const screenDescription = (attached) => {
-      if (!attached) {
-        return 'Call get_call_screenshot to LOOK before you say anything: somebody is showing '
-          + 'you something rather than telling you.';
-      }
-      return data.screenShotCropped
-        ? 'The picture is attached, cropped to the shared screen itself. LOOK at it before you '
-          + 'say anything — somebody is showing you something rather than telling you.'
-        : 'The picture is attached, but it is the WHOLE Meet view — the share could not be '
-          + 'located, so it is one tile among the participants rather than the screen itself. '
-          + 'LOOK before you say anything, and if you cannot read it, say so rather than guessing.';
-    };
-    const screenLineFor = (attached) => data.screenWake
-      ? '\n[The SHARED SCREEN just changed and settled' + (data.screenChange?.regions
-          ? ' (' + data.screenChange.regions + ' region(s) of it)' : '')
-        + ' — nobody spoke. ' + screenDescription(attached)
-        + ' If it does not need a comment, stay silent and wait again.]'
-      : '';
-    // The branches that do NOT splice an image must not promise one.
-    const screenLine = screenLineFor(false);
-    // Continuation: this window is the same speaker extending the utterance you
-    // already answered. Stay quiet unless there's genuinely new content, to
-    // avoid responding twice to one thought.
-    const continuationLine = data.continuationOfPriorResponse
-      ? '\n[Note: this continues what you already responded to — only reply if it adds genuinely new information; otherwise stay silent and wait again.]' : '';
-    // Fast-ack feedback: a short discourse filler (e.g. "Mm-hmm.", "Got it.")
-    // already played for the user before your previous response. If your last
-    // reply contradicted the ack's tone (e.g. the ack said "Uh-huh." but you
-    // ended up saying "no" / "actually I disagree"), you may briefly clarify
-    // the mismatch in your next turn. If the ack and your response were
-    // consistent, ignore this note.
-    // The voice model asked you for something. It is not in the transcript,
-    // because a tool call is not speech — this is the only place it appears,
-    // and it has usually already told the room it was checking.
-    const voiceLine = (data.voiceRequests && data.voiceRequests.length)
-      ? `\n\n[THE VOICE ASKED YOU FOR THIS — it has likely already said out loud that it is checking, so answer with brief() rather than leaving it hanging]\n`
-        + data.voiceRequests.map((q) => `  • ${q}`).join('\n')
-      : '';
-
-    const ackLine = data.previousAckPhrase
-      ? `\n[Previous fast-ack played: ${JSON.stringify(data.previousAckPhrase)}. If it didn't fit your real response, you may briefly clarify.]`
-      : '';
-    // The local-server auto-replayed bot speech that had been queued before
-    // a barge-in interruption — the queued thought went out as soon as the
-    // floor was clear. Don't try to repeat it; either build on it or stay
-    // silent if it already covered what you wanted to say.
-    const replayLine = Array.isArray(data.replayedBargeInStash) && data.replayedBargeInStash.length
-      ? `\n[Auto-replayed your previously-yielded speech on the silence gap: ${data.replayedBargeInStash.map(s => JSON.stringify(s)).join(' · ')}. That speech already played — do NOT repeat it. Either build on it or stay silent.]`
-      : '';
-
-    // #109: the opposite outcome. speak() promised the held reply would
-    // auto-replay, and it didn't — so say so out loud. Until now the only
-    // signal was the ABSENCE of the replay note above, which is a negative an
-    // agent can't read reliably; the reply just vanished and the agent carried
-    // on as though the room had heard it.
-    const d = data.discardedBargeInStash;
-    const discardLine = d && Array.isArray(d.texts) && d.texts.length
-      ? `\n[NOT SPOKEN — your held reply was dropped, not replayed (${d.reason}): ${d.texts.map(s => JSON.stringify(s)).join(' · ')}. The room never heard this. If it still matters, say it again — reworded for where the conversation is NOW, not where it was. If it's been overtaken, let it go.]`
-      : '';
-
-    // #360: the previous utterance PLAYED but was cut off partway by a
-    // barge-in — speak() had already reported it as spoken in full.
-    const truncLine = formatSpeechTruncation(data.speechTruncated);
-
-    if (entries.length === 0) {
-      const elapsed = Math.round((Date.now() - startTime) / 1000);
-      // Chat-triggered wake: a new chat message arrived while the room was quiet
-      // (the loop now pipelines chat like speech). Lead with that instead of a
-      // misleading "no one spoke / timed out".
-      if (data.chatWake) {
-        return { content: [{ type: "text", text: `(New chat message — the room was quiet, so you were woken to handle it.)${clockLine}${chatLine || '\n[Call read_chat to see it, then respond aloud and/or in chat.]'}${statusLine}${errorLines}` }] };
-      }
-      // #673: same shape for a screen that changed in silence. Lead with it, for
-      // the same reason: "no one spoke / timed out" is true and useless here.
-      if (data.screenWake) {
-        // Image FIRST, then the words about it: the agent is being woken
-        // specifically to look, so the thing to look at leads.
-        const shot = screenshotBlocks(data.screenShot);
-        return { content: [
-          ...shot,
-          { type: "text", text: `(The shared screen changed — the room was quiet, so you were woken to look.)${clockLine}${screenLineFor(shot.length > 0)}${chatLine}${statusLine}${errorLines}` },
-        ] };
-      }
-      // Deaf-bot hint: if Meet captions are off, the bot can't hear anything.
-      // Distinguish that from "the room is silent" so the agent can ask humans
-      // to re-enable captions instead of looping silent timeouts.
-      const deafLine = status.captionsOn === false
-        ? '\n[Captions are OFF in Meet — the bot hears via captions, so it is DEAF until they are re-enabled. The app is retrying automatically; if this persists, say or chat: "Could someone turn captions back on? (CC button in Meet\'s toolbar)"]'
-        : '';
-      return { content: [{ type: "text", text: `(No one spoke. Timed out after ${elapsed} seconds.)${clockLine}${statusLine}${errorLines}${chatLine}${voiceLine}${ackLine}${replayLine}${discardLine}${truncLine}${deafLine}${screenLine}` }] };
-    }
-
-    // Each entry is now one logical speaker turn (#178 snapshot model); no
-    // dedup needed. The old dedup-by-keep-longest was a workaround for the
-    // accumulating-text bug and would now drop legitimate consecutive turns
-    // from the same speaker.
-    const deduped = entries;
-
-    const transcriptText = deduped
-      .map((e) => `[${e.participantName}]: ${e.text}`)
-      .join("\n");
-
-    const elapsed = data.elapsed || Math.round((Date.now() - startTime) / 1000);
-
-    // Active-listening background tick (#245): the floor is STILL BUSY — others
-    // are talking and you are NOT being addressed. You were surfaced early only
-    // so you can keep your understanding current and (optionally) bank a brief
-    // active-listening probe for later. Do NOT speak now; update and loop.
-    if (data.backgroundTick) {
-      return {
-        content: [{
-          type: "text",
-          text: `[BACKGROUND TICK] The conversation is ongoing and you are not being directly addressed. This is mainly your chance to THINK, not to talk.${clockLine}\n\nLatest (${deduped.length} turn(s), ${elapsed}s):\n${transcriptText}\n\nUsually you should just silently update your sense of the discussion (optionally call post_understanding), keep any short interjection you can imagine in mind, then call wait_for_speech again WITHOUT speaking — most ticks should end in silence.\n\nBUT: if something just said genuinely compels you — a point you are uniquely able to add, a question squarely in your wheelhouse, a moment you'd regret staying silent on — you MAY speak ONE short interjection now. Use this sparingly and only when you truly feel you must; if in doubt, stay silent and keep listening.${chatLine}`,
-        }],
-      };
-    }
-
+  // Terminal conditions — exit the conversation loop without retrying.
+  if (data.callFailed) {
     return {
       content: [{
         type: "text",
-        text: `Speech detected (${deduped.length} speaker turn(s), ${elapsed}s elapsed):${clockLine}\n\n${transcriptText}${chatLine}${voiceLine}${continuationLine}${ackLine}${replayLine}${discardLine}${truncLine}${screenLine}`,
+        text: "Call failed: the bot couldn't enter the Meet (denied or removed). Exiting the conversation loop. Do not retry — tell the user the join failed.",
       }],
     };
   }
-);
+  // Single-agent enforcement: server displaced us because another agent
+  // started a wait_for_speech against this room. Bail out cleanly so the
+  // skill ends its loop instead of fighting for the call.
+  if (data.displaced) {
+    return {
+      content: [{
+        type: "text",
+        text: "Session displaced: another agent started listening on this call. Exiting the conversation loop. Do not retry wait_for_speech.",
+      }],
+    };
+  }
+  // Auto-leave: the bot ended up alone and signed off on its own (#145).
+  // Exit the loop — leave_call already fired.
+  //
+  // #757: say WHICH ending this was. This used to report "everyone else left
+  // and the bot was alone" for every autoLeft, which was already loose for the
+  // call-ended path and is flatly untrue for a meeting nobody came to — an
+  // agent told that goes off and writes up a discussion that never happened.
+  // The after-call work is genuinely different work in each case, so the
+  // distinction has to survive the trip.
+  if (data.autoLeft) {
+    const mins = Number.isFinite(data.aloneMinutes) ? data.aloneMinutes : null;
+    const waited = mins === null ? "" : ` after about ${mins} minute${mins === 1 ? "" : "s"} alone`;
+    const what = {
+      "no-show": "Auto-left the call: NOBODY ELSE EVER JOINED" + waited + ". "
+        + "There was no meeting — you have no transcript and nothing was discussed, so do not "
+        + "write one up. If there is a follow-up to do, it is with whoever did not come.",
+      "left-alone": "Auto-left the call: everyone else left and the bot was alone" + waited + ".",
+      "call-ended": "Auto-left the call: it ended (the room emptied out or the call was closed).",
+    }[data.autoLeftReason] || "Auto-left the call: everyone else left and the bot was alone.";
+    return {
+      content: [{
+        type: "text",
+        text: what + " The app has already hung up. "
+          + "Do not retry wait_for_speech and do not call leave_call."
+          + afterCallWorkNote(data.afterCallWork),
+      }],
+    };
+  }
+
+  const entries = (data.transcript?.entries || []).filter(
+    (e) => e.participantName !== BOT_NAME
+  );
+
+  const status = data.status || {};
+  const statusLine = status.callStatus && status.callStatus !== 'in-call'
+    ? `\n[Call status: ${status.callStatus}]` : '';
+  // #617 — the bot's sense of time. Bethany: the bots don't know where they
+  // are in an hour-long meeting. Both facts were already in this payload and
+  // simply never rendered, so the agent could not see what the app knew.
+  // Printed on EVERY outcome below, including the silent ones: a bot that has
+  // been quiet for ten minutes is the one that most needs to know that.
+  const clockLine = '\n' + formatCallClock(status);
+  const errorLines = (status.errors || []).length > 0
+    ? '\n[Errors: ' + status.errors.map(e => e.message).join('; ') + ']' : '';
+  // Surface unread chat on every lull — this is the natural moment to check
+  // chat without missing speech. The agent should call read_chat when it sees this.
+  const chatLine = data.chatUnread
+    ? '\n[Unread chat messages — call read_chat to see them, then respond.]' : '';
+  // #673: the shared screen changed while the room was silent. The app noticed
+  // it (electron-app/screen-settle.js) and handed us a finished verdict — this
+  // side just phrases it. Nothing is computed across the packaging boundary.
+  // `attached` is passed in, NOT inferred from data.screenShot: the picture is
+  // spliced into one branch only, and this line is appended to three. Keying
+  // the wording on the payload told the agent "the picture is attached" in
+  // branches that attach nothing.
+  //
+  // And when a picture IS attached, what it shows depends on whether the crop
+  // succeeded — reported by the app as screenShotCropped rather than assumed
+  // here. An uncropped capture is the whole Meet view, faces and Meet chrome
+  // included; describing that as "the shared screen itself" would have the
+  // agent reason from a false account of its own evidence.
+  const screenDescription = (attached) => {
+    if (!attached) {
+      return 'Call get_call_screenshot to LOOK before you say anything: somebody is showing '
+        + 'you something rather than telling you.';
+    }
+    return data.screenShotCropped
+      ? 'The picture is attached, cropped to the shared screen itself. LOOK at it before you '
+        + 'say anything — somebody is showing you something rather than telling you.'
+      : 'The picture is attached, but it is the WHOLE Meet view — the share could not be '
+        + 'located, so it is one tile among the participants rather than the screen itself. '
+        + 'LOOK before you say anything, and if you cannot read it, say so rather than guessing.';
+  };
+  const screenLineFor = (attached) => data.screenWake
+    ? '\n[The SHARED SCREEN just changed and settled' + (data.screenChange?.regions
+        ? ' (' + data.screenChange.regions + ' region(s) of it)' : '')
+      + ' — nobody spoke. ' + screenDescription(attached)
+      + ' If it does not need a comment, stay silent and wait again.]'
+    : '';
+  // The branches that do NOT splice an image must not promise one.
+  const screenLine = screenLineFor(false);
+  // Continuation: this window is the same speaker extending the utterance you
+  // already answered. Stay quiet unless there's genuinely new content, to
+  // avoid responding twice to one thought.
+  const continuationLine = data.continuationOfPriorResponse
+    ? '\n[Note: this continues what you already responded to — only reply if it adds genuinely new information; otherwise stay silent and wait again.]' : '';
+  // Fast-ack feedback: a short discourse filler (e.g. "Mm-hmm.", "Got it.")
+  // already played for the user before your previous response. If your last
+  // reply contradicted the ack's tone (e.g. the ack said "Uh-huh." but you
+  // ended up saying "no" / "actually I disagree"), you may briefly clarify
+  // the mismatch in your next turn. If the ack and your response were
+  // consistent, ignore this note.
+  // The voice model asked you for something. It is not in the transcript,
+  // because a tool call is not speech — this is the only place it appears,
+  // and it has usually already told the room it was checking.
+  const voiceLine = (data.voiceRequests && data.voiceRequests.length)
+    ? `\n\n[THE VOICE ASKED YOU FOR THIS — it has likely already said out loud that it is checking, so answer with brief() rather than leaving it hanging]\n`
+      + data.voiceRequests.map((q) => `  • ${q}`).join('\n')
+    : '';
+
+  const ackLine = data.previousAckPhrase
+    ? `\n[Previous fast-ack played: ${JSON.stringify(data.previousAckPhrase)}. If it didn't fit your real response, you may briefly clarify.]`
+    : '';
+  // The local-server auto-replayed bot speech that had been queued before
+  // a barge-in interruption — the queued thought went out as soon as the
+  // floor was clear. Don't try to repeat it; either build on it or stay
+  // silent if it already covered what you wanted to say.
+  const replayLine = Array.isArray(data.replayedBargeInStash) && data.replayedBargeInStash.length
+    ? `\n[Auto-replayed your previously-yielded speech on the silence gap: ${data.replayedBargeInStash.map(s => JSON.stringify(s)).join(' · ')}. That speech already played — do NOT repeat it. Either build on it or stay silent.]`
+    : '';
+
+  // #109: the opposite outcome. speak() promised the held reply would
+  // auto-replay, and it didn't — so say so out loud. Until now the only
+  // signal was the ABSENCE of the replay note above, which is a negative an
+  // agent can't read reliably; the reply just vanished and the agent carried
+  // on as though the room had heard it.
+  const d = data.discardedBargeInStash;
+  const discardLine = d && Array.isArray(d.texts) && d.texts.length
+    ? `\n[NOT SPOKEN — your held reply was dropped, not replayed (${d.reason}): ${d.texts.map(s => JSON.stringify(s)).join(' · ')}. The room never heard this. If it still matters, say it again — reworded for where the conversation is NOW, not where it was. If it's been overtaken, let it go.]`
+    : '';
+
+  // #360: the previous utterance PLAYED but was cut off partway by a
+  // barge-in — speak() had already reported it as spoken in full.
+  const truncLine = formatSpeechTruncation(data.speechTruncated);
+
+  if (entries.length === 0) {
+    const elapsed = Math.round((Date.now() - startTime) / 1000);
+    // Chat-triggered wake: a new chat message arrived while the room was quiet
+    // (the loop now pipelines chat like speech). Lead with that instead of a
+    // misleading "no one spoke / timed out".
+    if (data.chatWake) {
+      return { content: [{ type: "text", text: `(New chat message — the room was quiet, so you were woken to handle it.)${clockLine}${chatLine || '\n[Call read_chat to see it, then respond aloud and/or in chat.]'}${statusLine}${errorLines}` }] };
+    }
+    // #673: same shape for a screen that changed in silence. Lead with it, for
+    // the same reason: "no one spoke / timed out" is true and useless here.
+    if (data.screenWake) {
+      // Image FIRST, then the words about it: the agent is being woken
+      // specifically to look, so the thing to look at leads.
+      const shot = screenshotBlocks(data.screenShot);
+      return { content: [
+        ...shot,
+        { type: "text", text: `(The shared screen changed — the room was quiet, so you were woken to look.)${clockLine}${screenLineFor(shot.length > 0)}${chatLine}${statusLine}${errorLines}` },
+      ] };
+    }
+    // Deaf-bot hint: if Meet captions are off, the bot can't hear anything.
+    // Distinguish that from "the room is silent" so the agent can ask humans
+    // to re-enable captions instead of looping silent timeouts.
+    const deafLine = status.captionsOn === false
+      ? '\n[Captions are OFF in Meet — the bot hears via captions, so it is DEAF until they are re-enabled. The app is retrying automatically; if this persists, say or chat: "Could someone turn captions back on? (CC button in Meet\'s toolbar)"]'
+      : '';
+    return { content: [{ type: "text", text: `(No one spoke. Timed out after ${elapsed} seconds.)${clockLine}${statusLine}${errorLines}${chatLine}${voiceLine}${ackLine}${replayLine}${discardLine}${truncLine}${deafLine}${screenLine}` }] };
+  }
+
+  // Each entry is now one logical speaker turn (#178 snapshot model); no
+  // dedup needed. The old dedup-by-keep-longest was a workaround for the
+  // accumulating-text bug and would now drop legitimate consecutive turns
+  // from the same speaker.
+  const deduped = entries;
+
+  const transcriptText = deduped
+    .map((e) => `[${e.participantName}]: ${e.text}`)
+    .join("\n");
+
+  const elapsed = data.elapsed || Math.round((Date.now() - startTime) / 1000);
+
+  // Active-listening background tick (#245): the floor is STILL BUSY — others
+  // are talking and you are NOT being addressed. You were surfaced early only
+  // so you can keep your understanding current and (optionally) bank a brief
+  // active-listening probe for later. Do NOT speak now; update and loop.
+  if (data.backgroundTick) {
+    return {
+      content: [{
+        type: "text",
+        text: `[BACKGROUND TICK] The conversation is ongoing and you are not being directly addressed. This is mainly your chance to THINK, not to talk.${clockLine}\n\nLatest (${deduped.length} turn(s), ${elapsed}s):\n${transcriptText}\n\nUsually you should just silently update your sense of the discussion (optionally call post_understanding), keep any short interjection you can imagine in mind, then call wait_for_speech again WITHOUT speaking — most ticks should end in silence.\n\nBUT: if something just said genuinely compels you — a point you are uniquely able to add, a question squarely in your wheelhouse, a moment you'd regret staying silent on — you MAY speak ONE short interjection now. Use this sparingly and only when you truly feel you must; if in doubt, stay silent and keep listening.${chatLine}`,
+      }],
+    };
+  }
+
+  return {
+    content: [{
+      type: "text",
+      text: `Speech detected (${deduped.length} speaker turn(s), ${elapsed}s elapsed):${clockLine}\n\n${transcriptText}${chatLine}${voiceLine}${continuationLine}${ackLine}${replayLine}${discardLine}${truncLine}${screenLine}`,
+    }],
+  };
+}
 
 // The operating prompt for a bot whose voice belongs to the realtime model.
 //
@@ -954,19 +961,41 @@ server.tool(
 // --- speak ---
 server.tool(
   "speak",
-  "Say something in the Google Meet call. Your text will be spoken aloud via text-to-speech. Keep messages concise since they are spoken aloud. Optionally pass an emoji to set the avatar face for this response — match the tone (e.g. 😂 for a joke, 😟 for a concern, 😎 for confidence, 🤓 for a technical answer). Default is 😄.",
+  "Say something in the call, aloud via text-to-speech, then by default keep listening and return what is said next (see listen_after), so your next move is to answer that. Keep messages concise since they are spoken aloud. Optionally pass an emoji to set the avatar face for this response — match the tone (e.g. 😂 for a joke, 😟 for a concern, 😎 for confidence, 🤓 for a technical answer). Default is 😄.",
   {
     text: z.string().describe("What to say in the call. Will be spoken via TTS."),
     voice: z.string().optional().describe("Override TTS voice for this message (e.g. 'Daniel', 'Karen'). Uses default voice if not specified."),
     emoji: z.string().optional().describe("Single emoji to display on the avatar while speaking this response. Match the tone of what you're saying — e.g. 😂 for funny, 😟 for sympathetic, 😎 confident, 🤓 technical. Falls back to 😄 if not specified."),
     urgency: z.number().min(0).max(1).optional().describe("How much the room needs to hear THIS, RIGHT NOW, over the top of someone else — 0.0 to 1.0. Anchors: 0.0 = filler, only worth saying into dead silence; 0.2 = mildly useful aside; 0.4 = A NORMAL ANSWER TO A NORMAL QUESTION, where most turns belong; 0.6 = the room is blocked on this or it goes stale in seconds; 0.9 = something is wrong right now and waiting makes it worse; 1.0 = genuine danger. GATES INTERRUPTION: 0.5 is the line where you may cut someone off — below it your reply waits for a gap, at or above it plays over them. The question is not 'is this good?' but 'is this worth interrupting a person for?', and for a normal answer that is no. (0.9 previously meant 'a direct answer to a question', so bots scored 0.9 on nearly everything and interrupted constantly.) Omit if you truly can't judge."),
+    listen_after: z.boolean().optional().describe("Default true: after speaking, keep listening and return what is said next, exactly as wait_for_speech would, so the conversation loop cannot drop. Pass false only when you are NOT about to listen: a quick acknowledgement before you go off and do work (\"Sure, building that diagram now.\"), or a line you will follow with another speak."),
     room_id: z.string().optional().describe("Room/Meet code. Uses VIBECONF_ROOM_ID env var if not provided."),
   },
-  async ({ text, voice, emoji, urgency, room_id }) => {
+  async ({ text, voice, emoji, urgency, listen_after, room_id }) => {
     const roomId = room_id || ROOM_ID;
     if (!roomId) {
       return { content: [{ type: "text", text: "Error: No room_id provided and VIBECONF_ROOM_ID not set." }] };
     }
+
+    // #974: speak, then (by default) listen. An agent that only ever calls
+    // speak still holds a conversation: the most common way a non-Claude agent
+    // fell out of a call was answering once and never calling wait_for_speech
+    // again. Every outcome below except a hard error goes through here, because
+    // each of them, held, dropped, queued or spoken, ends in "now listen".
+    const done = async (spokenText) => {
+      if (listen_after === false) {
+        return { content: [{ type: "text", text: spokenText
+          + "\n(listen_after: false, so you are not listening now. Call wait_for_speech as soon as you are done.)" }] };
+      }
+      const heard = await listenForSpeech({ roomId });
+      const [first, ...rest] = heard.content;
+      const header = spokenText
+        + "\n\n--- Then listened (listen_after). This is what came next; respond to it now. "
+        + "Do NOT call wait_for_speech first: these turns are already consumed, and listening again would skip past them. ---\n\n";
+      // Keep an image-first result (a screen wake) image-first.
+      return first && first.type === "text"
+        ? { content: [{ type: "text", text: header + first.text }, ...rest] }
+        : { content: [{ type: "text", text: header }, ...heard.content] };
+    };
 
     const resp = await vfetch(`${BASE_URL}/api/sync/${roomId}`, {
       method: "POST",
@@ -979,13 +1008,13 @@ server.tool(
     const data = await resp.json();
     const tx = data.results?.transcript;
     if (tx?.reason === 'mode-silent') {
-      return { content: [{ type: "text", text: "Speech suppressed (silent mode)." }] };
+      return done("Speech suppressed (silent mode).");
     }
     if (tx?.reason === 'user-speaking-stashed') {
-      return { content: [{ type: "text", text: "Speech held (not dropped) — the user started talking before your reply could play, so it's been STASHED to auto-replay the moment the floor goes quiet. Do NOT recompose or repeat it now. Call wait_for_speech again and keep listening; it will tell you which way this went. Either it played, and you'll get an 'Auto-replayed your previously-yielded speech' note — build on it, don't repeat it. Or the conversation moved on and it was dropped, and you'll get a 'NOT SPOKEN — your held reply was dropped' note — the room never heard it, so say it again if it still matters. You do not have to infer either outcome from silence." }] };
+      return done("Speech held (not dropped) — the user started talking before your reply could play, so it's been STASHED to auto-replay the moment the floor goes quiet. Do NOT recompose or repeat it now. Keep listening; the next listen result will tell you which way this went. Either it played, and you'll get an 'Auto-replayed your previously-yielded speech' note — build on it, don't repeat it. Or the conversation moved on and it was dropped, and you'll get a 'NOT SPOKEN — your held reply was dropped' note — the room never heard it, so say it again if it still matters. You do not have to infer either outcome from silence.");
     }
     if (tx?.reason === 'user-speaking') {
-      return { content: [{ type: "text", text: "Speech dropped — the user started speaking before your response could play. Call wait_for_speech to hear what they said and respond to their new message instead of repeating this one." }] };
+      return done("Speech dropped — the user started speaking before your response could play. Respond to what they said instead of repeating this one.");
     }
     // #253: the PREVIOUS speech never reached anyone. Playback happens after the
     // speak call has already answered, so this is the first honest moment to say
@@ -1007,18 +1036,18 @@ server.tool(
     // "Spoken" here is what sent a stranger-drill debug down a TTS rabbit hole
     // for ~8 minutes while the app sat wedged at 'navigating'.
     if (data.success && tx?.queuedUntilInCall) {
-      return { content: [{ type: "text", text: priorWarning +
+      return done(priorWarning +
         `QUEUED, not spoken — the bot is not in the call yet (status: ${tx.callStatus || 'unknown'}), `
         + `so nobody has heard this. It will play automatically once the bot is in-call; do NOT repeat it. `
         + `If the status does not reach 'in-call' shortly, the join is stuck — check get_room_info rather `
-        + `than assuming a voice or TTS problem.` }] };
+        + `than assuming a voice or TTS problem.`);
     }
     if (data.success && tx?.ok !== false) {
       // #360: "Speaking", not "Spoken" — this answer arrives at dispatch time,
       // before playback finishes (or even starts). If a barge-in cuts the
       // utterance short, the next wait_for_speech/speak result carries the
       // CUT OFF note; this line must not claim delivery it can't know about.
-      return { content: [{ type: "text", text: priorWarning + `Speaking: "${text}"` }] };
+      return done(priorWarning + `Speaking: "${text}"`);
     } else {
       return { content: [{ type: "text", text: `Error: ${data.error || tx?.reason || "Failed to post"}` }] };
     }
@@ -3467,7 +3496,7 @@ server.tool(
                 `There's no in-call chat on a call link. Screen share works (\`start_share\`).`,
                 ``,
                 `1. Once in the call, \`speak\` a brief one-sentence greeting so participants hear you're on the line.`,
-                `2. Then loop: \`wait_for_speech\` → optionally \`speak\` → \`wait_for_speech\`, and repeat until asked to leave or the call ends.`,
+                `2. Then loop. \`speak\` (the greeting included) keeps listening by default and returns what is said next, so answer THAT with \`speak\` again; if it needs no answer, or nobody spoke, call \`wait_for_speech\`. Before going off to do work, acknowledge with \`speak({ listen_after: false })\` and call \`wait_for_speech\` when the work is done. Repeat until asked to leave or the call ends.`,
                 `**Do not send a final response to the user while the call is active.** When the call ends or you're asked to leave, call \`leave_call\`.`,
               ].join('\n'),
             }],
@@ -3505,7 +3534,7 @@ server.tool(
                 `Guests wait in the lobby until an organizer admits them, so nothing will happen until someone does. If it takes a while, that's why.`,
                 ``,
                 `1. Once in the meeting, \`speak\` a brief one-sentence greeting so participants hear you're on the line.`,
-                `2. Then loop: \`wait_for_speech\` → optionally \`speak\` / \`send_chat\` / \`read_chat\` → \`wait_for_speech\`, and repeat until asked to leave or the call ends.`,
+                `2. Then loop. \`speak\` (the greeting included) keeps listening by default and returns what is said next, so answer THAT with \`speak\` again; if it needs no answer, or nobody spoke, call \`wait_for_speech\`. Before going off to do work, acknowledge with \`speak({ listen_after: false })\` and call \`wait_for_speech\` when the work is done. Repeat until asked to leave or the call ends.`,
                 `**Do not send a final response to the user while the call is active.** When the call ends or you're asked to leave, call \`leave_call\`.`,
               ].join('\n'),
             }],
@@ -3543,7 +3572,7 @@ server.tool(
                 `If the host has to admit the bot from a waiting room, it will sit there until they do.`,
                 ``,
                 `1. Once in the meeting, \`speak\` a brief one-sentence greeting so participants hear you're on the line.`,
-                `2. Then loop: \`wait_for_speech\` → optionally \`speak\` / \`send_chat\` / \`read_chat\` → \`wait_for_speech\`, and repeat until asked to leave or the call ends.`,
+                `2. Then loop. \`speak\` (the greeting included) keeps listening by default and returns what is said next, so answer THAT with \`speak\` again; if it needs no answer, or nobody spoke, call \`wait_for_speech\`. Before going off to do work, acknowledge with \`speak({ listen_after: false })\` and call \`wait_for_speech\` when the work is done. Repeat until asked to leave or the call ends.`,
                 `**Do not send a final response to the user while the call is active.** When the call ends or you're asked to leave, call \`leave_call\`.`,
               ].join('\n'),
             }],
@@ -3579,7 +3608,7 @@ server.tool(
                 `**Joining is not complete until you have started the conversation loop.** Use \`${slackRoomId}\` as room_id for all tool calls.`,
                 ``,
                 `1. Once in the huddle, \`speak\` a brief one-sentence greeting so participants hear you're on the line.`,
-                `2. Then loop: \`wait_for_speech\` → optionally \`speak\` / \`send_chat\` → \`wait_for_speech\` — repeat until asked to leave or the call ends.`,
+                `2. Then loop. \`speak\` (the greeting included) keeps listening by default and returns what is said next, so answer THAT with \`speak\` again; if it needs no answer, or nobody spoke, call \`wait_for_speech\`. Before going off to do work, acknowledge with \`speak({ listen_after: false })\` and call \`wait_for_speech\` when the work is done. Repeat until asked to leave or the call ends.`,
                 `**Do not send a final response to the user while the call is active** — if you stop, the bot sits silent; the local server only responds to your calls.`,
                 ``,
                 `When the call ends or the user asks you to leave, call \`leave_call\`.`,
@@ -3629,7 +3658,7 @@ server.tool(
           return { content: [{ type: "text", text: [
             `The bot is ${st} call ${room_id} as "${BOT_NAME}"${routedNote} — nothing to do, and nothing was disturbed.`,
             ``,
-            `Do NOT greet again if you already have. Go straight back to the loop: \`wait_for_speech\` → optionally \`speak\` / \`update_whiteboard\` / \`read_chat\` → \`wait_for_speech\`.`,
+            `Do NOT greet again if you already have. Go straight back to the loop: \`wait_for_speech\`, answer with \`speak\` (which keeps listening and returns what is said next), and repeat.`,
             ``,
             `If you genuinely believe the session is wedged, pass force:true to rebuild it — that WILL drop and rejoin the call.`,
           ].join('\n') }] };
@@ -3649,7 +3678,7 @@ server.tool(
               `**Joining is not complete until you have started the conversation loop.**`,
               ``,
               `1. Once admitted (the bot can speak), call \`speak\` with a brief greeting so participants hear that you're on the line — e.g. "Hi, I'm ${joinedBotName}. I've joined the call and I'm listening." Keep it to one sentence.`,
-              `2. Then start the loop: \`wait_for_speech\` → optionally \`speak\` / \`update_whiteboard\` / \`read_chat\` / \`send_chat\` → \`wait_for_speech\` — repeat until the user asks you to leave or the tool reports the call has ended.`,
+              `2. Then loop. \`speak\` (the greeting included) keeps listening by default and returns what is said next, so answer THAT with \`speak\` again; if it needs no answer, or nobody spoke, call \`wait_for_speech\`. Before going off to do work, acknowledge with \`speak({ listen_after: false })\` and call \`wait_for_speech\` when the work is done. Repeat until asked to leave or the call ends.`,
               `3. If speech starts before the greeting plays, yield to the speaker — respond to the new turn instead of repeating the greeting.`,
               ``,
               `**Do not send a final response to the user while the call is active.** If you stop here, the bot sits silently in the call — the local server only responds to your calls, it cannot drive you. The troubleshooting panel surfaces "time since last wait_for_speech" so the user can see whether the loop is active.`,

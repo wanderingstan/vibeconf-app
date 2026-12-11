@@ -32,6 +32,7 @@ import { homedir } from "os";
 import { resolveInstance, joinNameFromRouting } from "./instance-routing.js";
 import { formatCallClock } from './call-time.js';
 import { parseMeetRoomId } from "./meet-room.js";
+import { describeNoCall } from "./detected-calls.js";
 import { resolvePortBase, portLayout } from "./port-layout.js";
 import { findLocalImages, rewriteLocalImages } from "./whiteboard-images.js";
 
@@ -208,6 +209,21 @@ async function askSupervisor() {
     // fleet — and must not be mistaken for "no supervisor", which would send us
     // scanning for bots it already knows are absent.
     return body.instances.map((i) => ({ ...i, baseUrl: i.baseUrl || `http://127.0.0.1:${i.port}` }));
+  } catch {
+    return null;
+  }
+}
+
+// The launcher's browser scan: the call links it has found in Chrome/Brave/
+// Safari tabs. The scan lives in the launcher, not in any one bot, so this is
+// the answer to "what call is the user in" even when no bot is running.
+// Null when there is no launcher.
+async function askSupervisorForCalls() {
+  try {
+    const resp = await vfetch(`${SUPERVISOR_URL}/api/detected-calls`, { signal: AbortSignal.timeout(900) });
+    if (!resp.ok) return null;
+    const body = await resp.json();
+    return body?.ok ? body : null;
   } catch {
     return null;
   }
@@ -3193,9 +3209,18 @@ server.tool(
     // the caller's room_id arg says — those can be stale from a previous session.
     let roomId = room_id || ROOM_ID;
     let noteMismatch = null;
+    // What this session's own bot said, for the "not in a call" answer below.
+    // reachable:false is NOT the same as "found nothing" (see detected-calls.js).
+    let base = { reachable: false };
     try {
       const resp = await vfetch(`${BASE_URL}/api/sync/no-room`);
       const data = await resp.json();
+      base = {
+        reachable: true,
+        urls: data.detectedMeetUrls || [],
+        localServerUrl: data.status?.localServerUrl || null,
+        profile: data.status?.localProfile || null,
+      };
       const activeStatuses = ['in-call', 'joining', 'navigating', 'waiting-to-be-admitted'];
       if (data.roomId && activeStatuses.includes(data.status?.callStatus)) {
         // App is in a call — that's authoritative
@@ -3204,23 +3229,21 @@ server.tool(
         }
         roomId = data.roomId;
         ROOM_ID = data.roomId;
-      } else if (!roomId) {
-        // Not in a call and no room_id given — return detected URLs or nothing
-        const urls = data.detectedMeetUrls || [];
-        const localServerHint = data.status?.localServerUrl
-          ? `\n\nLocal server: ${data.status.localServerUrl} (MCP base URL for this app instance)${data.status.localProfile ? `\nProfile: ${data.status.localProfile}` : ''}`
-          : '';
-        if (urls.length > 0) {
-          return { content: [{ type: "text", text: `Not in a call. Detected Google Meet URLs:\n${urls.map(u => `  - ${u}`).join('\n')}\n\nUse the meet code from one of these URLs as room_id to join.${localServerHint}` }] };
-        }
-        return { content: [{ type: "text", text: `Not in a call. No Google Meet URLs detected in browser tabs.${localServerHint}` }] };
       }
     } catch {
       // Local server unreachable — fall through with whatever roomId we have
     }
 
     if (!roomId) {
-      return { content: [{ type: "text", text: "Not in a call. No Google Meet URLs detected in browser tabs." }] };
+      // Not in a call and no room given: report the call links found in the
+      // browser. The launcher runs that scan, so ask it as well as the bot; and
+      // if the bot did not answer, say which bots ARE running.
+      const [supervisor, instances] = await Promise.all([
+        askSupervisorForCalls(),
+        base.reachable ? null : discoverInstances().catch(() => []),
+      ]);
+      const text = describeNoCall({ baseUrl: BASE_URL, base, supervisor, instances });
+      return { content: [{ type: "text", text }] };
     }
 
     const resp = await vfetch(`${BASE_URL}/api/sync/${roomId}`);

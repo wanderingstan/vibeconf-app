@@ -291,6 +291,20 @@ const PREFERENCES = {
       + '0 disables it, leaving only the back-pressure of "no waiter, no wake".',
   },
 
+  shareWindowOffscreen: {
+    type: 'boolean',
+    default: false,
+    label: 'Render the share window offscreen',
+    description:
+      'Render the whiteboard share window offscreen, on its own 30 fps clock, '
+      + 'instead of as a normal window. Turn this on for a bot whose macOS account '
+      + 'may not be the one at the screen (fast user switching, e.g. Ted on the '
+      + 'Mac mini): once another account takes the screen, a normal window stops '
+      + 'drawing and the share goes blank, while an offscreen one keeps sending '
+      + 'frames. The window can then never be shown on screen, and the share is '
+      + 'captured at 1x rather than Retina resolution. Takes effect from the next share.',
+  },
+
   watchSharedScreen: {
     type: 'boolean',
     default: true,

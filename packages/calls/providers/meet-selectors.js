@@ -395,6 +395,13 @@ const MEET = {
     // Labels that mean "this dialog has nothing to decide, just make it go away".
     // Used two ways: to close the #141 toast, and by the general rule below.
     closeTexts: ['close', 'close dialog', 'dismiss', 'ok', 'got it'],
+    // Pre-join, signed-out bots (2026-12): "To join this meeting, sign in to the
+    // email account where you received the invite or continue as a guest", with
+    // "Continue as guest" / "Sign in with Google". A signed-out bot has only one
+    // way forward, so the sweeper takes it. Matched on aria-label / text, never
+    // on Google's rotating class names. Without this, guest joins stall on the
+    // pre-join page until "join button not found" (60 s).
+    continueAsGuestText: 'continue as guest',
     // #61: Meet's idle-timeout prompt — "Are you still there?" with buttons
     // "Leave now" / "Stay in the call". Meet raises it when it sees no input
     // for a couple of minutes and EJECTS the participant if nothing answers.

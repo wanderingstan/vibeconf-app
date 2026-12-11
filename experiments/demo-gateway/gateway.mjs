@@ -246,7 +246,12 @@ async function endCall(s, reason, { retryable = false } = {}) {
   try { await tool(bot, "leave_call"); } catch (e) { console.warn(`[gateway] leave failed for ${bot.name}: ${e.message}`); }
   // Give the bot back only once it's really out, so the next join doesn't see
   // a stale "in-call" and think it's already in.
-  await waitForCallStatus(bot, ["idle", null], 20_000, { graceMs: 0 });
+  // (After leaving, the app reports "after-call-work" for a while, not "idle":
+  // anything that isn't still in or entering the call will do.)
+  for (const end = Date.now() + 20_000; Date.now() < end; await sleep(1000)) {
+    const st = await callStatus(bot);
+    if (!["in-call", "joining", "in-lobby"].includes(st)) break;
+  }
   bot.session = null;
 }
 

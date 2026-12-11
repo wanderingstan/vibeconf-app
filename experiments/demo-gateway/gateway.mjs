@@ -32,6 +32,8 @@ import http from "node:http";
 import path from "node:path";
 import crypto from "node:crypto";
 import { pathToFileURL } from "node:url";
+import os from "node:os";
+import { readFileSync } from "node:fs";
 
 const env = process.env;
 const DEMO_TOKEN = env.DEMO_TOKEN || "";
@@ -124,7 +126,30 @@ async function waitForCallStatus(wanted, ms) {
   return s;
 }
 
-const MEET_URL =/^https:\/\/meet\.google\.com\/[a-z]{3}-[a-z]{4}-[a-z]{3}(\?[^\s]*)?$/;
+// captionsOn is reported by the room's sync endpoint (not the no-room one),
+// which needs the bot's local API token.
+function localToken() {
+  try {
+    return readFileSync(path.join(os.homedir(), ".vibeconferencing", "local-tokens", `${BOT_PORT}.token`), "utf8").trim();
+  } catch { return ""; }
+}
+async function waitForCaptions(roomId, ms) {
+  const end = Date.now() + ms;
+  while (Date.now() < end) {
+    try {
+      const r = await fetch(`${env.VIBECONF_BASE_URL}/api/sync/${roomId}`, {
+        headers: { Authorization: `Bearer ${localToken()}` },
+        signal: AbortSignal.timeout(3000),
+      });
+      const j = await r.json();
+      if (j?.status?.captionsOn === true) return true;
+    } catch { /* not up yet */ }
+    await new Promise((r) => setTimeout(r, 1000));
+  }
+  return false;
+}
+
+const MEET_URL = /^https:\/\/meet\.google\.com\/[a-z]{3}-[a-z]{4}-[a-z]{3}(\?[^\s]*)?$/;
 
 const handlers = {
   async "POST join"(b) {
@@ -137,7 +162,12 @@ const handlers = {
     // hello) lands. Agents tend to skip straight to listen otherwise.
     const status = await waitForCallStatus(["in-call"], 75_000);
     if (status === "in-call") {
-      return [200, "You're in the call now. Say a short hello (POST say), then start the listen loop."];
+      // In the call isn't the same as hearing it: wait for captions too, or the
+      // visitor's first words land before the bot can hear them.
+      const hearing = await waitForCaptions(url.match(/[a-z]{3}-[a-z]{4}-[a-z]{3}/)[0], 30_000);
+      return [200, hearing
+        ? "You're in the call now and can hear it. Say a short hello (POST say), then start the listen loop."
+        : "You're in the call now, but hearing may take a few more seconds. Say a short hello (POST say), then start the listen loop."];
     }
     return [504, `The bot hasn't got into the call yet (status: ${status || "unknown"}). ` +
       "Call listen to keep waiting, or try join again in a minute."];

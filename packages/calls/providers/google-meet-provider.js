@@ -3392,7 +3392,13 @@ class CaptionScraper {
   // right: a round with nothing to click is a NOT-YET. It re-arms the same
   // round and costs nothing.
   _waitForCaptions(round = 0) {
-    const ROUND_POLLS = [120, 160, 200]; // ×250ms = 30s, 40s, 50s (backoff)
+    // ×250ms = 6s, 30s, 40s, 50s (backoff). The short first round matters: the
+    // first click can land on Meet's auto-opened "Captions and translation"
+    // pop-up and not take, and with a 30s first round the bot was deaf for the
+    // first half-minute of the call, missing the visitor's opening words
+    // (2026-12-11, #971). Re-clicking is safe: setCaptions checks the state first
+    // and never toggles captions the wrong way.
+    const ROUND_POLLS = [24, 120, 160, 200];
     const maxPolls = ROUND_POLLS[round] || 200;
     let attempts = 0;
     const poll = setInterval(() => {

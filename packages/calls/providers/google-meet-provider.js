@@ -385,6 +385,25 @@ function dismissBlockingModals() {
     return false;
   }
 
+  // Signed-out pre-join: "sign in ... or continue as a guest". A bot that isn't
+  // signed in can only continue as a guest, so pick that. Signed-in bots never
+  // see this dialog, so it can't downgrade an account join.
+  {
+    const want = MEET.modals.continueAsGuestText;
+    const gdlg = [...document.querySelectorAll(MEET.modals.anyDialog)].find(isVisible);
+    if (gdlg) {
+      // startsWith, not ===: the visible label carries an arrow ("Continue as guest →").
+      const btn = [...gdlg.querySelectorAll('button, [role="button"]')].filter(isVisible).find((b) =>
+        (b.getAttribute('aria-label') || '').trim().toLowerCase().startsWith(want) ||
+        (b.textContent || '').trim().toLowerCase().startsWith(want));
+      if (btn) {
+        btn.click();
+        console.log('[electron-meet] Clicked "Continue as guest" on the sign-in-or-guest dialog');
+        return true;
+      }
+    }
+  }
+
   // General case (#141): a dialog whose ONLY actionable control is a
   // close/dismiss affordance has nothing to decide, so closing it is always
   // safe — and it covers the next variant of this without another round trip.
@@ -3373,8 +3392,17 @@ class CaptionScraper {
   // right: a round with nothing to click is a NOT-YET. It re-arms the same
   // round and costs nothing.
   _waitForCaptions(round = 0) {
-    const ROUND_POLLS = [120, 160, 200]; // ×250ms = 30s, 40s, 50s (backoff)
-    const maxPolls = ROUND_POLLS[round] || 200;
+    // ×250ms = 6s, 44s, 70s: still three attempted rounds and 120s before
+    // escalating deaf, as before (30+40+50). The short first round matters: the
+    // first click can land on Meet's auto-opened "Captions and translation"
+    // pop-up and not take, and with a 30s first round the bot was deaf for the
+    // first half-minute of the call, missing the visitor's opening words
+    // (2026-12-11, #971). Re-clicking is safe: setCaptions checks the state first
+    // and never toggles captions the wrong way.
+    const ROUND_POLLS = [24, 176, 280];
+    // While there's no button to click yet (lobby, or the toolbar not rendered),
+    // keep the old 30s cadence: those waits repeat for minutes and log as they go.
+    const maxPolls = this._notYetRounds ? 120 : (ROUND_POLLS[round] || 200);
     let attempts = 0;
     const poll = setInterval(() => {
       const captionsAreOn = captionsState() === 'on';

@@ -109,7 +109,20 @@ const ALONE_AFTER_LEFT_MS = Number(env.ALONE_AFTER_LEFT_MS || 60_000);
 const WEBSITE_URL = (env.WEBSITE_URL || "https://vibeconferencing.com").replace(/\/$/, "");
 const ALONE_POLL_MS = Number(env.ALONE_POLL_MS || 10_000); // keep ended sessions this long, to answer "ended" instead of 404
 const MEET_URL = /^https:\/\/meet\.google\.com\/[a-z]{3}-[a-z]{4}-[a-z]{3}(\?[^\s]*)?$/;
-const meetCode = (url) => url.match(/[a-z]{3}-[a-z]{4}-[a-z]{3}/)[0];
+// The room id the app files a call under: the Meet code, zoom-<meeting number>,
+// or teams-<key>; null for anything else. Parsed like mcp-server/server.js's
+// join_call (keep the two in step), so it names the same room the app syncs.
+function roomOf(url) {
+  const u = String(url || "");
+  const meet = u.match(/^https:\/\/meet\.google\.com\/([a-z]{3}-[a-z]{4}-[a-z]{3})(?:[/?#]|$)/);
+  if (meet) return meet[1];
+  const zoom = /^https:\/\/([a-z0-9-]+\.)*zoom\.us\//i.test(u) && u.match(/\/(?:j|wc(?:\/join)?)\/(\d{9,11})/);
+  if (zoom) return `zoom-${zoom[1]}`;
+  const teams = /^https:\/\/([a-z0-9-]+\.)*teams\.(live|microsoft)\.com\//i.test(u)
+    && (u.match(/\/meet\/(\d{6,20})/) || u.match(/\/l\/meetup-join\/19(?:%3a|:)meeting_([^%@/]+)(?:%40|@)thread\.v2/i));
+  if (teams) return "teams-" + teams[1].toLowerCase().replace(/[^a-z0-9]+/g, "").slice(0, 40);
+  return null;
+}
 // Replies name the caller's own commands: MCP tools, or the curl endpoints.
 const cmd = (s, verb) => (s.viaMcp ? { join: "join_call", say: "speak", leave: "leave_call" } : { join: "POST join", say: "POST say", leave: "POST leave" })[verb];
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -194,7 +207,7 @@ function watchAlone(s, bot) {
   let seenOthers = false, aloneSince = null;
   const timer = setInterval(async () => {
     if (s.bot !== bot || s.state !== "in-call") return clearInterval(timer);
-    const people = await roomPeople(bot, meetCode(s.meetUrl));
+    const people = await roomPeople(bot, roomOf(s.meetUrl));
     if (!people || !people.some((p) => p.isSelf)) { aloneSince = null; return; }
     const others = people.filter((p) => !p.isSelf && !p.isPseudo).length;
     if (others > 0) { seenOthers = true; aloneSince = null; return; }
@@ -281,7 +294,7 @@ function startCall(s, url) {
     if (!s.agentConnected) s.greeter = greet(s, bot).catch((e) => console.warn(`[gateway] greeter: ${e.message}`));
     // In the call isn't the same as hearing it: wait for captions too, or the
     // visitor's first words land before the bot can hear them.
-    const hearing = await waitForCaptions(bot, meetCode(url), 10_000);
+    const hearing = await waitForCaptions(bot, roomOf(url), 10_000);
     const mins = Math.round(s.callMs / 60_000);
     return [200, (hearing
       ? "You're in the call now and can hear it."
@@ -385,7 +398,7 @@ async function greet(s, bot) {
     `*Vibeconferencing demo. This call is transcribed so an AI agent can follow it, and it ends after ${mins} minutes.*`,
   ].join("\n");
   if (!still()) return;
-  const code = meetCode(s.meetUrl);
+  const code = roomOf(s.meetUrl);
   const roomReady = await waitForBoardRoom(code);
   if (!roomReady) console.log(`[gateway] session ${tokenId(s.token)} board room never appeared; sharing anyway`);
   const b = still() ? await tool(bot, "update_whiteboard", { content: card }) : { ok: false };
@@ -437,7 +450,7 @@ function statusText(s) {
     case "ended": return `This session has ended (${s.endedReason || "over"}).`;
     case "idle": return s.bound
       ? `The bot isn't in the call. ${cmd(s, "join")} brings it in.`
-      : `No call yet. ${cmd(s, "join")} with a Meet link (https://meet.google.com/...) brings the bot in.`;
+      : `No call yet. ${cmd(s, "join")} with ${s.viaMcp ? "a Meet, Zoom or Teams meeting link" : "a Meet link (https://meet.google.com/...)"} brings the bot in.`;
     case "joining": return `${s.bot.name} is joining the call. ${cmd(s, "join")} waits until it's in.`;
     case "in-call": return `${s.bot.name} is in the call. ${left(s.callEndsAt)} left.`;
   }
@@ -578,7 +591,7 @@ const LIMITS = { status: 30, prompt: 10, join: 3, listen: 30, say: 20, board: 10
 const pub = (s) => ({
   id: tokenId(s.token), label: s.label, bound: s.bound, state: s.state, agentConnected: s.agentConnected,
   bot: s.bot?.name || null,
-  meetCode: s.meetUrl ? meetCode(s.meetUrl) : null,
+  meetCode: s.meetUrl ? roomOf(s.meetUrl) : null,
   callEndsAt: s.callEndsAt ? new Date(s.callEndsAt).toISOString() : null,
   expiresAt: s.expiresAt === Infinity ? null : new Date(s.expiresAt).toISOString(),
   endedReason: s.endedReason,
@@ -646,16 +659,16 @@ async function mcpToolList() {
   mcpTools = [
     {
       name: "join_call",
-      description: "Send the hosted bot into a Google Meet call. Pass the Meet link. Returns once the bot is in the call " +
+      description: "Send the hosted bot into a Google Meet, Zoom or Microsoft Teams call. Pass the meeting link. Returns once the bot is in the call " +
         "(up to two minutes), or says why it couldn't get in. Then say hello with speak, which returns what's said next. " +
         "There is one shared bot, so it may be busy: try again in a few minutes.",
-      inputSchema: { type: "object", properties: { url: { type: "string", description: "The Meet link, e.g. https://meet.google.com/abc-defg-hij" } }, required: ["url"] },
+      inputSchema: { type: "object", properties: { url: { type: "string", description: "The meeting link: Google Meet (https://meet.google.com/abc-defg-hij), Zoom (https://zoom.us/j/...) or Teams (https://teams.microsoft.com/... or https://teams.live.com/meet/...)" } }, required: ["url"] },
     },
     {
       name: "start_call",
       description: "Create a new Google Meet and send the hosted bot into it. Returns the Meet link at once: give it to the " +
         "user so they can join (on any device). The bot joins in the background, usually within a minute; " +
-        "wait_for_speech and speak wait for it. Use join_call instead when the user already has a Meet link.",
+        "wait_for_speech and speak wait for it. Use join_call instead when the user already has a meeting link (Meet, Zoom or Teams).",
       inputSchema: { type: "object", properties: {} },
     },
     {
@@ -683,13 +696,13 @@ async function mcpCall(s, name, args = {}) {
     if (s.state === "in-call") return mcpText("Already in the call." + about(s));
     const raw = String(args.url || args.room_id || "").trim();
     const url = /^[a-z]{3}-[a-z]{4}-[a-z]{3}$/.test(raw) ? `https://meet.google.com/${raw}` : raw;
-    if (!s.bound && !MEET_URL.test(url)) return mcpText("Pass a Google Meet link, e.g. https://meet.google.com/abc-defg-hij.", true);
+    if (!s.bound && !roomOf(url)) return mcpText("Pass a Google Meet, Zoom or Microsoft Teams meeting link, e.g. https://meet.google.com/abc-defg-hij.", true);
     const [code, text] = s.state === "joining" ? await s.joinPromise : await startCall(s, s.bound ? s.meetUrl : url);
     return mcpText(text, code >= 400);
   }
   if (name === "start_call") {
     if (s.state === "in-call" || s.state === "joining") return mcpText("The bot is already in a call. leave_call first.", true);
-    if (!s.userEmail) return mcpText("start_call needs a signed-in connector (OAuth). Use join_call with a Meet link instead.", true);
+    if (!s.userEmail) return mcpText("start_call needs a signed-in connector (OAuth). Use join_call with a meeting link instead.", true);
     if (!bots.some((b) => !b.session)) return mcpText("The hosted bot is busy in another call. Try again in a few minutes.", true);
     let room;
     try {
@@ -787,15 +800,15 @@ ${CALL_LOOP}
 Hanging up with \`leave_call\` also closes the Meet this created.`,
   },
   "join-call": {
-    description: "Send the hosted bot into a Google Meet that already exists, and talk with the people in it",
-    arguments: [{ name: "meet_link", description: "The Google Meet link or code (xxx-xxxx-xxx)", required: false }],
-    text: (a) => `Put the hosted Vibeconferencing bot into an existing Google Meet call, then hold the conversation.
+    description: "Send the hosted bot into a Google Meet, Zoom or Teams call that already exists, and talk with the people in it",
+    arguments: [{ name: "meet_link", description: "The meeting link (Google Meet, Zoom or Teams), or a Meet code (xxx-xxxx-xxx)", required: false }],
+    text: (a) => `Put the hosted Vibeconferencing bot into an existing Google Meet, Zoom or Microsoft Teams call, then hold the conversation.
 
 ## Join
 
-${a.meet_link ? `The call: ${a.meet_link}` : "Ask the user for the Meet link (or its xxx-xxxx-xxx code) if they haven't given one."}
+${a.meet_link ? `The call: ${a.meet_link}` : "Ask the user for the meeting link (Google Meet, Zoom or Teams) if they haven't given one."}
 
-Call \`join_call\` with it. It waits until the bot is in (up to two minutes) or says why it couldn't get in. The bot joins as a guest, so someone in the call may need to admit it. If the user has no call yet, use \`start_call\` instead. If joining fails, tell the user and stop.
+Call \`join_call\` with it. It waits until the bot is in (up to two minutes) or says why it couldn't get in. The bot joins as a guest, so someone in the call may need to admit it (a Meet usually lets it in only once someone is there; a Zoom waiting room or a Teams lobby needs admitting). If the user has no call yet, use \`start_call\` instead. If joining fails, tell the user and stop.
 ${CALL_LOOP}`,
   },
 };
@@ -803,7 +816,7 @@ ${CALL_LOOP}`,
 async function handleMcp(req, res, s) {
   const server = new McpServer({ name: "vibeconferencing-hosted", version: "0.1.0" }, {
     capabilities: { tools: {}, prompts: {} },
-    instructions: "These tools drive a hosted Vibeconferencing bot in a Google Meet call. Ask the user for the Meet link, " +
+    instructions: "These tools drive a hosted Vibeconferencing bot in a Google Meet, Zoom or Microsoft Teams call. Ask the user for the meeting link, " +
       "call join_call with it, and say hello with speak. speak keeps listening and returns what is said next, so answer " +
       "that with speak again (wait_for_speech when nobody spoke) until the conversation is over, and finish with leave_call. update_whiteboard shows markdown on the bot's shared screen.",
   });

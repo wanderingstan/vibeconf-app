@@ -20,6 +20,15 @@
 // A bot is borrowed from the pool when a call starts and given back when it
 // ends, so a token never holds a bot while nobody is in a call.
 //
+// CALL TOKENS (#971, "sign in last"). The website's /try page mints one per
+// page load, with no Meet and no bot behind it yet: the prompt carries it, and
+// the call link vibeconferencing.com/c/<token> that the agent hands its user.
+// It's signed (see verifyCall), so nothing is stored until it's used: the
+// agent's first request makes a session in state "waiting", where POST join
+// long-polls. When the user opens the link and signs in, the website makes
+// the Meet and binds it here (POST /admin/calls/<token>), a bot starts
+// joining, and the waiting join returns once it's in. A token runs one call.
+//
 // GREETER. In a bound session the bot is in the call before the visitor's agent
 // connects, so until then it greets: it shares a welcome card (the disclaimer,
 // and the one line that connects an agent: "Read <base>/prompt and follow it"),
@@ -51,6 +60,10 @@
 //   GET    /admin/sessions   list (6-character ids, never tokens)
 //   DELETE /admin/sessions/<token>   end it now
 //   GET    /admin/pool       bots and which session holds each
+//   GET    /admin/calls/<call token>   {state, meetUrl}: where a call link stands
+//   POST   /admin/calls/<call token>   {meetUrl, minutes?}: bind the Meet the
+//          website made for it and start a bot (503 if none is free). Already
+//          bound: {existing: true, meetUrl} with the first Meet, untouched.
 //
 // Env:
 //   ADMIN_TOKEN                required, 16+ chars
@@ -246,9 +259,9 @@ const sessions = new Map(); // token -> session
 const newToken = () => crypto.randomBytes(24).toString("base64url");
 const tokenId = (t) => t.slice(0, 6);
 
-function makeSession({ token = newToken(), meetUrl = null, hours, minutes = CALL_MINUTES, label = "", speechBudget = SPEECH_BUDGET } = {}) {
+function makeSession({ token = newToken(), meetUrl = null, hours, minutes = CALL_MINUTES, label = "", speechBudget = SPEECH_BUDGET, call = null, store = true } = {}) {
   const s = {
-    token, label: String(label).slice(0, 80), meetUrl, bound: !!meetUrl,
+    token, label: String(label).slice(0, 80), meetUrl, bound: !!meetUrl || !!call, call,
     createdAt: Date.now(),
     expiresAt: hours === Infinity ? Infinity : Date.now() + hours * 3600_000,
     callMs: Math.round(minutes * 60_000),
@@ -257,9 +270,51 @@ function makeSession({ token = newToken(), meetUrl = null, hours, minutes = CALL
     hits: new Map(), endedReason: null, expiryTimer: null,
     agentConnected: false, greeter: null, greetedAloud: false,
   };
+  if (call) s.state = "waiting";
+  if (!store) return s; // a look at a call token nobody has used yet: kept nowhere
   sessions.set(token, s);
   if (s.expiresAt !== Infinity) s.expiryTimer = setTimeout(() => endSession(s, "expired"), s.expiresAt - Date.now());
   return s;
+}
+
+// Move a session's expiry (a call link that got its Meet: the call's length
+// from now, plus half an hour for retries, like a bound session).
+function expireAt(s, ms) {
+  clearTimeout(s.expiryTimer);
+  s.expiresAt = ms;
+  s.expiryTimer = setTimeout(() => endSession(s, "expired"), ms - Date.now());
+}
+
+// Call tokens: <jti>.<expiry, unix s, base 36>.<site>.<signature>, minted by the
+// website (api/lib/try.ts mintCallToken; keep the two in step). The signature
+// is HMAC-SHA256 under a key derived from MCP_HANDOFF_SECRET, cut to 22
+// characters (128 bits). <site> picks the origin of the call link, so the
+// stan.* preview hands out its own links.
+const CALL_SITES = { p: "https://vibeconferencing.com", s: "https://stan.vibeconferencing.com" };
+const spentCalls = new Map(); // call token -> its expiry (ms): an ended call's token can't start another
+setInterval(() => { const now = Date.now(); for (const [t, exp] of spentCalls) if (exp < now) spentCalls.delete(t); }, 10 * 60_000).unref();
+function verifyCall(tok) {
+  if (HANDOFF_SECRET.length < 32 || typeof tok !== "string") return null;
+  const m = tok.match(/^([A-Za-z0-9_-]{16})\.([0-9a-z]{1,10})\.([a-z])\.([A-Za-z0-9_-]{22})$/);
+  if (!m) return null;
+  const [, jti, exp36, site, sig] = m;
+  const want = b64u(crypto.createHmac("sha256", CALL_KEY).update(`call|${jti}|${exp36}|${site}`).digest()).slice(0, 22);
+  if (!tokenOk(sig, want)) return null;
+  const exp = parseInt(exp36, 36) * 1000;
+  if (!CALL_SITES[site] || exp < Date.now()) return null;
+  return { exp, link: `${CALL_SITES[site]}/c/${tok}` };
+}
+const SPENT = { state: "ended", endedReason: "this call link has been used", hits: new Map() };
+// The session behind a token: a live one, or (for a valid call token nobody has
+// used yet) a fresh "waiting" one, stored only when `create` (a status check or
+// a prompt fetch shouldn't make one per page load).
+function findSession(token, create) {
+  const s = sessions.get(token);
+  if (s) return s;
+  if (spentCalls.has(token)) return SPENT;
+  const call = verifyCall(token);
+  if (!call) return null;
+  return makeSession({ token, call, hours: (call.exp - Date.now()) / 3600_000, label: "call link", store: create });
 }
 
 // Start a call: borrow a free bot and send it in. Returns the join promise, which
@@ -346,6 +401,7 @@ async function endSession(s, reason) {
 }
 function retire(s) {
   clearTimeout(s.expiryTimer);
+  if (s.call) spentCalls.set(s.token, s.call.exp);
   setTimeout(() => sessions.delete(s.token), ENDED_KEEP_MS).unref();
 }
 
@@ -354,10 +410,10 @@ const connectLine = (s) => `Read ${sessionBase(s)}/prompt and follow it.`;
 function renderPrompt(s) {
   const text = PROMPT_TEMPLATE
     .replaceAll("{{BASE}}", sessionBase(s))
-    .replaceAll("{{MEET_URL}}", s.meetUrl || "https://meet.google.com/abc-defg-hij")
+    .replaceAll("{{MEET_URL}}", s.call?.link || s.meetUrl || "https://meet.google.com/abc-defg-hij")
     .replaceAll("{{MINUTES}}", String(Math.round(s.callMs / 60_000)));
   // An open session has no Meet yet: the link in join is only an example.
-  return s.meetUrl ? text
+  return s.meetUrl || s.call ? text
     : text.replace(/First tell me in one line to join the call at \S+, then carry on without waiting for my answer: start with join,/,
       "First ask me for the Meet link (the one in join is just an example). Then start with join,");
 }
@@ -451,6 +507,7 @@ function statusText(s) {
     case "idle": return s.bound
       ? `The bot isn't in the call. ${cmd(s, "join")} brings it in.`
       : `No call yet. ${cmd(s, "join")} with ${s.viaMcp ? "a Meet, Zoom or Teams meeting link" : "a Meet link (https://meet.google.com/...)"} brings the bot in.`;
+    case "waiting": return `Waiting for your user to open ${s.call.link}. ${cmd(s, "join")} waits until they do.`;
     case "joining": return `${s.bot.name} is joining the call. ${cmd(s, "join")} waits until it's in.`;
     case "in-call": return `${s.bot.name} is in the call. ${left(s.callEndsAt)} left.`;
   }
@@ -520,6 +577,13 @@ const handlers = {
   async "GET prompt"(s) { return [200, renderPrompt(s)]; },
   async "POST join"(s, b) {
     await agentArrived(s);
+    if (s.state === "waiting") {
+      // A call link nobody has opened yet. Wait like listen does, then hand the
+      // turn back: agents' tools time out (Claude Code's shell at 2 minutes).
+      for (const end = Date.now() + JOIN_WAIT_MS; s.state === "waiting" && Date.now() < end;) await sleep(500);
+      if (s.state === "waiting") return [200, `Still waiting for your user to open ${s.call.link}. Call POST join again (remind them of the link in one line if it's been a while).`];
+      if (s.state === "ended") return [410, statusText(s)];
+    }
     if (s.state === "in-call") return [200, "You're in the call now. Say a short hello (POST say): it keeps listening and returns what people say next, so answer that the same way." + ABOUT];
     if (s.state === "joining") return s.joinPromise;
     let url = s.meetUrl;
@@ -585,11 +649,12 @@ const handlers = {
     return [200, bound ? "Left the call. This session is over: thanks for trying it!" : "Left the call."];
   },
 };
+const JOIN_WAIT_MS = 50_000;
 const LIMITS = { status: 30, prompt: 10, join: 3, listen: 30, say: 20, board: 10, chat: 10, leave: 3 };
 
 // --- operator endpoints -----------------------------------------------------
 const pub = (s) => ({
-  id: tokenId(s.token), label: s.label, bound: s.bound, state: s.state, agentConnected: s.agentConnected,
+  id: tokenId(s.token), label: s.label, bound: s.bound, call: !!s.call, state: s.state, agentConnected: s.agentConnected,
   bot: s.bot?.name || null,
   meetCode: s.meetUrl ? roomOf(s.meetUrl) : null,
   callEndsAt: s.callEndsAt ? new Date(s.callEndsAt).toISOString() : null,
@@ -622,6 +687,24 @@ async function admin(req, parts) {
     if (!s) return [404, { error: "no such session" }];
     await endSession(s, "ended by operator");
     return [200, pub(s)];
+  }
+  if (parts[1] === "calls" && parts.length === 3 && (req.method === "GET" || req.method === "POST")) {
+    const b = req.method === "POST" ? await readJson(req) : {};
+    const seen = findSession(parts[2], false);
+    if (seen?.state === "ended") return [410, { error: "this call is over" }];
+    if (!seen?.call) return [404, { error: "not a valid call token (or it expired)" }];
+    if (req.method === "GET" || seen.meetUrl) return [200, { existing: !!seen.meetUrl, meetUrl: seen.meetUrl, ...pub(seen) }];
+    const meetUrl = String(b.meetUrl || "").trim();
+    if (!MEET_URL.test(meetUrl)) return [400, { error: "meetUrl must be a meet.google.com link" }];
+    const minutes = b.minutes == null ? CALL_MINUTES : Number(b.minutes);
+    if (!(minutes >= 0.1 && minutes <= 120)) return [400, { error: "minutes must be 0.1 to 120" }];
+    if (!bots.some((x) => !x.session)) return [503, { error: "all bots busy" }];
+    const s = findSession(parts[2], true);
+    s.meetUrl = meetUrl; s.callMs = Math.round(minutes * 60_000);
+    expireAt(s, Date.now() + s.callMs + 30 * 60_000);
+    startCall(s, meetUrl); // the agent's waiting join picks it up
+    console.log(`[gateway] session ${tokenId(s.token)} call link opened, Meet bound`);
+    return [200, { existing: false, meetUrl, ...pub(s) }];
   }
   if (key === "GET pool" && parts.length === 2) {
     return [200, { bots: bots.map((x) => ({ name: x.name, port: x.port, session: x.session ? tokenId(x.session.token) : null })) }];
@@ -853,6 +936,7 @@ const MCP_AUTH_URL = env.MCP_AUTH_URL || "";
 const ALLOWED_EMAILS = new Set((env.MCP_ALLOWED_EMAILS || "").split(",").map((e) => e.trim().toLowerCase()).filter(Boolean));
 const OAUTH_ON = HANDOFF_SECRET.length >= 32 && !!MCP_AUTH_URL;
 const GW_KEY = crypto.createHash("sha256").update(HANDOFF_SECRET + "|gateway-tokens").digest();
+const CALL_KEY = crypto.createHash("sha256").update(HANDOFF_SECRET + "|call-tokens").digest();
 const ACCESS_TTL = 3600, REFRESH_TTL = 30 * 86400;
 const RESOURCE = `${PUBLIC_BASE}/mcp`;
 const PRM_URL = `${PUBLIC_BASE}/.well-known/oauth-protected-resource/mcp`;
@@ -1100,7 +1184,8 @@ http.createServer(async (req, res) => {
         return;
       }
     } else if (parts[0] === "s" && parts.length === 3) {
-      const s = sessions.get(parts[1]);
+      // Looking (status, prompt) doesn't make a session for a fresh call token.
+      const s = findSession(parts[1], !(req.method === "GET" && (parts[2] === "status" || parts[2] === "prompt")));
       what = `${s ? tokenId(s.token) : "?"} ${parts[2]}`;
       if (!s) { /* 404 */ }
       else if (s.state === "ended") [status, body] = [410, statusText(s)];

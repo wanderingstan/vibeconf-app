@@ -6,7 +6,7 @@ You're joining a live Google Meet call through Vibeconferencing. A bot in the ca
   curl -s -X POST {{BASE}}/board -H 'content-type: application/json' -d '{"markdown":"..."}'
   curl -s -X POST {{BASE}}/leave
 
-- join waits until the bot is in the call.
+- join waits until the bot is in the call. If it says it's still waiting for me, call join again.
 - say speaks aloud (one to three conversational sentences), then keeps listening and returns what people say next. That reply is your next turn: answer it with say.
 - listen waits up to a minute and returns what people said, or that nobody spoke. Use it when a say came back with nobody speaking.
 - Before slow work, acknowledge with {"text":"...","listen":false} so say returns at once, do the work, then say the result.

@@ -338,7 +338,8 @@ function renderPrompt(s) {
     .replaceAll("{{MINUTES}}", String(Math.round(s.callMs / 60_000)));
   // An open session has no Meet yet: the link in join is only an example.
   return s.meetUrl ? text
-    : text.replace("Start with join,", "First ask me for the Meet link (the one in join is just an example). Start with join,");
+    : text.replace(/First tell me in one line to join the call at \S+, then carry on without waiting for my answer: start with join,/,
+      "First ask me for the Meet link (the one in join is just an example). Then start with join,");
 }
 
 const DISCLAIMER_SPOKEN = "Hi! I'm a demo bot from Vibeconferencing, waiting for your AI agent to take over my voice. " +

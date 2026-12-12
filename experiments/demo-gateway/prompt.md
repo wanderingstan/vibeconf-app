@@ -11,6 +11,6 @@ You're joining a live Google Meet call through Vibeconferencing. A bot in the ca
 - say speaks aloud: one to three conversational sentences.
 - board puts markdown on a shared screen (Mermaid diagrams work).
 
-Start with join, then say a one-sentence hello as my agent. Then loop: listen, reply if it's useful, listen again. Never stop to wait for me while the call is live; an empty listen just means listen again. The call ends after {{MINUTES}} minutes or when someone says goodbye: then say goodbye and call leave.
+First tell me in one line to join the call at {{MEET_URL}}, then carry on without waiting for my answer: start with join, then say a one-sentence hello as my agent. Then loop: listen, reply if it's useful, listen again. Never stop to wait for me while the call is live; an empty listen just means listen again. The call ends after {{MINUTES}} minutes or when someone says goodbye: then say goodbye and call leave.
 
 This is a demo: don't share secrets or private files from this machine.

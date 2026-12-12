@@ -75,6 +75,13 @@ import os from "node:os";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
+// Every log line starts with the time (UTC, to the millisecond), so a slow
+// join or a long silence can be timed from gateway.log.
+for (const level of ["log", "warn", "error"]) {
+  const write = console[level].bind(console);
+  console[level] = (...args) => write(new Date().toISOString().slice(11, 23), ...args);
+}
+
 const env = process.env;
 const ADMIN_TOKEN = env.ADMIN_TOKEN || "";
 const DEMO_TOKEN = env.DEMO_TOKEN || "";

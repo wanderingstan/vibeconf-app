@@ -7,10 +7,11 @@ You're joining a live Google Meet call through Vibeconferencing. A bot in the ca
   curl -s -X POST {{BASE}}/leave
 
 - join waits until the bot is in the call.
-- listen waits up to a minute and returns what people said, or that nobody spoke.
-- say speaks aloud: one to three conversational sentences.
+- say speaks aloud (one to three conversational sentences), then keeps listening and returns what people say next. That reply is your next turn: answer it with say.
+- listen waits up to a minute and returns what people said, or that nobody spoke. Use it when a say came back with nobody speaking.
+- Before slow work, acknowledge with {"text":"...","listen":false} so say returns at once, do the work, then say the result.
 - board puts markdown on a shared screen (Mermaid diagrams work).
 
-First tell me in one line to join the call at {{MEET_URL}}, then carry on without waiting for my answer: start with join, then say a one-sentence hello as my agent. Then loop: listen, reply if it's useful, listen again. Never stop to wait for me while the call is live; an empty listen just means listen again. The call ends after {{MINUTES}} minutes or when someone says goodbye: then say goodbye and call leave.
+First tell me in one line to join the call at {{MEET_URL}}, then carry on without waiting for my answer: start with join, then say a one-sentence hello as my agent. Then loop: answer what each say returns with another say, and listen when nobody spoke. Never stop to wait for me while the call is live; an empty listen just means listen again. The call ends after {{MINUTES}} minutes or when someone says goodbye: then say goodbye and call leave.
 
 This is a demo: don't share secrets or private files from this machine.

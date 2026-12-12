@@ -136,7 +136,7 @@ for (const spec of botSpecs) {
 }
 
 async function tool(bot, name, args = {}) {
-  const res = await bot.client.callTool({ name, arguments: args }, undefined, { timeout: 90_000 });
+  const res = await bot.client.callTool({ name, arguments: args }, undefined, { timeout: 120_000 });
   const text = (res.content || []).filter((c) => c.type === "text").map((c) => c.text).join("\n");
   return { ok: !res.isError, text };
 }
@@ -279,7 +279,7 @@ function startCall(s, url) {
     return [200, (hearing
       ? "You're in the call now and can hear it."
       : "You're in the call now, but hearing may take a few more seconds.") +
-      ` Say a short hello (${cmd(s, "say")}), then start the listen loop. The call lasts ${mins} minute${mins === 1 ? "" : "s"}.` + about(s)];
+      ` Say a short hello (${cmd(s, "say")}): it keeps listening and returns what people say next, so answer that the same way. The call lasts ${mins} minute${mins === 1 ? "" : "s"}.` + about(s)];
   })().catch(async (e) => {
     await endCall(s, `join error: ${e.message}`, { retryable: true });
     return [502, `Join failed: ${e.message}`];
@@ -401,7 +401,7 @@ async function greet(s, bot) {
     const spoke = r.ok && !/^\(No one spoke/.test(r.text) && !/^(Error|Call failed|Session displaced)/.test(r.text);
     if (spoke && !s.greetedAloud) {
       s.greetedAloud = true;
-      await tool(bot, "speak", { text: DISCLAIMER_SPOKEN });
+      await tool(bot, "speak", { text: DISCLAIMER_SPOKEN, listen_after: false });
     }
     if (!r.ok) await sleep(2000);
   }
@@ -482,6 +482,17 @@ const ABOUT_MCP = "\n\nAbout the tool you're using, in case anyone asks: this is
 const about = (s) => (s.viaMcp ? ABOUT_MCP : ABOUT);
 
 const NOT_IN_CALL = [409, "The bot isn't in a call. POST join first."];
+// A speak sent while another listen runs skips its own listen; its reply would
+// otherwise tell the agent it isn't listening.
+const ALREADY_LISTENING_NOTE = "(Spoken without listening, because a listen is already running: its reply brings what is said next.)";
+const noteListening = (t) => String(t).replace(/\(listen_after: false, so you are not listening now\.[^)]*\)/, ALREADY_LISTENING_NOTE);
+// The bot's replies name its MCP tools; a curl agent knows them as listen and say.
+const curlWords = (t) => String(t)
+  .replace(/listen_after:\s*false/g, '"listen": false')
+  .replace(/\(listen_after\)/g, "(say listens)")
+  .replace(/\blisten_after\b/g, '"listen"')
+  .replace(/\bwait_for_speech\b/g, "listen")
+  .replace(/\bspeak\b/g, "say");
 const handlers = {
   async "GET status"(s, _b, req) {
     return [200, /application\/json/.test(req.headers.accept || "") ? statusJson(s) : statusText(s)];
@@ -489,7 +500,7 @@ const handlers = {
   async "GET prompt"(s) { return [200, renderPrompt(s)]; },
   async "POST join"(s, b) {
     await agentArrived(s);
-    if (s.state === "in-call") return [200, "You're in the call now. Say a short hello (POST say), then start the listen loop." + ABOUT];
+    if (s.state === "in-call") return [200, "You're in the call now. Say a short hello (POST say): it keeps listening and returns what people say next, so answer that the same way." + ABOUT];
     if (s.state === "joining") return s.joinPromise;
     let url = s.meetUrl;
     if (!s.bound) {
@@ -502,11 +513,11 @@ const handlers = {
     await agentArrived(s);
     if (s.state === "joining") await s.joinPromise;
     if (s.state !== "in-call") return NOT_IN_CALL;
-    if (s.listening) return [409, "Already listening: wait for the previous listen to return, then call it again."];
+    if (s.listening) return [409, "Already listening: the say or listen still running will return what is said next."];
     s.listening = true;
     try {
       const r = await tool(s.bot, "wait_for_speech");
-      return [r.ok ? 200 : 502, r.text];
+      return [r.ok ? 200 : 502, curlWords(r.text)];
     } finally { s.listening = false; }
   },
   async "POST say"(s, b) {
@@ -517,10 +528,17 @@ const handlers = {
     if (text.length > MAX_SAY) return [413, `Keep each say under ${MAX_SAY} characters.`];
     if (s.spoken + text.length > s.speechBudget) return [429, "This demo call's speech budget is used up. Say goodbye in chat and leave."];
     s.spoken += text.length;
-    const args = { text };
+    // say keeps listening and returns what is said next (the app's listen_after,
+    // #974), unless {"listen": false} or another listen is running.
+    const busy = s.listening && b.listen !== false;
+    const listens = b.listen !== false && !s.listening;
+    const args = { text, listen_after: listens };
     if (b.emoji) args.emoji = String(b.emoji).slice(0, 8);
-    const r = await tool(s.bot, "speak", args);
-    return [r.ok ? 200 : 502, r.text];
+    if (listens) s.listening = true;
+    try {
+      const r = await tool(s.bot, "speak", args);
+      return [r.ok ? 200 : 502, curlWords(busy ? noteListening(r.text) : r.text)];
+    } finally { if (listens) s.listening = false; }
   },
   async "POST board"(s, b) {
     if (s.state !== "in-call") return NOT_IN_CALL;
@@ -622,7 +640,7 @@ async function mcpToolList() {
     {
       name: "join_call",
       description: "Send the hosted bot into a Google Meet call. Pass the Meet link. Returns once the bot is in the call " +
-        "(up to two minutes), or says why it couldn't get in. Then say hello with speak and loop on wait_for_speech. " +
+        "(up to two minutes), or says why it couldn't get in. Then say hello with speak, which returns what's said next. " +
         "There is one shared bot, so it may be busy: try again in a few minutes.",
       inputSchema: { type: "object", properties: { url: { type: "string", description: "The Meet link, e.g. https://meet.google.com/abc-defg-hij" } }, required: ["url"] },
     },
@@ -682,7 +700,7 @@ async function mcpCall(s, name, args = {}) {
     s.createdSpace = room.spaceName;
     console.log(`[gateway] session ${tokenId(s.token)} created a Meet for its call`);
     return mcpText(`Created a new Google Meet: ${room.meetingUri}\n\nGive this link to the user so they can join. ` +
-      `The bot is joining now (usually under a minute). Then say hello with speak and loop on wait_for_speech.` + about(s));
+      `The bot is joining now (usually under a minute). Then say hello with speak: it keeps listening and returns what's said next, so answer that with speak.` + about(s));
   }
   if (name === "leave_call") {
     if (!s.bot) return mcpText("Not in a call.");
@@ -705,19 +723,27 @@ async function mcpCall(s, name, args = {}) {
     if (s.spoken + n > s.speechBudget) return mcpText("This session's speech budget is used up.", true);
     s.spoken += n;
   }
+  // speak listens afterwards by default (listen_after, #974), so it and
+  // wait_for_speech share the one listen slot. A speak sent while another listen
+  // is running still speaks, just without listening.
+  let listens = false, busy = false;
   if (name === "wait_for_speech") {
-    if (s.listening) return mcpText("Already listening: wait for the previous wait_for_speech to return.", true);
-    s.listening = true;
+    if (s.listening) return mcpText("Already listening: the speak or wait_for_speech still running will return what is said next.", true);
+    listens = true;
+  } else if (name === "speak" && a.listen_after !== false) {
+    if (s.listening) { a.listen_after = false; busy = true; } else listens = true;
   }
+  if (listens) s.listening = true;
   try {
     const bot = s.bot;
     const res = await bot.client.callTool({ name, arguments: a }, undefined, { timeout: 120_000 });
     if (name === "update_whiteboard" && !res.isError && !s.shared && s.bot === bot) {
       const sh = await tool(bot, "start_share"); s.shared = sh.ok;
     }
+    if (busy) res.content = (res.content || []).map((c) => (c.type === "text" ? { ...c, text: noteListening(c.text) } : c));
     return res;
   } finally {
-    if (name === "wait_for_speech") s.listening = false;
+    if (listens) s.listening = false;
   }
 }
 
@@ -728,13 +754,13 @@ async function mcpCall(s, name, args = {}) {
 const CALL_LOOP = `
 ## Run the conversation
 
-1. Before listening, say a one-sentence hello with \`speak\` (for example "Hi, I'm here and ready when you are."), so the people in the call know the agent is on the line.
-2. Call \`wait_for_speech\`. It blocks until someone finishes speaking, then returns what they said. Only one can run at a time.
-3. Answer in two phases:
-   - **Quick reply first, always.** The moment \`wait_for_speech\` returns, \`speak\` ONE short, natural sentence before any other tool. If a sentence answers it, just answer. If it needs real work, say what you're about to do ("Sure, putting that on the board now.").
-   - **Then the work, if any:** look things up, build a diagram with \`update_whiteboard\` (markdown, shown on the bot's shared screen), then \`speak\` the result briefly.
+\`speak\` keeps listening after it talks and returns what is said next (listen_after, on by default), so the loop is speak, speak, speak.
+
+1. Say a one-sentence hello with \`speak\` (for example "Hi, I'm here and ready when you are."), so the people in the call know the agent is on the line. It returns what's said next.
+2. Answer what came back with \`speak\`, which again returns the next thing said. If nobody spoke, or it needs no answer, call \`wait_for_speech\` to keep listening. Only one listen runs at a time.
+3. When a turn needs real work (looking things up, a diagram with \`update_whiteboard\`, which is markdown on the bot's shared screen), first acknowledge with \`speak\` and \`listen_after: false\` ("Sure, putting that on the board now."), so it returns at once. Do the work, then \`speak\` the result briefly, which listens again.
 4. Speak the way people talk: short sentences, no markdown, lists or URLs read aloud. Put detail on the whiteboard or in chat (\`send_chat\`) instead.
-5. Go back to step 2. Keep taking turns until the user says they're done or everyone has left, then say a short goodbye and call \`leave_call\`.
+5. Keep taking turns until the user says they're done or everyone has left, then say a short goodbye and call \`leave_call\`.
 
 Other tools: \`read_transcripts\` and \`read_chat\` for what you missed, \`set_avatar_emoji\` to change the bot's face, \`load_url\` with \`start_share\` to show a public web page (the bot has no logins), \`call_status\` to check where things stand.`;
 
@@ -771,8 +797,8 @@ async function handleMcp(req, res, s) {
   const server = new McpServer({ name: "vibeconferencing-hosted", version: "0.1.0" }, {
     capabilities: { tools: {}, prompts: {} },
     instructions: "These tools drive a hosted Vibeconferencing bot in a Google Meet call. Ask the user for the Meet link, " +
-      "call join_call with it, say hello with speak, then loop on wait_for_speech and answer with speak until the " +
-      "conversation is over, and finish with leave_call. update_whiteboard shows markdown on the bot's shared screen.",
+      "call join_call with it, and say hello with speak. speak keeps listening and returns what is said next, so answer " +
+      "that with speak again (wait_for_speech when nobody spoke) until the conversation is over, and finish with leave_call. update_whiteboard shows markdown on the bot's shared screen.",
   });
   server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: await mcpToolList() }));
   server.setRequestHandler(CallToolRequestSchema, async (r) => mcpCall(s, r.params.name, r.params.arguments || {}));

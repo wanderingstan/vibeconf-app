@@ -29,7 +29,25 @@
 
 <br />
 
-[Vibeconferencing](https://vibeconferencing.com/) is a desktop app and a calling API that puts **any AI agent into any major calling platform as a full participant**.
+<h3 align="center">The open alternative to Claude Meetings.<br />Any agent. Any call. No Enterprise plan.</h3>
+
+[Vibeconferencing](https://vibeconferencing.com/) is a free, open-source desktop app and calling API that puts **your own AI agent** (Claude Code, Codex, Grok, Muse, a local model, anything that speaks MCP or HTTP) **into Google Meet, Zoom, Microsoft Teams, Slack huddles, WhatsApp, Telegram or a phone call, as a full participant**.
+
+### How it compares to Claude Meetings
+
+Anthropic's Claude Meetings puts Claude in video calls, in beta for Team and Enterprise plans. Vibeconferencing does the same job for everyone else, and with whichever agent you already use.
+
+| | Claude Meetings | Vibeconferencing |
+|---|---|---|
+| **Who can use it** | Claude Team and Enterprise plans, in beta | Anyone. Free and open source (MIT) |
+| **Which AI** | Claude | Claude Code, Codex, Grok, Muse, Cursor, local models, any MCP or HTTP agent |
+| **Which calls** | Google Meet | Google Meet, Zoom, Microsoft Teams, Slack huddles, WhatsApp, Telegram, phone numbers |
+| **Calls with outside guests** | Off unless an admin allows it | Up to you |
+| **Who's in the call** | Claude, hosted by Anthropic | *Your* agent, on your machine, with its files, skills and tools |
+
+<sub>Claude Meetings details as reported at its November 2026 beta launch; check Anthropic's own pages for the latest. Vibeconferencing is an independent project, not affiliated with Anthropic.</sub>
+
+### What the bot does
 
 It hears the conversation, speaks when appropriate, posts in chat, and shares its screen. And because it is your *actual* agent, not a notetaker, it **builds, researches and acts on what is said while you are still in the call**, with every skill and integration your agent already has. If your Claude can send an email, so can your bot in the call. If your Codex can update a spreadsheet, so can your bot.
 

@@ -114,7 +114,7 @@ const { Client } = await sdk("client/index.js");
 const { StdioClientTransport } = await sdk("client/stdio.js");
 const { Server: McpServer } = await sdk("server/index.js");
 const { StreamableHTTPServerTransport } = await sdk("server/streamableHttp.js");
-const { ListToolsRequestSchema, CallToolRequestSchema } = await sdk("types.js");
+const { ListToolsRequestSchema, CallToolRequestSchema, ListPromptsRequestSchema, GetPromptRequestSchema } = await sdk("types.js");
 
 const botSpecs = (env.BOTS || `${env.VIBECONF_BOT_NAME || "Bot"}=${env.VIBECONF_BASE_URL || "http://127.0.0.1:7865"}`)
   .split(",").map((x) => x.trim()).filter(Boolean).map((x) => {
@@ -712,15 +712,70 @@ async function mcpCall(s, name, args = {}) {
   }
 }
 
+// Prompts: the hosted twins of the desktop app's /call and /join-call skills.
+// Claude Code lists them as /mcp__<server>__call and /mcp__<server>__join-call.
+// The loop text is the desktop skills' (mcp-server/join-call-skill.md), cut to
+// the tools this server offers.
+const CALL_LOOP = `
+## Run the conversation
+
+1. Before listening, say a one-sentence hello with \`speak\` (for example "Hi, I'm here and ready when you are."), so the people in the call know the agent is on the line.
+2. Call \`wait_for_speech\`. It blocks until someone finishes speaking, then returns what they said. Only one can run at a time.
+3. Answer in two phases:
+   - **Quick reply first, always.** The moment \`wait_for_speech\` returns, \`speak\` ONE short, natural sentence before any other tool. If a sentence answers it, just answer. If it needs real work, say what you're about to do ("Sure, putting that on the board now.").
+   - **Then the work, if any:** look things up, build a diagram with \`update_whiteboard\` (markdown, shown on the bot's shared screen), then \`speak\` the result briefly.
+4. Speak the way people talk: short sentences, no markdown, lists or URLs read aloud. Put detail on the whiteboard or in chat (\`send_chat\`) instead.
+5. Go back to step 2. Keep taking turns until the user says they're done or everyone has left, then say a short goodbye and call \`leave_call\`.
+
+Other tools: \`read_transcripts\` and \`read_chat\` for what you missed, \`set_avatar_emoji\` to change the bot's face, \`load_url\` with \`start_share\` to show a public web page (the bot has no logins), \`call_status\` to check where things stand.`;
+
+const MCP_PROMPTS = {
+  call: {
+    description: "Start a brand-new Google Meet with the hosted bot in it, and talk with the people who join",
+    arguments: [],
+    text: () => `Start a brand-new video call with the hosted Vibeconferencing bot, then hold the conversation.
+
+## Start the call
+
+Call \`start_call\`. It creates a Google Meet anyone with the link can join, sends the bot in, and returns the link right away. Give the user the link on its own line so it's easy to open. If it reports a problem (for example the bot is busy in another call), tell the user and stop: don't retry in a loop.
+
+Then wait for the bot: call \`call_status\` every few seconds until it says the bot is in the call (usually under a minute).
+${CALL_LOOP}
+
+Hanging up with \`leave_call\` also closes the Meet this created.`,
+  },
+  "join-call": {
+    description: "Send the hosted bot into a Google Meet that already exists, and talk with the people in it",
+    arguments: [{ name: "meet_link", description: "The Google Meet link or code (xxx-xxxx-xxx)", required: false }],
+    text: (a) => `Put the hosted Vibeconferencing bot into an existing Google Meet call, then hold the conversation.
+
+## Join
+
+${a.meet_link ? `The call: ${a.meet_link}` : "Ask the user for the Meet link (or its xxx-xxxx-xxx code) if they haven't given one."}
+
+Call \`join_call\` with it. It waits until the bot is in (up to two minutes) or says why it couldn't get in. The bot joins as a guest, so someone in the call may need to admit it. If the user has no call yet, use \`start_call\` instead. If joining fails, tell the user and stop.
+${CALL_LOOP}`,
+  },
+};
+
 async function handleMcp(req, res, s) {
   const server = new McpServer({ name: "vibeconferencing-hosted", version: "0.1.0" }, {
-    capabilities: { tools: {} },
+    capabilities: { tools: {}, prompts: {} },
     instructions: "These tools drive a hosted Vibeconferencing bot in a Google Meet call. Ask the user for the Meet link, " +
       "call join_call with it, say hello with speak, then loop on wait_for_speech and answer with speak until the " +
       "conversation is over, and finish with leave_call. update_whiteboard shows markdown on the bot's shared screen.",
   });
   server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: await mcpToolList() }));
   server.setRequestHandler(CallToolRequestSchema, async (r) => mcpCall(s, r.params.name, r.params.arguments || {}));
+  server.setRequestHandler(ListPromptsRequestSchema, async () => ({
+    prompts: Object.entries(MCP_PROMPTS).map(([name, p]) => ({ name, description: p.description, arguments: p.arguments })),
+  }));
+  server.setRequestHandler(GetPromptRequestSchema, async (r) => {
+    const p = Object.hasOwn(MCP_PROMPTS, r.params.name) && MCP_PROMPTS[r.params.name];
+    if (!p) throw new Error(`Unknown prompt: ${r.params.name}`);
+    return { description: p.description,
+      messages: [{ role: "user", content: { type: "text", text: p.text(r.params.arguments || {}) } }] };
+  });
   const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
   res.on("close", () => { transport.close(); server.close(); });
   await server.connect(transport);

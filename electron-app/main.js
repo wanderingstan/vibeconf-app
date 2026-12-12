@@ -15368,6 +15368,10 @@ function setupIPC() {
   // set-bot-state handler, so 🫥 means "in the call but no agent driving yet."
   captionSource().on(SOURCE_EVENTS.ready, () => {
     console.log('[electron] Captions ready — flushing pending bot speech');
+    // Captions are on now, not only once the first caption text arrives (which
+    // waits for someone to speak). Callers that wait on status.captionsOn,
+    // like the hosted gateway's join, would otherwise hold until then.
+    localServer.setCaptionsOn(true);
     localServer._flushPendingBotSpeech();
     applyCaptionLanguagePref();
   });

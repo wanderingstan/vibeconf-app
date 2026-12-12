@@ -200,6 +200,10 @@ function watchAlone(s, bot) {
   s.timers.push(timer);
 }
 
+async function untilNotJoining(s) {
+  while (s.state === "joining") await sleep(250);
+}
+
 async function waitForCaptions(bot, roomId, ms) {
   const end = Date.now() + ms;
   while (Date.now() < end) {
@@ -270,7 +274,7 @@ function startCall(s, url) {
     if (!s.agentConnected) s.greeter = greet(s, bot).catch((e) => console.warn(`[gateway] greeter: ${e.message}`));
     // In the call isn't the same as hearing it: wait for captions too, or the
     // visitor's first words land before the bot can hear them.
-    const hearing = await waitForCaptions(bot, meetCode(url), 30_000);
+    const hearing = await waitForCaptions(bot, meetCode(url), 10_000);
     const mins = Math.round(s.callMs / 60_000);
     return [200, (hearing
       ? "You're in the call now and can hear it."
@@ -685,7 +689,11 @@ async function mcpCall(s, name, args = {}) {
     return mcpText("Left the call.");
   }
   if (!MCP_PASSTHROUGH.has(name)) return mcpText(`Unknown tool: ${name}`, true);
-  if (s.state === "joining") await s.joinPromise;
+  // Wait for the bot to be in the call, not for the whole join: that also waits
+  // for captions, and the app only reports those once someone has spoken, so a
+  // hello sent during the join would play as a reply to the visitor's first words.
+  // The app itself holds speech until it is in the call.
+  if (s.state === "joining") await Promise.race([s.joinPromise, untilNotJoining(s)]);
   if (s.state !== "in-call") return mcpText("The bot isn't in a call. Call join_call first.", true);
   await agentArrived(s);
   const a = { ...args };

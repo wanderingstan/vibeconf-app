@@ -7739,10 +7739,45 @@ async function refreshClaudeAuth({ maxAgeMs = 0 } = {}) {
   return claudeAuthState;
 }
 
+// #871: the banner's "Sign in" button opens a Terminal via AppleScript, so it
+// only exists where that launcher does. Sent WITH the state rather than asked
+// for separately, so a pushed update can never repaint the banner without it.
+const CLAUDE_SIGN_IN_SUPPORTED = process.platform === 'darwin';
+function claudeAuthForPanel() {
+  return { ...claudeAuthState, canSignIn: CLAUDE_SIGN_IN_SUPPORTED };
+}
+
 function broadcastClaudeAuth() {
   try {
-    broadcastToRenderers('claude-auth-changed', claudeAuthState);
+    broadcastToRenderers('claude-auth-changed', claudeAuthForPanel());
   } catch { /* window went away */ }
+}
+
+// #871: one click from the banner to `claude auth login`, in a Terminal the user
+// can see — the same `do script` launcher the agent uses, because that shell
+// sources the user's profile and so finds the `claude` the auth check found.
+// NOT recorded in claudeTerminalWindowIds: leaving a call closes those, and a
+// sign-in has nothing to do with the call.
+//
+// The banner clears on its own afterwards: the signed-out poll re-checks every
+// CLAUDE_AUTH_POLL_UNAUTHED_MS. Zeroing checkedAt also lets the panel's focus
+// refresh through its throttle, so coming back to the app from the finished
+// login clears it straight away rather than up to a minute later.
+function launchClaudeSignIn() {
+  if (!CLAUDE_SIGN_IN_SUPPORTED) return { ok: false, error: `not supported on ${process.platform}` };
+  const { execFile } = require('child_process');
+  const { buildTerminalLaunchScript } = require('./launch-command.js');
+  claudeAuthState = { ...claudeAuthState, checkedAt: 0 };
+  return new Promise((resolve) => {
+    execFile('osascript', ['-e', buildTerminalLaunchScript('claude auth login')], (err, _stdout, stderr) => {
+      if (err) {
+        console.error('[electron] Claude sign-in Terminal failed:', err.message, stderr);
+        return resolve({ ok: false, error: err.message });
+      }
+      console.log('[electron] opened Terminal for claude auth login');
+      resolve({ ok: true });
+    });
+  });
 }
 
 let claudeReady = false;
@@ -11799,8 +11834,9 @@ function activateWhatsAppCallLink(url) {
   const wa = require('@vibeconferencing/calls/providers/whatsapp-call');
   const link = wa.parseCallLink(url);
   if (!link) { console.warn('[electron] WhatsApp: not a call link —', url); return null; }
-  if (!(store && (store.get('callingAppAccounts') || {}).whatsapp)) {
-    console.warn('[electron] WhatsApp call link: this bot is not signed in to WhatsApp (Settings → Bot accounts)');
+  const waAccount = store && (store.get('callingAppAccounts') || {}).whatsapp;
+  if (!waAccount || waAccount.problem) {
+    console.warn(`[electron] WhatsApp call link: this bot is ${waAccount ? 'signed out of' : 'not signed in to'} WhatsApp (Settings → Bot accounts)`);
     return null;
   }
   const canonical = `https://call.whatsapp.com/${link.kind}/${link.token}`;
@@ -13580,8 +13616,9 @@ function setupIPC() {
     if (refresh) {
       refreshClaudeAuth({ maxAgeMs: CLAUDE_AUTH_FOCUS_MAX_AGE_MS }).catch(() => {});
     }
-    return claudeAuthState;
+    return claudeAuthForPanel();
   });
+  ipcMain.handle('claude-sign-in', () => launchClaudeSignIn());
 
   ipcMain.handle('create-and-join-meet', async (_e, opts) => createAndJoinMeet(opts || {}));
 
@@ -14119,7 +14156,7 @@ function setupIPC() {
       }
     } catch { /* ignore — fall back to Electron's default centering */ }
     try {
-      args = spawnArgsForProfile({ name, isDefault, port, openSettings, windowPos });
+      args = spawnArgsForProfile({ name, isDefault, port, openSettings, windowPos, noSandbox: app.commandLine.hasSwitch('no-sandbox') });
     } catch (err) { return { ok: false, error: err.message }; }
     // #822: e.g. --join-url for a bot summoned into a call already in progress.
     if (extraArgs.length) args = [...args, ...extraArgs];
@@ -14899,7 +14936,8 @@ function setupIPC() {
   ipcMain.handle('calling-app-status', () => callingAppAccounts());
   const { probeSource, describeAccount } = require('./calling-app-accounts');
   const callingAppSignInWindows = {};
-  ipcMain.handle('calling-app-sign-in', (_event, { app: which } = {}) => {
+  ipcMain.handle('calling-app-sign-in', (_event, { app: which } = {}) => openCallingAppSignIn(which));
+  function openCallingAppSignIn(which) {
     const target = CALLING_APP_SIGN_IN[which];
     if (!target) return { ok: false, error: `unknown calling app: ${which}` };
     const open = callingAppSignInWindows[which];
@@ -14925,7 +14963,14 @@ function setupIPC() {
       if (!win.webContents.getURL().startsWith(target.origin)) return;
       try {
         const raw = await win.webContents.executeJavaScript(probeSource(which));
-        setCallingAppAccount(which, describeAccount(which, raw));
+        const before = callingAppAccounts()[which];
+        const account = describeAccount(which, raw);
+        // Signing back in after a sign-out (#964): the login page reads as no
+        // account, which must not forget who the bot was until it's back.
+        if (!account && before?.problem) return;
+        setCallingAppAccount(which, account);
+        // Back: the standby view is still on its stale login page, so reload it.
+        if (account && before?.problem && callingApp() === which) activateCallingAppStandby(which, 'signed back in');
       } catch { /* page mid-load */ }
     }, 2000);
     win.on('closed', () => { clearInterval(poll); delete callingAppSignInWindows[which]; });
@@ -14933,7 +14978,7 @@ function setupIPC() {
     presentHeadlessWindow(win);
     console.log(`[electron] Opened ${which} sign-in for this bot (${target.url})`);
     return { ok: true };
-  });
+  }
 
   // Sign the bot out: wipe that client's storage from the partition (other
   // logins untouched). This forgets the login on this machine only; the linked
@@ -14966,6 +15011,45 @@ function setupIPC() {
     if (callingApp() === which) refreshCallingAppStandby('signed out of ' + which);
     return { ok: true };
   });
+
+  // Connected but broken (#963, #964): the standby view reports its client
+  // signed out under the bot (WhatsApp's QR page, Telegram's login form). The
+  // account stays listed, with who it was, marked as needing attention, so the
+  // panel says "sign in again" instead of still showing it as connected. Seeing
+  // the client signed in again clears it.
+  ipcMain.handle('calling-app-session', (_event, { app: which, state } = {}) => {
+    const account = callingAppAccounts()[which];
+    if (!account) return { ok: false }; // never connected: nothing to mark
+    if (state === 'signed-out' && !account.problem) {
+      setCallingAppAccount(which, { ...account, problem: { reason: 'signed-out', since: Date.now() } });
+      notifyCallingAppSignedOut(which, account);
+    } else if (state === 'signed-in' && account.problem) {
+      const { problem: _cleared, ...healthy } = account;
+      setCallingAppAccount(which, healthy);
+    }
+    return { ok: true };
+  });
+
+  // Once per sign-out (the mark above is what dedupes it). The bot may be on a
+  // machine nobody is watching, so this is the first of the ways it should
+  // reach the owner (#963).
+  function notifyCallingAppSignedOut(which, account) {
+    const name = CALLING_APP_NAMES[which] || which;
+    console.warn(`[electron] ${which}: the bot was signed out (${account.label}); it can't answer ${name} calls until it signs in again`);
+    try {
+      const { Notification } = require('electron');
+      if (!Notification.isSupported()) return;
+      const n = new Notification({
+        title: `${getActiveBotName() || 'The bot'} was signed out of ${name}`,
+        body: `It can't answer ${name} calls until it signs in again (${account.label}). Open Bot accounts to sign in.`,
+      });
+      n.on('click', () => openCallingAppSignIn(which));
+      n.show();
+    } catch (err) {
+      console.warn('[electron] sign-out notification failed:', err.message);
+    }
+  }
+  const CALLING_APP_NAMES = { whatsapp: 'WhatsApp', telegram: 'Telegram' };
 
   // --- Twilio phone (#882) ---
   // Connect: check the credentials and the number against Twilio, store them,

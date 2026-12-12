@@ -16,6 +16,7 @@ import { readFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
+import { runInNewContext } from 'node:vm';
 
 const require = createRequire(import.meta.url);
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -23,6 +24,120 @@ const provider = readFileSync(join(root, 'packages/calls/providers/google-meet-p
 const selectorsSrc = readFileSync(join(root, 'packages/calls/providers/meet-selectors.js'), 'utf8');
 const sel = require('../packages/calls/providers/meet-selectors.js');
 const MODALS = (sel.MEET || sel).modals;
+
+function captionsFixture(captionsMode) {
+  const { MEET } = sel;
+  const clicked = [];
+  const timers = [];
+  const timeouts = [];
+  const visible = { offsetParent: {}, getBoundingClientRect: () => ({ width: 10, height: 10 }) };
+  const dialog = (textContent, buttons, properties = {}) => {
+    const node = { ...visible, textContent, getAttribute: () => '', ...properties };
+    node.querySelectorAll = () => buttons.map((label) => ({
+      ...visible, textContent: '', getAttribute: () => label,
+      closest: () => node, click: () => clicked.push(`${textContent}: ${label}`),
+    }));
+    return node;
+  };
+  const toolbar = { leave: false, people: false, captions: false, expanded: false };
+  const captionsButton = {
+    click: () => { toolbar.expanded = !toolbar.expanded; },
+    getAttribute: (name) => ({
+      'aria-label': MEET.captions.toolbarLabelEn,
+      'aria-pressed': String(toolbar.captions),
+      'aria-expanded': String(toolbar.expanded),
+    }[name]),
+  };
+  const dialogs = [
+    dialog('Settings', ['Close', 'Audio']),
+    dialog('Captions and translation (hidden)', ['Close'], { offsetParent: null }),
+    dialog('CAPTIONS AND TRANSLATION', ['Turn on captions', 'OK', 'Dismiss dialog'], {
+      getAttribute: () => MEET.captions.toolbarLabelEn,
+      querySelector: () => ({ click: () => { toolbar.captions = true; } }),
+    }),
+  ];
+  const api = runInNewContext(`${provider}
+    host = { getConfig };
+    sendStatus = findByText = clickCaptionsWhenReady = startMicMuteWatcher = () => {};
+    captionScraper.start = domSpeakerTracker.start = () => {};
+    gatherCallHealthSnapshot = () => ({ participants: [] });
+    ({ enterInCallState, dismissBlockingModals, setCaptions });
+  `, {
+    require: createRequire(join(root, 'packages/calls/providers/google-meet-provider.js')),
+    module: { exports: {} },
+    console: { log() {}, warn() {} },
+    window: { addEventListener() {}, getComputedStyle: () => ({}), location: { pathname: '/' } },
+    document: {
+      body: { innerText: '' },
+      getElementById: () => null,
+      querySelector: (selector) => {
+        if (selector === MEET.ariaLabelSelector(MEET.join.leaveCallLabel)) return toolbar.leave ? {} : null;
+        if (selector === MEET.people.buttonFallback) return toolbar.people ? {} : null;
+        if (selector === `button[aria-label="${MEET.captions.toolbarLabelEn}"]`) return captionsButton;
+        return null;
+      },
+      querySelectorAll: (selector) => selector === '[role="dialog"]' ? dialogs : [],
+    },
+    getConfig: async (keys) => {
+      assert.deepEqual(Array.from(keys), ['captionsMode']);
+      return { captionsMode };
+    },
+    setInterval: (callback) => timers.push(callback),
+    setTimeout: (callback) => timeouts.push(callback),
+  });
+  return { ...api, toolbar, clicked, timers, timeouts };
+}
+
+test('caption dialog dismissal starts only after admission and stops if the toolbar returns to its lobby state', async () => {
+  const { enterInCallState, dismissBlockingModals, toolbar, clicked, timers } = captionsFixture(true);
+  enterInCallState();
+  toolbar.leave = true;
+  enterInCallState();
+  assert.equal(timers.length, 0);
+  assert.equal(dismissBlockingModals(), false);
+  assert.deepEqual(clicked, []);
+
+  toolbar.people = true;
+  enterInCallState();
+  await new Promise(setImmediate);
+  assert.equal(timers.length, 1);
+  timers[0]();
+  assert.deepEqual(clicked, ['CAPTIONS AND TRANSLATION: Dismiss dialog']);
+
+  toolbar.people = false;
+  timers[0]();
+  assert.equal(clicked.length, 1);
+});
+
+test('caption dialog dismissal requires explicit captions mode after admission', async () => {
+  for (const captionsMode of [false, undefined, 'true']) {
+    const { enterInCallState, toolbar, clicked, timers } = captionsFixture(captionsMode);
+    Object.assign(toolbar, { leave: true, people: true });
+    enterInCallState();
+    await new Promise(setImmediate);
+    assert.equal(timers.length, 1);
+    timers[0]();
+    assert.deepEqual(clicked, []);
+  }
+});
+
+test('the captions popup stays open while the provider is switching captions', async () => {
+  const { enterInCallState, setCaptions, toolbar, clicked, timers, timeouts } = captionsFixture(true);
+  Object.assign(toolbar, { leave: true, people: true, expanded: true });
+  enterInCallState();
+  await new Promise(setImmediate);
+
+  const enabling = setCaptions(true);
+  timers[0]();
+  timeouts.shift()();
+  timers[0]();
+  assert.deepEqual(clicked, []);
+  timeouts.shift()();
+  assert.equal(await enabling, true);
+
+  timers[0]();
+  assert.deepEqual(clicked, ['CAPTIONS AND TRANSLATION: Dismiss dialog']);
+});
 
 test('the toast is matched by its words, never by a generated attribute', () => {
   // jsname/jscontroller are minified build output and rotate whenever Google

@@ -170,6 +170,15 @@ async function sendChatMessage(win, peerJid, text) {
   return true;
 }
 
+// Is the client signed in? 'signed-out' only on WhatsApp's own login page (the
+// QR to link a device), never on a page that just hasn't drawn its chat list
+// yet: the loading screen has neither. Checked signed out, 2026-11-28 (#964).
+function readSessionState(doc) {
+  if (doc.querySelector('#pane-side, #side')) return 'signed-in';
+  if (doc.querySelector('canvas[aria-label^="Scan this QR code"], [data-ref] canvas')) return 'signed-out';
+  return 'unknown';
+}
+
 // { phase: 'none' | 'ringing' | 'connecting' | 'active' | 'outgoing', peerJid,
 //   phone, name }. 'ringing' = incoming and not yet answered (Accept on
 // screen); 'connecting' = answered, media not up yet.
@@ -255,4 +264,5 @@ module.exports = {
   readChatMessages,
   sendChatMessage,
   readCall,
+  readSessionState,
 };

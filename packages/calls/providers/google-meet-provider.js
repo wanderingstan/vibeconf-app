@@ -130,6 +130,7 @@ function findCaptionsPopupToggle(toolbar) {
   return null;
 }
 
+let captionsPopupInUse = 0;
 // Turn captions on or off. Does nothing when they already are, so it can never
 // toggle them the wrong way. Resolves to whether it acted.
 function setCaptions(on) {
@@ -144,6 +145,7 @@ function setCaptions(on) {
     btn.click();
     return Promise.resolve(true);
   }
+  captionsPopupInUse++;
   return new Promise((resolve) => {
     const wasOpen = toolbar.getAttribute('aria-expanded') === 'true';
     if (!wasOpen) toolbar.click();
@@ -160,7 +162,7 @@ function setCaptions(on) {
       }, 250);
     };
     setTimeout(step, 150);
-  });
+  }).finally(() => { captionsPopupInUse--; });
 }
 
 // The last-resort aria-label match for the JOIN button. `joinLabel` is "Join",
@@ -191,24 +193,76 @@ function findByJoinAriaLabel() {
 // jsname attributes Meet ships are minified build output and change whenever
 // Google rebuilds, which is exactly how this file lost speaker detection once
 // already.
-function findCloseAffordance(dlg) {
+function findCloseAffordance(dlg, isClose = (label) => MEET.modals.closeTexts.includes(label)) {
   return [...dlg.querySelectorAll('button, [role="button"]')].find((b) => {
     const lbl = (b.textContent || '').trim().toLowerCase();
     const aria = (b.getAttribute('aria-label') || '').trim().toLowerCase();
-    return (MEET.modals.closeTexts.includes(lbl) || MEET.modals.closeTexts.includes(aria)) && isVisible(b);
+    return (isClose(lbl, b) || isClose(aria, b)) && isVisible(b);
   }) || null;
 }
 
 const KNOWN_MODAL_HEADINGS = MEET.modals.knownHeadings; // for clearer logging only — NOT a gate
-let _lastModalDumpAt = 0;
 // Set when the bot clicks "Continue as guest". Meet pops that dialog up when a
 // signed-out visitor interacts with the name field, which can be mid-typing: it
 // takes focus, and Meet keeps only the characters it saw by then (a bot joined
 // as "Gue", 2026-12-12). The join loop retypes the name before clicking Join.
 let _guestDialogClicked = false;
+// Signed-out pre-join: "sign in ... or continue as a guest". A bot that isn't
+// signed in can only continue as a guest, so pick that. Signed-in bots never
+// see this dialog, so it can't downgrade an account join. Called from the modal
+// sweep AND from autoJoin's name step: the "Your name" field only exists once
+// this dialog is gone, so the join flow can't leave it to the sweep's timing.
+function clickContinueAsGuest() {
+  const want = MEET.modals.continueAsGuestText;
+  const gdlg = [...document.querySelectorAll(MEET.modals.anyDialog)].find(isVisible);
+  if (!gdlg) return false;
+  // startsWith, not ===: the visible label carries an arrow ("Continue as guest →").
+  const btn = [...gdlg.querySelectorAll('button, [role="button"]')].filter(isVisible).find((b) =>
+    (b.getAttribute('aria-label') || '').trim().toLowerCase().startsWith(want) ||
+    (b.textContent || '').trim().toLowerCase().startsWith(want));
+  if (!btn) return false;
+  btn.click();
+  _guestDialogClicked = true;
+  console.log('[electron-meet] Clicked "Continue as guest" on the sign-in-or-guest dialog');
+  return true;
+}
+
+// The guest pre-join "Your name" field. Meet now puts the sign-in-or-guest
+// dialog in front of it, so in guest mode a single look 3 s in found nothing:
+// the bot warned, the sweep clicked "Continue as guest" a second later, and the
+// join went ahead with the field empty, which leaves the bot on the pre-join
+// screen without ever asking to be admitted (2026-12-11). So: clear the dialog
+// here, and give the field time to render. Account mode has no such field
+// (#170), so it gets one look and no wait.
+const NAME_INPUT_WAIT_MS = 10000;
+async function findNameInput({ wait }) {
+  const deadline = Date.now() + (wait ? NAME_INPUT_WAIT_MS : 0);
+  for (;;) {
+    const input = MEET.join.nameInputs.map((sel) => document.querySelector(sel)).find(Boolean) || null;
+    if (input) return input;
+    if (wait && clickContinueAsGuest()) { await delay(500); continue; }
+    if (Date.now() >= deadline) return null;
+    await delay(250);
+  }
+}
+
+let _lastModalDumpAt = 0;
 // #141: distinct dialog titles we've already sampled — one DOM dump each.
 const _unknownModalDumped = new Set();
-function dismissBlockingModals() {
+function dismissBlockingModals({ captionsMode = false } = {}) {
+  // Leave the popup alone while setCaptions is using its toggle.
+  if (captionsMode && !captionsPopupInUse) {
+    for (const captionDialog of document.querySelectorAll('[role="dialog"]')) {
+      const title = captionDialog.getAttribute('aria-label') || '';
+      if (!isVisible(captionDialog) || !/captions and translation/i.test(title + ' ' + captionDialog.textContent)) continue;
+      const close = findCloseAffordance(captionDialog, (label, button) =>
+        /^(close|dismiss)( (dialog|captions and translation))?$/.test(label) && button.closest('[role="dialog"]') === captionDialog);
+      if (!close) continue;
+      close.click();
+      return true;
+    }
+  }
+
   // Click any visible "Got it" button (label may be nested in a span; match by
   // text or aria-label across all candidates).
   const clickables = document.querySelectorAll('button, [role="button"]');
@@ -390,25 +444,7 @@ function dismissBlockingModals() {
     return false;
   }
 
-  // Signed-out pre-join: "sign in ... or continue as a guest". A bot that isn't
-  // signed in can only continue as a guest, so pick that. Signed-in bots never
-  // see this dialog, so it can't downgrade an account join.
-  {
-    const want = MEET.modals.continueAsGuestText;
-    const gdlg = [...document.querySelectorAll(MEET.modals.anyDialog)].find(isVisible);
-    if (gdlg) {
-      // startsWith, not ===: the visible label carries an arrow ("Continue as guest →").
-      const btn = [...gdlg.querySelectorAll('button, [role="button"]')].filter(isVisible).find((b) =>
-        (b.getAttribute('aria-label') || '').trim().toLowerCase().startsWith(want) ||
-        (b.textContent || '').trim().toLowerCase().startsWith(want));
-      if (btn) {
-        btn.click();
-        _guestDialogClicked = true;
-        console.log('[electron-meet] Clicked "Continue as guest" on the sign-in-or-guest dialog');
-        return true;
-      }
-    }
-  }
+  if (clickContinueAsGuest()) return true;
 
   // General case (#141): a dialog whose ONLY actionable control is a
   // close/dismiss affordance has nothing to decide, so closing it is always
@@ -1388,6 +1424,10 @@ function installCallHealthTick() {
   let last = {};
   let lastMicReported = 'unknown';
   let lastParticipantsKey = '';
+  let captionsMode = false;
+  Promise.resolve().then(() => host.getConfig(['captionsMode'])).then((config) => {
+    captionsMode = config?.captionsMode === true;
+  }).catch(() => {});
   // #417 call-ended detection state (see the block near the end of tick()).
   let _everInCall = false;     // have we ever confirmed admission (seen Leave)?
   let _leaveGoneTicks = 0;     // consecutive ticks with no in-call ground truth
@@ -1418,7 +1458,12 @@ function installCallHealthTick() {
     // the overlay sits on top of the UI and would otherwise skew pane /
     // present / button detection below (#227). Also accept the AI-recording
     // disclosure if it appears mid-call (e.g. recording toggled on later) (#130).
-    try { dismissBlockingModals(); } catch { /* non-fatal */ }
+    try {
+      // The health timer can outlive an admission during a same-page rejoin.
+      const admittedCaptions = captionsMode && !_leftOnPurpose && inCallToolbarPresent() &&
+        !!(findByAriaLabel(MEET.join.leaveCallLabel) || document.querySelector(MEET.join.leaveCallTooltip));
+      dismissBlockingModals({ captionsMode: admittedCaptions });
+    } catch { /* non-fatal */ }
     try { acceptRecordingConsentIfPresent(); } catch { /* non-fatal */ }
 
     // #242: clear a stale error banner once we're actually in the call. The
@@ -2041,8 +2086,14 @@ async function autoJoin(botName) {
     // Electron session is signed in to a Google account and Meet will show
     // the bot under that account's display name instead (see #167). Warn so
     // the mismatch isn't silent.
-    const nameInput =
-      MEET.join.nameInputs.map((sel) => document.querySelector(sel)).find(Boolean) || null;
+    let mode = 'guest';
+    try {
+      const info = await host.getMode();
+      if (info?.mode) mode = info.mode;
+    } catch (err) {
+      console.warn('[electron-meet] get-meet-mode failed, assuming guest:', err.message);
+    }
+    const nameInput = await findNameInput({ wait: mode === 'guest' });
 
     if (nameInput) {
       await typeIntoInput(nameInput, botName);
@@ -2059,15 +2110,8 @@ async function autoJoin(botName) {
       // is signed in to Google, so Meet skips the guest pre-join and uses the
       // account's display name. Only warn when we're actually in guest mode
       // and the input genuinely wasn't found (something's off).
-      let mode = 'guest';
-      try {
-        const info = await host.getMode();
-        if (info?.mode) mode = info.mode;
-      } catch (err) {
-        console.warn('[electron-meet] get-meet-mode failed, assuming guest:', err.message);
-      }
       if (mode === 'guest') {
-        const msg = `Guest mode but no "Your name" input on pre-join — the bot will appear under whatever Meet picks. Persona was "${botName}".`;
+        const msg = `Guest mode but no "Your name" input on pre-join after ${NAME_INPUT_WAIT_MS / 1000}s — the bot will appear under whatever Meet picks. Persona was "${botName}".`;
         console.warn('[electron-meet] ⚠️  ' + msg);
         meetProvider.emit(CALL_EVENTS.notice, { action: 'error', message: msg });
       } else {
@@ -4452,6 +4496,7 @@ window.addEventListener('DOMContentLoaded', () => {
 //   getBotName()       → Promise<string>, the name to join as
 //   getMode()          → Promise<{ mode: 'guest' | 'account' }>
 //   getConfig(keys)    → Promise<object>, the app's values for those keys
+//                        captionsMode: true opts in to post-admission captions popup dismissal
 //   statusIconUri      optional data: URI for the bot-view banner's face
 function startGoogleMeet(h) {
   host = h;

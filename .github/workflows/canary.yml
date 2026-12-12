@@ -7,15 +7,16 @@ name: calls conformance canary
 #
 # Its own run, not a lane in the 03:00 nightly (scheduled-meet-test.sh): the
 # matrix takes ~30-40 min and the nightly's watchdog is 30 min for everything.
-# 11:30 UTC is after the nightly in both MST and MDT, and the fleet lock covers
-# the night it runs long.
+# The nightly starts it: scheduled-meet-test.sh runs `gh workflow run canary.yml`
+# from its EXIT path, so it follows the 03:00 nightly however that night ends.
+# There is no GitHub cron: it was 11:30 UTC, but GitHub queued it 11-17 h late
+# every night in Dec 2026, so it ran in the evening. The fleet lock still covers
+# any overlap with the nightly or the smoke.
 #
 # Zoom and Teams cells need the private test-meeting links on the mini, in
 # ~/.config/vibeconf/canary.env (VIBECONF_ZOOM_URL=…, VIBECONF_TEAMS_URL=…,
 # chmod 600). Without them those cells report "not configured".
 on:
-  schedule:
-    - cron: '30 11 * * *'
   workflow_dispatch:
     inputs:
       cells:

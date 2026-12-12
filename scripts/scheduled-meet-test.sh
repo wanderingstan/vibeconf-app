@@ -217,6 +217,26 @@ trap 'exit 143' TERM INT
 # results are quietly wrong — the same reasoning as the lane ledger below. The
 # EXIT trap still fires, so the digest goes out with every lane reported missing.
 release_fleet_lock() { node "$REPO/scripts/fleet-lock.mjs" release nightly --pid $$ 2>&1 | tee -a "$LOG" >/dev/null; }
+
+# --- The calls conformance canary (.github/workflows/canary.yml) starts HERE, on
+# the way out, not from a GitHub cron. GitHub's schedule ran it 11-17 h late every
+# night in Dec 2026 (04:30 MST became ~21:30), so it landed in the evening. Firing
+# it from this EXIT path puts it right after the nightly on every kind of night:
+# green, red, watchdog-killed or locked out. The canary still takes the fleet lock
+# itself (waits up to 30 min), so a slow release here can't make them overlap.
+# Disable with VIBECONF_NO_CANARY=1. ---
+_CANARY_SENT="/tmp/vibeconf-canary-${STAMP}.sent"
+dispatch_canary() {
+  [[ "${VIBECONF_NO_CANARY:-0}" == "1" ]] && return
+  [[ -e "$_CANARY_SENT" ]] && return
+  : > "$_CANARY_SENT"
+  echo "=== dispatching the calls conformance canary ===" | tee -a "$LOG"
+  # Status captured directly: `gh … | tee || …` would test tee (see the lock below).
+  local out rc
+  out="$(gh workflow run canary.yml --repo wanderingstan/vibeconf-app --ref main 2>&1)"; rc=$?
+  [[ -n "$out" ]] && print -r -- "$out" | tee -a "$LOG"
+  (( rc == 0 )) || echo "  ⚠️ canary dispatch failed (rc=$rc); run it by hand: gh workflow run canary.yml" | tee -a "$LOG"
+}
 # NOT `if ! node … | tee`: a pipeline's status in zsh is the LAST command's, so
 # that form tests tee (always 0) and the gate never fires — it let a locked-out
 # run proceed straight into the suite. Capture the status directly instead.
@@ -225,6 +245,7 @@ _lock_rc=$?
 [[ -n "$_lock_out" ]] && print -r -- "$_lock_out" >> "$LOG"
 if (( _lock_rc != 0 )); then
   echo "=== 🔴 ABORTED: could not get the fleet lock — another run (probably the CI app-health smoke) still holds it. No lanes ran. ===" | tee -a "$LOG"
+  dispatch_canary   # the EXIT trap isn't set yet on this path
   exit 75
 fi
 
@@ -284,10 +305,10 @@ if [[ "${VIBECONF_NO_WATCHDOG:-0}" != "1" ]]; then
   _watchdog_pid=$!
   # On any normal exit, stand the watchdog down and sweep any lingering test fleets (a
   # wedged lane skips its own teardown; this guarantees no zombie fleet survives a run).
-  trap 'send_digest; send_call_digest; kill "$_watchdog_pid" 2>/dev/null; pkill -f "profile=test-meet-guest" 2>/dev/null; pkill -f "profile=test-slack" 2>/dev/null; close_chrome_meet_tabs; release_fleet_lock' EXIT
+  trap 'send_digest; send_call_digest; kill "$_watchdog_pid" 2>/dev/null; pkill -f "profile=test-meet-guest" 2>/dev/null; pkill -f "profile=test-slack" 2>/dev/null; close_chrome_meet_tabs; release_fleet_lock; dispatch_canary' EXIT
 else
   # No watchdog, but the digest still must fire on any exit.
-  trap 'send_digest; send_call_digest; close_chrome_meet_tabs; release_fleet_lock' EXIT
+  trap 'send_digest; send_call_digest; close_chrome_meet_tabs; release_fleet_lock; dispatch_canary' EXIT
 fi
 
 # --- optional screen recording of each live-call lane. OFF by default; set

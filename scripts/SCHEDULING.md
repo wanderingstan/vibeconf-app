@@ -164,6 +164,7 @@ its CLAUDE.md mid-run. GitHub's `concurrency:` cannot see a launchd job.
 |---|---|---|
 | nightly (`scheduled-meet-test.sh`) | 10 min (`VIBECONF_FLEET_LOCK_WAIT`) | **aborts, exit 75** — the EXIT trap still fires, so the digest reports every lane as never-run |
 | CI (`smoke.yml`) | 15 min | skips green — a red X because an unrelated nightly was running teaches people to ignore red |
+| calls canary (`canary.yml`) | 30 min | fails red. The nightly dispatches it from its EXIT trap (`dispatch_canary`, skip with `VIBECONF_NO_CANARY=1`), so it waits for the nightly to release the lock; it has no GitHub cron, which ran 11-17 h late |
 
 Two staleness rules, because a lock nobody releases would cancel every future
 night — worse than the collision it prevents. A holder whose **pid is gone** is

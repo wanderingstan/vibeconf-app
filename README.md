@@ -29,7 +29,7 @@
 
 <br />
 
-<h3 align="center">The open alternative to Claude Meetings.<br />Any agent. Any call. No Enterprise plan.</h3>
+<h3 align="center">Get your Claude (or Codex, or Grok) in a call.<br />The open alternative to Claude Meetings. No Enterprise plan.</h3>
 
 [Vibeconferencing](https://vibeconferencing.com/) is a free, open-source desktop app and calling API that puts **your own AI agent** (Claude Code, Codex, Grok, Muse, a local model, anything that speaks MCP or HTTP) **into Google Meet, Zoom, Microsoft Teams, Slack huddles, WhatsApp, Telegram or a phone call, as a full participant**.
 

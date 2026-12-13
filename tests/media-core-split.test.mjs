@@ -29,7 +29,7 @@ test('the core holds no face and no realtime voice', () => {
 test('the core exposes its media API, and the plugins use only that', () => {
   assert.match(core, /window\.__vibeconfMedia = media;/);
   for (const m of ['setCameraRenderer(', 'on(event, fn)', 'emit(event, data)', 'mic()', 'remoteAudio()',
-    'speechLevel()', 'outputTapTracks()', 'currentMic()', 'setOwnVoice(on)']) {
+    'speechLevel()', 'outputTapTracks()', 'currentMic()']) {
     assert.ok(core.includes('    ' + m), `media.${m}`);
   }
   for (const [name, src] of [['page-avatar.js', avatar], ['page-realtime-voice.js', realtime]]) {

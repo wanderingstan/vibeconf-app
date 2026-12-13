@@ -5,8 +5,8 @@
 // only this page has, so it lives here rather than in main. What it uses of
 // the core: currentMic() (the mic the call publishes; the model's audio goes
 // into it), remoteAudio() (everyone else's tracks, mixed into the session's
-// input), setOwnVoice() and the 'bot-speaking' event (lip-sync, and keeping
-// the bot's own caption out of the transcript).
+// input), and the 'bot-speaking' event (lip-sync, and keeping the bot's own
+// caption out of the transcript).
 
 (function () {
   'use strict';
@@ -49,7 +49,6 @@
       this.policy = { gate: false, botNames: [], otherNames: [], respondWhenUnnamed: true };
       this.holdUntil = 0; // the slow half asking for quiet, always time-limited
       this.speakingNow = false;
-      this.botSpeakingClear = null;
       this.active = false;
       this.startedAt = 0;
     }
@@ -237,18 +236,6 @@
       this.speakingNow = on;
 
       media.emit('bot-speaking', { speaking: on, emoji: null });
-
-      // Keeps Meet's caption of the bot's OWN voice from being ingested as if
-      // somebody else in the room had said it. The TTS path does the same, with
-      // the same delay on the way down: the caption lands after the audio.
-      try {
-        if (this.botSpeakingClear) { clearTimeout(this.botSpeakingClear); this.botSpeakingClear = null; }
-        if (on) {
-          media.setOwnVoice(true);
-        } else {
-          this.botSpeakingClear = setTimeout(() => { media.setOwnVoice(false); }, 1500);
-        }
-      } catch { /* transcription not up */ }
 
       // The floor just opened: anything main handed us while the model was
       // mid-sentence goes now.

@@ -15559,14 +15559,6 @@ function setupIPC() {
     localServer.setMode(newMode);
   });
 
-  ipcMain.on('post-transcripts', (_event, transcripts) => {
-    sync.postTranscripts(transcripts || []);
-    // Also feed local server for agent communication
-    for (const t of (transcripts || [])) {
-      localServer.addTranscript(t.speaker, t.text, 'member');
-    }
-  });
-
   // Snapshot-style caption turns from the Meet caption scraper (#178). The
   // scraper sends the full current state of visible caption children each
   // tick (deduped if unchanged). updateTurns upserts and marks settled any
@@ -15581,9 +15573,8 @@ function setupIPC() {
     // "bot's-eye view" of exactly what captions the bot is receiving, so you
     // can compare it in real time against the bot's Meet view.
     broadcastToRenderers('caption-feed', { turns });
-    // TODO(#178 phase 2): forward settled turns to the remote sync for the
-    // webapp room view, replacing the old per-entry sync.postTranscripts feed
-    // for captions.
+    // Captions stay on this machine: they go to the local server only, never
+    // to vibeconferencing.com.
   });
 
   // Captions toggled on/off mid-call (deaf-bot detection). The scraper

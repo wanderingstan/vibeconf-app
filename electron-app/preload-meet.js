@@ -230,8 +230,6 @@ window.addEventListener('message', (event) => {
     emit('page-inject-log', payload.line);
   } else if (action === 'avatar-emoji' && payload?.emoji) {
     emit('avatar-emoji-changed', payload.emoji);
-  } else if (action === 'transcript' && payload?.text && payload?.speaker) {
-    emit('post-transcripts', [payload]);
   }
 });
 

@@ -355,7 +355,7 @@ class LocalServer {
     this.currentUrl = null;      // the meet/slack URL currently loaded (set by loadMeetURL),
                                  // surfaced to the panel so the URL field reflects CLI launches
     this.transcripts = [];       // { id, participantName, role, text, isFinal, timestamp, voice? }
-                                 // Holds bot speech + page-inject Web Speech entries. Meet
+                                 // Holds bot speech and posted entries. Meet
                                  // captions live in `turns` (snapshot model, #178) and are
                                  // merged in on read via _entriesSince.
     this.turns = new Map();      // turnId(number) -> { id, speaker, text, firstSeen, lastUpdated, settled, source }

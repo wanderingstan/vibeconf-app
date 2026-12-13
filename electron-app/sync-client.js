@@ -1,9 +1,10 @@
-// sync-client.js — Syncs transcripts between the Chrome extension and
-// vibeconferencing.com's /api/sync endpoint.
+// sync-client.js — the app's reader of vibeconferencing.com's /api/sync room
+// state: the shared whiteboard, the presence roster, and any bot-role entries
+// for this bot to speak.
 //
-// Two-way sync:
-//   1. Posts other participants' transcripts to the backend
-//   2. Polls for the bot's own transcript entries and speaks them via TTS
+// It never uploads what other people in the call say. Their speech (captions,
+// or on-device transcription) goes to the local server only. An early version
+// posted Web Speech transcripts here; that path was removed.
 //
 // The room ID is the Google Meet code (e.g., "abc-defg-hij").
 
@@ -33,7 +34,6 @@ class SyncClient {
     // callback({ healthy, status, consecutive })
     this.onReadHealthChange = config.onReadHealthChange || null;
     this.lastWhiteboardVersion = null;
-    this.postedTranscripts = new Set(); // dedup by text+timestamp
     this.spokenEntryIds = new Set(); // track entries we've already spoken
     this.getAuthCookie = config.getAuthCookie || null; // async () => "cookie_value" or null
   }
@@ -101,57 +101,6 @@ class SyncClient {
     } catch (err) {
       console.error('[sync] Network error creating room:', err.message);
       return false;
-    }
-  }
-
-  // Post transcripts from other participants to the backend
-  async postTranscripts(transcripts) {
-    if (!this.roomId || !transcripts.length) return;
-
-    // Filter out transcripts we've already posted and bot's own speech
-    const newTranscripts = transcripts.filter(t => {
-      const key = `${t.speaker}:${t.text}:${t.timestamp}`;
-      if (this.postedTranscripts.has(key)) return false;
-      if (t.speaker === this.botName) return false;
-      this.postedTranscripts.add(key);
-      return true;
-    });
-
-    if (newTranscripts.length === 0) return;
-
-    // Group transcripts by speaker and POST each with the speaker as sender
-    const bySpeaker = {};
-    for (const t of newTranscripts) {
-      if (!bySpeaker[t.speaker]) bySpeaker[t.speaker] = [];
-      bySpeaker[t.speaker].push({ text: t.text });
-    }
-
-    for (const [speaker, entries] of Object.entries(bySpeaker)) {
-      try {
-        const resp = await fetch(`${this.baseUrl}/api/sync/${this.roomId}`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            sender: speaker,
-            role: 'member',
-            transcript: entries,
-          }),
-        });
-
-        if (resp.ok) {
-          console.log('[sync] Posted', entries.length, 'transcript(s) from', speaker);
-        } else if (resp.status !== 404) {
-          console.error('[sync] Failed to post transcripts:', resp.status);
-        }
-      } catch (err) {
-        console.error('[sync] Network error posting transcripts:', err.message);
-      }
-    }
-
-    // Trim dedup set to prevent memory growth
-    if (this.postedTranscripts.size > 500) {
-      const arr = Array.from(this.postedTranscripts);
-      this.postedTranscripts = new Set(arr.slice(-250));
     }
   }
 

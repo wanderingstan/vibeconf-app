@@ -570,7 +570,6 @@
     currentSpeakingEmoji = emoji || null;
     currentTtsVolume = vol;
     media.emit('bot-speaking', { speaking: true, emoji: emoji || null });
-    transcription.botSpeaking = true;
     try {
       // Ensure AudioContext is running before playback
       if (mic.audioCtx.state === 'suspended') {
@@ -608,7 +607,6 @@
       return;
     }
     media.emit('bot-speaking', { speaking: false, emoji: null });
-    setTimeout(() => { transcription.botSpeaking = false; }, 1500);
     window.postMessage({ __botsInCalls: true, action: 'tts-ended' }, '*');
   }
 
@@ -643,7 +641,6 @@
   //   speechLevel()               the bot's voice level now, 0..1 (lip-sync)
   //   outputTapTracks()           played-out tracks the RTC hook can't see
   //   currentMic()                the VirtualMic if it exists (never creates)
-  //   setOwnVoice(on)             the bot's own voice is (not) playing
   // ---------------------------------------------------------------------------
   let cameraRendererFactory = null;
   const mediaListeners = new Map();
@@ -671,9 +668,6 @@
     outputTapTracks() { return outputTapTracks(); },
     // The mic if it exists yet; never creates one.
     currentMic() { return mic; },
-    // Mark the bot's own voice as playing, so its caption isn't taken for
-    // someone else's speech. The TTS path sets the same flag.
-    setOwnVoice(on) { try { if (transcription) transcription.botSpeaking = !!on; } catch { /* not up */ } },
   };
   window.__vibeconfMedia = media;
 
@@ -1136,10 +1130,8 @@
             src.connect(mic.destination);
 
             media.emit('bot-speaking', { speaking: true });
-            transcription.botSpeaking = true;
             src.onended = () => {
               media.emit('bot-speaking', { speaking: false });
-              setTimeout(() => { transcription.botSpeaking = false; }, 1500);
               console.log('[bots-in-calls] Speech audio finished');
             };
             src.start();
@@ -1149,24 +1141,6 @@
             media.emit('bot-speaking', { speaking: false });
           }
         })();
-        break;
-      }
-
-      case 'start-listening':
-        transcription.startListening();
-        break;
-
-      case 'stop-listening':
-        transcription.stopListening();
-        break;
-
-      case 'get-transcripts': {
-        const recent = transcription.getRecentTranscripts(payload?.ms || 60000);
-        window.postMessage({
-          __botsInCalls: true,
-          action: 'transcripts-response',
-          payload: { transcripts: recent },
-        }, '*');
         break;
       }
 
@@ -2011,220 +1985,6 @@
   });
 
   // ---------------------------------------------------------------------------
-  // SpeakerAttributedTranscription — combines Web Speech API (global STT)
-  // with per-participant audio levels to attribute who said what.
-  //
-  // The Web Speech API only listens to the default microphone, so we can't
-  // do per-participant STT with it. But we CAN:
-  //   1. Track which participants are speaking at each moment (via audio levels)
-  //   2. Run the Web Speech API on the mixed audio (what the bot "hears")
-  //   3. Correlate transcripts with speaking timestamps to attribute speakers
-  //
-  // This is a heuristic — it won't be perfect, especially with overlapping
-  // speech. But it's a solid POC without needing external STT APIs.
-  //
-  // For production, each participant's audio would be sent individually to
-  // an STT API (Whisper, Deepgram, etc.) using the MediaRecorder blobs from
-  // ParticipantAudio above.
-  // ---------------------------------------------------------------------------
-
-  class SpeakerAttributedTranscription {
-    constructor(captureManager) {
-      this.captureManager = captureManager;
-      this.speakingLog = []; // [{timestamp, name, source}]
-      this.transcripts = []; // [{timestamp, text, speaker}]
-      this.recognition = null;
-      this.isListening = false;
-      this.botSpeaking = false; // true while bot TTS is playing
-      this._maxLogEntries = 1000;
-
-      // Track speakers from two sources:
-      // 1. Audio level analysis (from RTCPeerConnection hook)
-      // 2. DOM observation (from Meet's People pane — preferred, has real names)
-      this._startSpeakerTracking();
-      this._listenForDOMSpeakerEvents();
-    }
-
-    _startSpeakerTracking() {
-      // Audio-level based tracking (fallback)
-      setInterval(() => {
-        const now = Date.now();
-        for (const [id, pa] of this.captureManager.participants) {
-          if (pa.speaking) {
-            this.speakingLog.push({
-              timestamp: now,
-              name: id, // e.g. "participant-1"
-              source: 'audio',
-            });
-          }
-        }
-
-        // Trim log
-        if (this.speakingLog.length > this._maxLogEntries) {
-          this.speakingLog = this.speakingLog.slice(-this._maxLogEntries);
-        }
-      }, 200);
-    }
-
-    _listenForDOMSpeakerEvents() {
-      // Listen for DOM-based speaker events from the content script
-      window.addEventListener('message', (event) => {
-        if (event.source !== window) return;
-        if (!event.data?.__botsInCalls) return;
-        if (event.data.action !== 'dom-speaker-change') return;
-
-        const { name, speaking, timestamp } = event.data.payload;
-        if (speaking) {
-          // Log with the real participant name
-          this.speakingLog.push({
-            timestamp,
-            name, // real name like "Stan James"
-            source: 'dom',
-          });
-          console.debug(`[bots-in-calls] DOM speaker event: ${name} speaking`);
-        }
-      });
-    }
-
-    // Look up who was most likely speaking during a time window.
-    // Prefers DOM-sourced entries (real names) over audio-level entries.
-    _attributeSpeaker(startTime, endTime) {
-      const relevantEntries = this.speakingLog.filter(
-        (e) => e.timestamp >= startTime && e.timestamp <= endTime
-      );
-
-      if (relevantEntries.length === 0) return 'unknown';
-
-      // Prefer DOM-sourced entries (they have real names)
-      const domEntries = relevantEntries.filter((e) => e.source === 'dom');
-      const entriesToUse = domEntries.length > 0 ? domEntries : relevantEntries;
-
-      // Count speaking samples per participant name
-      const counts = {};
-      for (const entry of entriesToUse) {
-        counts[entry.name] = (counts[entry.name] || 0) + 1;
-      }
-
-      // Return the participant with the most speaking samples
-      let maxCount = 0;
-      let speaker = 'unknown';
-      for (const [name, count] of Object.entries(counts)) {
-        if (count > maxCount) {
-          maxCount = count;
-          speaker = name;
-        }
-      }
-
-      return speaker;
-    }
-
-    // Start listening for speech via Web Speech API
-    // NOTE: This listens to whatever audio the browser tab is playing,
-    // which in a Meet call is the mixed audio of all participants.
-    // It won't work if the bot's tab doesn't have audio playing through
-    // the speakers. For testing, it may need to be run from the main
-    // profile's tab where participants' audio is audible.
-    startListening() {
-      if (this.isListening) return;
-
-      const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
-      if (!SpeechRecognition) {
-        console.warn('[bots-in-calls] SpeechRecognition API not available');
-        return;
-      }
-
-      this.recognition = new SpeechRecognition();
-      this.recognition.continuous = true;
-      this.recognition.interimResults = true;
-      this.recognition.lang = 'en-US';
-
-      let currentSegmentStart = Date.now();
-
-      this.recognition.onresult = (event) => {
-        for (let i = event.resultIndex; i < event.results.length; i++) {
-          const result = event.results[i];
-          const text = result[0].transcript.trim();
-
-          if (result.isFinal && text) {
-            const now = Date.now();
-
-            // Suppress transcription while bot is speaking — Web Speech API
-            // picks up the bot's TTS output from system audio
-            if (this.botSpeaking) {
-              console.debug('[bots-in-calls] Suppressing transcript during bot speech:', text.slice(0, 30));
-              currentSegmentStart = now;
-              continue;
-            }
-
-            const speaker = this._attributeSpeaker(currentSegmentStart, now);
-
-            const transcript = {
-              timestamp: now,
-              text,
-              speaker,
-              confidence: result[0].confidence,
-            };
-
-            this.transcripts.push(transcript);
-            console.log(`[bots-in-calls] TRANSCRIPT [${speaker}]: "${text}" (confidence: ${(result[0].confidence * 100).toFixed(0)}%)`);
-
-            // Notify extension
-            window.postMessage({
-              __botsInCalls: true,
-              action: 'transcript',
-              payload: transcript,
-            }, '*');
-
-            currentSegmentStart = now;
-          }
-        }
-      };
-
-      this.recognition.onerror = (event) => {
-        console.warn('[bots-in-calls] Speech recognition error:', event.error);
-        if (event.error === 'not-allowed') {
-          console.warn('[bots-in-calls] Microphone access denied for speech recognition');
-        }
-      };
-
-      this.recognition.onend = () => {
-        // Auto-restart if we're still supposed to be listening
-        if (this.isListening) {
-          console.debug('[bots-in-calls] Speech recognition restarting...');
-          setTimeout(() => {
-            try { this.recognition.start(); } catch (e) { /* already started */ }
-          }, 500);
-        }
-      };
-
-      try {
-        this.recognition.start();
-        this.isListening = true;
-        console.log('[bots-in-calls] Speech recognition started (speaker-attributed mode)');
-      } catch (err) {
-        console.error('[bots-in-calls] Failed to start speech recognition:', err);
-      }
-    }
-
-    stopListening() {
-      this.isListening = false;
-      if (this.recognition) {
-        this.recognition.stop();
-      }
-      console.debug('[bots-in-calls] Speech recognition stopped');
-    }
-
-    getTranscripts() {
-      return this.transcripts;
-    }
-
-    getRecentTranscripts(ms = 60000) {
-      const cutoff = Date.now() - ms;
-      return this.transcripts.filter((t) => t.timestamp > cutoff);
-    }
-  }
-
-  // ---------------------------------------------------------------------------
   // Speech-to-text tap (#850 phase 2): the call's REMOTE audio as 16 kHz mono
   // PCM, streamed to main, where AudioTranscription (caption-source.js) gates it
   // for speech and runs the on-device engine. This is how the bot hears a call
@@ -2346,14 +2106,6 @@
     else if (event.data.action === 'stop-stt-tap') sttTap.stop();
   });
 
-  // Initialize transcription (Web Speech STT; don't start until requested). Also
-  // skipped when capture is disabled (Slack uses DOM captions) — a stub keeps the
-  // botSpeaking suppression + start/stop/get calls working as no-ops, so the TTS
-  // (speak) path doesn't depend on it.
-  const transcription = window.__vibeconf_disableAudioCapture
-    ? { botSpeaking: false, startListening() {}, stopListening() {}, getRecentTranscripts() { return []; } }
-    : new SpeakerAttributedTranscription(audioCaptureManager);
-  window.__botsInCallsTranscription = transcription;
 
   // ---------------------------------------------------------------------------
 

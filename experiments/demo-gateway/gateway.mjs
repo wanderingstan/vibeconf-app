@@ -324,8 +324,8 @@ function expireAt(s, ms) {
 // website (api/lib/try.ts mintCallToken; keep the two in step). The signature
 // is HMAC-SHA256 under a key derived from MCP_HANDOFF_SECRET, cut to 22
 // characters (128 bits). <site> picks the origin of the call link, so the
-// stan.* preview hands out its own links.
-const CALL_SITES = { p: "https://vibeconferencing.com", s: "https://stan.vibeconferencing.com" };
+// stan.* preview hands out its own links, and openmeetings.ai (the new name) its own.
+const CALL_SITES = { p: "https://vibeconferencing.com", s: "https://stan.vibeconferencing.com", o: "https://openmeetings.ai" };
 // Used call links: jti -> the token's expiry (ms). An ended call's link can't
 // start another. Kept on disk, because a restart that forgot them revived used
 // links (2026-12-13: after two deploys, a /try tab still showing the morning's

@@ -1,0 +1,14 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "com.vibeconferencing/hosted",
+  "title": "Vibeconferencing",
+  "description": "Bring your AI agent into a Google Meet, Zoom or Teams call: it listens, talks and draws.",
+  "version": "0.1.0",
+  "websiteUrl": "https://vibeconferencing.com",
+  "remotes": [
+    {
+      "type": "streamable-http",
+      "url": "https://3-17-181-198.sslip.io/mcp"
+    }
+  ]
+}

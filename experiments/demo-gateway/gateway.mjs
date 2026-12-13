@@ -48,7 +48,14 @@
 // REMOTE MCP (#971 step 1). POST /mcp/<token> is a Streamable HTTP MCP server
 // for the same session: an allowlist of the bot's real tools, plus join_call /
 // leave_call / call_status run through the pool. Standing users come from
-// MCP_TOKENS="Stan:<token>,Seth:<token>" (OAuth replaces this later).
+// MCP_TOKENS="Stan:<token>,Seth:<token>".
+//
+// The URL to publish is POST /mcp, with OAuth 2.1 (Google sign-in through the
+// website). Clients register by DCR (POST /oauth/register) or use a Client ID
+// Metadata Document URL as their client_id (CIMD). Every tool carries a title
+// and hints from mcp-server/tool-annotations.js. For directory listings (#982):
+//   MCP_ALLOWED_EMAILS         who may sign in; "*" lets any Google account in
+//   OPENAI_APPS_CHALLENGE      served at /.well-known/openai-apps-challenge
 //
 // Operator endpoints, under /admin/, with "Authorization: Bearer <ADMIN_TOKEN>"
 // (JSON replies):
@@ -85,7 +92,9 @@ import path from "node:path";
 import crypto from "node:crypto";
 import { pathToFileURL } from "node:url";
 import os from "node:os";
-import { readFileSync } from "node:fs";
+import { readFileSync, existsSync } from "node:fs";
+import dns from "node:dns/promises";
+import net from "node:net";
 import { fileURLToPath } from "node:url";
 
 // Every log line starts with the time (UTC, to the millisecond), so a slow
@@ -106,6 +115,10 @@ const MCP_DIR = env.MCP_DIR || path.resolve(new URL(".", import.meta.url).pathna
 const MCP_SERVER = env.MCP_SERVER || path.join(MCP_DIR, "server.js");
 const PORT = Number(env.PORT || 8787);
 const PUBLIC_BASE = (env.PUBLIC_BASE || `http://127.0.0.1:${PORT}`).replace(/\/$/, "");
+// Tool titles and hints (#982), shared with mcp-server/server.js. deploy.sh copies
+// the file in next to this one; in the repo it's two folders up.
+const { TOOL_ANNOTATIONS } = await import(existsSync(new URL("./tool-annotations.mjs", import.meta.url))
+  ? "./tool-annotations.mjs" : "../../mcp-server/tool-annotations.js");
 const SUPERVISOR = env.VIBECONF_SUPERVISOR_URL || "http://127.0.0.1:7864";
 const CALL_MINUTES = Number(env.CALL_MINUTES || 15);
 
@@ -739,7 +752,7 @@ async function mcpToolList() {
   if (mcpTools) return mcpTools;
   const { tools } = await bots[0].client.listTools();
   const pass = tools.filter((t) => MCP_PASSTHROUGH.has(t.name)).map((t) => ({ ...t, inputSchema: stripRouting(t.inputSchema) }));
-  mcpTools = [
+  const own = [
     {
       name: "join_call",
       description: "Send the hosted bot into a Google Meet, Zoom or Microsoft Teams call. Pass the meeting link. Returns once the bot is in the call " +
@@ -756,7 +769,8 @@ async function mcpToolList() {
     },
     {
       name: "leave_call",
-      description: "Take the bot out of the call and give it back to the pool. Always call this when the conversation is over.",
+      description: "Take the bot out of the call and give it back to the pool, for when the conversation is over. " +
+        "The bot also leaves on its own when the call's time is up.",
       inputSchema: { type: "object", properties: {} },
     },
     {
@@ -764,8 +778,12 @@ async function mcpToolList() {
       description: "Where the bot stands: not in a call, joining, or in the call (and how long is left).",
       inputSchema: { type: "object", properties: {} },
     },
-    ...pass,
   ];
+  // A bot on an older app has no annotations of its own: fill them in from the table.
+  mcpTools = [...own, ...pass].map((t) => {
+    const a = TOOL_ANNOTATIONS[t.name];
+    return a ? { ...t, title: t.title || a.title, annotations: t.annotations || a } : t;
+  });
   return mcpTools;
 }
 
@@ -957,7 +975,8 @@ function verifyTok(key, tok, typ) {
   } catch { return null; }
 }
 const sha = (x) => b64u(crypto.createHash("sha256").update(x).digest());
-const allowed = (email) => ALLOWED_EMAILS.has(String(email || "").toLowerCase());
+// MCP_ALLOWED_EMAILS="*" lets any Google account in (for a public listing, #982).
+const allowed = (email) => !!email && (ALLOWED_EMAILS.has("*") || ALLOWED_EMAILS.has(String(email).toLowerCase()));
 
 // Loopback http, any https, or an app's own scheme; never javascript:, data: and the like.
 function okRedirect(u) {
@@ -966,6 +985,14 @@ function okRedirect(u) {
   if (url.protocol === "https:") return true;
   if (url.protocol === "http:") return ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
   return /^[a-z][a-z0-9+.-]*:$/.test(url.protocol) && !["javascript:", "data:", "file:", "vbscript:", "blob:"].includes(url.protocol);
+}
+// A registered loopback redirect matches the same one on any port (RFC 8252 7.3):
+// native clients like Claude Code listen on whatever port is free.
+function redirectMatches(registered, given) {
+  if (registered === given) return true;
+  let a, b; try { a = new URL(registered); b = new URL(given); } catch { return false; }
+  const loop = (u) => u.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(u.hostname);
+  return loop(a) && loop(b) && a.hostname === b.hostname && a.pathname === b.pathname && a.search === b.search;
 }
 function withParams(u, params) {
   const url = new URL(u);
@@ -986,6 +1013,43 @@ async function readForm(req) {
   return Object.fromEntries(new URLSearchParams(raw));
 }
 
+// Client ID Metadata Documents (CIMD): a client may use the https URL of a JSON
+// document describing itself as its client_id, instead of registering (DCR).
+// Fetched with care: public https hosts only, no redirects, small, cached.
+const cimdCache = new Map(); // url -> { at, client }
+const isCimdId = (id) => typeof id === "string" && /^https:\/\/[^/]+\/./.test(id) && id.length <= 2000;
+function privateIp(ip) {
+  if (net.isIPv4(ip)) {
+    const [a, b] = ip.split(".").map(Number);
+    return a === 10 || a === 127 || a === 0 || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) ||
+      (a === 192 && b === 168) || (a === 100 && b >= 64 && b <= 127) || a >= 224;
+  }
+  const v = ip.toLowerCase();
+  if (v.startsWith("::ffff:")) return privateIp(v.slice(7));
+  return v === "::1" || v === "::" || /^(fc|fd|fe8|fe9|fea|feb)/.test(v);
+}
+async function cimdClient(id) {
+  const hit = cimdCache.get(id);
+  if (hit && Date.now() - hit.at < 3600_000) return hit.client;
+  let url; try { url = new URL(id); } catch { return null; }
+  if (url.protocol !== "https:" || url.username || url.password || url.hash || net.isIP(url.hostname.replace(/^\[|\]$/g, ""))) return null;
+  try {
+    const addrs = await dns.lookup(url.hostname, { all: true });
+    if (!addrs.length || addrs.some((a) => privateIp(a.address))) return null;
+    const r = await fetch(url, { redirect: "error", signal: AbortSignal.timeout(5000), headers: { accept: "application/json" } });
+    if (!r.ok) return null;
+    const raw = await r.text();
+    if (raw.length > 20_000) return null;
+    const doc = JSON.parse(raw);
+    const uris = Array.isArray(doc.redirect_uris) ? doc.redirect_uris.map(String) : [];
+    if (doc.client_id !== id || !uris.length || uris.length > 10 || !uris.every(okRedirect)) return null;
+    const client = { name: String(doc.client_name || url.hostname).slice(0, 80), uris };
+    cimdCache.set(id, { at: Date.now(), client });
+    if (cimdCache.size > 500) cimdCache.delete(cimdCache.keys().next().value);
+    return client;
+  } catch { return null; }
+}
+
 const oauthMeta = () => ({
   issuer: PUBLIC_BASE,
   authorization_endpoint: `${PUBLIC_BASE}/oauth/authorize`,
@@ -996,6 +1060,7 @@ const oauthMeta = () => ({
   code_challenge_methods_supported: ["S256"],
   token_endpoint_auth_methods_supported: ["none"],
   scopes_supported: ["mcp"],
+  client_id_metadata_document_supported: true,
 });
 
 function issueTokens(sub, name, cid) {
@@ -1030,10 +1095,11 @@ async function oauth(req, res, parts, url) {
 
   if (route === "GET oauth/authorize") {
     const q = url.searchParams;
-    const client = verifyTok(GW_KEY, q.get("client_id"), "client");
+    const cid = q.get("client_id");
+    const client = isCimdId(cid) ? await cimdClient(cid) : verifyTok(GW_KEY, cid, "client");
     if (!client) return [400, "Unknown client. Remove the connector and add it again."];
     const redirectUri = q.get("redirect_uri") || (client.uris.length === 1 ? client.uris[0] : "");
-    if (!client.uris.includes(redirectUri)) return [400, "That redirect_uri isn't registered for this client."];
+    if (!client.uris.some((u) => redirectMatches(u, redirectUri))) return [400, "That redirect_uri isn't registered for this client."];
     const back = (params) => redirect(res, withParams(redirectUri, { ...params, state: q.get("state"), iss: PUBLIC_BASE }));
     if (q.get("response_type") !== "code") return back({ error: "unsupported_response_type" }), null;
     if (q.get("code_challenge_method") !== "S256" || !/^[A-Za-z0-9_-]{43,128}$/.test(q.get("code_challenge") || "")) {
@@ -1147,7 +1213,14 @@ http.createServer(async (req, res) => {
   const parts = new URL(req.url, "http://x").pathname.split("/").filter(Boolean);
   let status = 404, body = "Not found.", what = parts[0] || "/";
   try {
-    if (OAUTH_ON && (parts[0] === ".well-known" || parts[0] === "oauth")) {
+    if (req.method === "GET" && parts.join("/") === ".well-known/openai-apps-challenge") {
+      // OpenAI's domain check (#982): the token they give us, exactly as given.
+      const tok = (env.OPENAI_APPS_CHALLENGE || "").trim();
+      res.writeHead(tok ? 200 : 404, { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" });
+      res.end(tok || "Not found.");
+      console.log(`[gateway] GET openai-apps-challenge -> ${tok ? 200 : 404} in ${Date.now() - t0}ms`);
+      return;
+    } else if (OAUTH_ON && (parts[0] === ".well-known" || parts[0] === "oauth")) {
       what = parts.join("/");
       res.setHeader("access-control-allow-origin", "*");
       res.setHeader("access-control-allow-headers", "authorization, content-type, mcp-protocol-version");

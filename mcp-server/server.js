@@ -35,6 +35,7 @@ import { parseMeetRoomId } from "./meet-room.js";
 import { describeNoCall } from "./detected-calls.js";
 import { resolvePortBase, portLayout } from "./port-layout.js";
 import { findLocalImages, rewriteLocalImages } from "./whiteboard-images.js";
+import { TOOL_ANNOTATIONS } from "./tool-annotations.js";
 
 // The app's local port block (port-layout.js). 7865 and friends unless
 // VIBECONF_PORT_BASE moves it, which the app does for a second macOS user on
@@ -408,6 +409,18 @@ const server = new McpServer({
   name: "vibeconferencing",
   version: "0.1.0",
 }, { instructions: SERVER_INSTRUCTIONS });
+
+// Every tool gets its title and hints from tool-annotations.js (#982). Set on the
+// registered tool directly: update() would announce a tool-list change.
+{
+  const registerTool = server.tool.bind(server);
+  server.tool = (name, ...rest) => {
+    const t = registerTool(name, ...rest);
+    const a = TOOL_ANNOTATIONS[name];
+    if (a) { t.title = a.title; t.annotations = a; }
+    return t;
+  };
+}
 
 const sleep = (ms) => new Promise(resolve => setTimeout(resolve, ms));
 
@@ -977,7 +990,7 @@ server.tool(
 // --- speak ---
 server.tool(
   "speak",
-  "Say something in the call, aloud via text-to-speech, then by default keep listening and return what is said next (see listen_after), so your next move is to answer that. Keep messages concise since they are spoken aloud. Optionally pass an emoji to set the avatar face for this response — match the tone (e.g. 😂 for a joke, 😟 for a concern, 😎 for confidence, 🤓 for a technical answer). Default is 😄.",
+  "Say something aloud in the call, in the bot's voice, then by default keep listening and return what is said next (see listen_after), so your next move is to answer that. Keep messages concise since they are spoken aloud. Optionally pass an emoji to set the avatar face for this response — match the tone (e.g. 😂 for a joke, 😟 for a concern, 😎 for confidence, 🤓 for a technical answer). Default is 😄.",
   {
     text: z.string().describe("What to say in the call. Will be spoken via TTS."),
     voice: z.string().optional().describe("Override TTS voice for this message (e.g. 'Daniel', 'Karen'). Uses default voice if not specified."),
@@ -2243,7 +2256,7 @@ async function startShareHandler({ room_id, width, height, title_bar }) {
 }
 server.tool(
   "start_share",
-  "Start sharing the bot's whiteboard window into the Google Meet call so participants can see it. Set its content with update_whiteboard (markdown/Mermaid), or load_url to show an arbitrary web page instead.",
+  "Start sharing the bot's whiteboard window into the call so participants can see it. Set its content with update_whiteboard (markdown/Mermaid), or load_url to show an arbitrary web page instead.",
   startShareSchema,
   startShareHandler
 );
@@ -2774,7 +2787,7 @@ server.tool(
 // --- set_camera ---
 server.tool(
   "set_camera",
-  "Turn the bot's camera on or off in the Meet call. Use 'off' when the user wants you to listen passively without showing the avatar video (saves bandwidth and reduces visual noise). Use 'on' to bring the avatar back. The avatar overlay state (emoji, animation) is independent of this — turning the camera off just hides the video feed from other participants.",
+  "Turn the bot's camera on or off in the call. Use 'off' when the user wants you to listen passively without showing the avatar video (saves bandwidth and reduces visual noise). Use 'on' to bring the avatar back. The avatar overlay state (emoji, animation) is independent of this — turning the camera off just hides the video feed from other participants.",
   {
     on: z.boolean().describe("true to turn the camera on, false to turn it off"),
     room_id: z.string().optional().describe("Room/Meet code. Uses VIBECONF_ROOM_ID env var if not provided."),

@@ -660,6 +660,14 @@ const handlers = {
   async "GET prompt"(s) { return [200, renderPrompt(s)]; },
   async "POST join"(s, b) {
     await agentArrived(s);
+    if (s.state === "waiting" && !s.linkGiven) {
+      // First join on an unopened link: hand the turn straight back so the
+      // agent shows its user the link. Agents skip that step otherwise and sit
+      // in the join loop while the user, with no link, opens the wrong one
+      // (2026-12-13, Claude Code on the web).
+      s.linkGiven = true;
+      return [200, `Not yet: the bot joins when your user opens the call link. Give them this link now, in your reply, exactly as written: ${s.call.link}\nThen call POST join again: it waits until they've opened it.`];
+    }
     if (s.state === "waiting") {
       // A call link nobody has opened yet. Wait like listen does, then hand the
       // turn back: agents' tools time out (Claude Code's shell at 2 minutes).

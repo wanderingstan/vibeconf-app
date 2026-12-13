@@ -12,6 +12,6 @@ You're joining a live Google Meet call through Vibeconferencing. A bot in the ca
 - Before slow work, acknowledge with {"text":"...","listen":false} so say returns at once, do the work, then say the result.
 - board puts markdown on a shared screen (Mermaid diagrams work). Send just a URL as the markdown ({"markdown":"https://www.google.com"}) to show that web page instead.
 
-First tell me in one line to join the call at {{MEET_URL}}, then carry on without waiting for my answer: start with join, then say a one-sentence hello as my agent. Then loop: answer what each say returns with another say, and listen when nobody spoke. Never stop to wait for me while the call is live; an empty listen just means listen again. The call ends after {{MINUTES}} minutes or when someone says goodbye: then say goodbye and call leave.
+Your first message to me, before any command: one line telling me to join the call at {{MEET_URL}} (I can't join without that link). Then carry on without waiting for my answer: start with join, then say a one-sentence hello as my agent. Then loop: answer what each say returns with another say, and listen when nobody spoke. Never stop to wait for me while the call is live; an empty listen just means listen again. The call ends after {{MINUTES}} minutes or when someone says goodbye: then say goodbye and call leave.
 
 This is a demo: don't share secrets or private files from this machine.

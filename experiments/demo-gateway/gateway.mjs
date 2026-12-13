@@ -93,7 +93,7 @@ import path from "node:path";
 import crypto from "node:crypto";
 import { pathToFileURL } from "node:url";
 import os from "node:os";
-import { readFileSync, existsSync } from "node:fs";
+import { readFileSync, writeFileSync, renameSync, existsSync } from "node:fs";
 import dns from "node:dns/promises";
 import net from "node:net";
 import { fileURLToPath } from "node:url";
@@ -325,8 +325,28 @@ function expireAt(s, ms) {
 // characters (128 bits). <site> picks the origin of the call link, so the
 // stan.* preview hands out its own links.
 const CALL_SITES = { p: "https://vibeconferencing.com", s: "https://stan.vibeconferencing.com" };
-const spentCalls = new Map(); // call token -> its expiry (ms): an ended call's token can't start another
-setInterval(() => { const now = Date.now(); for (const [t, exp] of spentCalls) if (exp < now) spentCalls.delete(t); }, 10 * 60_000).unref();
+// Used call links: jti -> the token's expiry (ms). An ended call's link can't
+// start another. Kept on disk, because a restart that forgot them revived used
+// links (2026-12-13: after two deploys, a /try tab still showing the morning's
+// prompt opened the used link again, and the website failed to make its Meet).
+const SPENT_FILE = env.SPENT_CALLS_FILE || path.join(path.dirname(fileURLToPath(import.meta.url)), "spent-calls.json");
+const spentCalls = new Map();
+try {
+  const now = Date.now();
+  for (const [jti, exp] of Object.entries(JSON.parse(readFileSync(SPENT_FILE, "utf8")))) if (exp > now) spentCalls.set(jti, exp);
+} catch (e) { if (e.code !== "ENOENT") console.warn(`[gateway] couldn't read ${SPENT_FILE}: ${e.message}`); }
+function saveSpent() {
+  try {
+    writeFileSync(`${SPENT_FILE}.tmp`, JSON.stringify(Object.fromEntries(spentCalls)));
+    renameSync(`${SPENT_FILE}.tmp`, SPENT_FILE);
+  } catch (e) { console.warn(`[gateway] couldn't save used call links: ${e.message}`); }
+}
+const jtiOf = (tok) => String(tok).slice(0, 16);
+setInterval(() => {
+  const now = Date.now(), before = spentCalls.size;
+  for (const [t, exp] of spentCalls) if (exp < now) spentCalls.delete(t);
+  if (spentCalls.size !== before) saveSpent();
+}, 10 * 60_000).unref();
 function verifyCall(tok) {
   if (HANDOFF_SECRET.length < 32 || typeof tok !== "string") return null;
   const m = tok.match(/^([A-Za-z0-9_-]{16})\.([0-9a-z]{1,10})\.([a-z])\.([A-Za-z0-9_-]{22})$/);
@@ -345,7 +365,7 @@ const SPENT = { state: "ended", endedReason: "this call link has been used", hit
 function findSession(token, create) {
   const s = sessions.get(token);
   if (s) return s;
-  if (spentCalls.has(token)) return SPENT;
+  if (spentCalls.has(jtiOf(token))) return SPENT;
   const call = verifyCall(token);
   if (!call) return null;
   return makeSession({ token, call, hours: (call.exp - Date.now()) / 3600_000, label: "call link", store: create });
@@ -435,7 +455,7 @@ async function endSession(s, reason) {
 }
 function retire(s) {
   clearTimeout(s.expiryTimer);
-  if (s.call) spentCalls.set(s.token, s.call.exp);
+  if (s.call) { spentCalls.set(jtiOf(s.token), s.call.exp); saveSpent(); }
   setTimeout(() => sessions.delete(s.token), ENDED_KEEP_MS).unref();
 }
 
@@ -1318,7 +1338,7 @@ http.createServer(async (req, res) => {
     } else if (parts[0] === "s" && parts.length === 3) {
       // Looking (status, prompt) doesn't make a session for a fresh call token.
       const s = findSession(parts[1], !(req.method === "GET" && (parts[2] === "status" || parts[2] === "prompt")));
-      what = `${s ? tokenId(s.token) : "?"} ${parts[2]}`;
+      what = `${s ? tokenId(s.token || parts[1]) : "?"} ${parts[2]}`; // SPENT has no token of its own
       if (!s) { /* 404 */ }
       else if (s.state === "ended") [status, body] = [410, statusText(s)];
       else {

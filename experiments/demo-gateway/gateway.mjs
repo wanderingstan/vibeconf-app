@@ -59,7 +59,7 @@
 //          -> {token, base, id, state, bot, ...}
 //   GET    /admin/sessions   list (6-character ids, never tokens)
 //   DELETE /admin/sessions/<token>   end it now
-//   GET    /admin/pool       bots and which session holds each
+//   GET    /admin/pool       bots, whether each is up, and which session holds each
 //   GET    /admin/calls/<call token>   {state, meetUrl}: where a call link stands
 //   POST   /admin/calls/<call token>   {meetUrl, minutes?}: bind the Meet the
 //          website made for it and start a bot (503 if none is free). Already
@@ -164,7 +164,7 @@ for (const spec of botSpecs) {
     env: { ...env, ELECTRON_RUN_AS_NODE: "1", VIBECONF_BASE_URL: spec.baseUrl, VIBECONF_BOT_NAME: spec.name },
     stderr: "inherit",
   }));
-  bots.push({ ...spec, port: Number(new URL(spec.baseUrl).port), client, session: null });
+  bots.push({ ...spec, port: Number(new URL(spec.baseUrl).port), client, session: null, up: false });
   console.log(`[gateway] bot ${spec.name} connected (${spec.baseUrl})`);
 }
 
@@ -175,13 +175,33 @@ async function tool(bot, name, args = {}) {
 }
 
 // The supervisor lists every bot with its callStatus; find one by port.
-async function callStatus(bot) {
+// undefined: the supervisor doesn't list the bot (or didn't answer).
+async function instanceOf(bot) {
   try {
     const r = await fetch(`${SUPERVISOR}/api/instances`, { signal: AbortSignal.timeout(3000) });
     const j = await r.json();
-    return (j.instances || []).find((i) => i.port === bot.port)?.callStatus || null;
-  } catch { return null; }
+    return (j.instances || []).find((i) => i.port === bot.port);
+  } catch { return undefined; }
 }
+async function callStatus(bot) {
+  return (await instanceOf(bot))?.callStatus || null;
+}
+
+// Bot health. The app under a bot can die with nothing in the pool noticing:
+// on 2026-12-13 an unattended OS update restarted the X display the app draws
+// on, the app crashed, and the next visitor's call waited two minutes for a bot
+// that wasn't there. A bot is up while the supervisor lists it. Checked every
+// 20 s, and again (refreshHealth) right before a call takes a bot.
+const isFree = (b) => !b.session && b.up;
+async function checkHealth(bot) {
+  const up = (await instanceOf(bot)) !== undefined;
+  if (up !== bot.up) console[up ? "log" : "warn"](`[gateway] bot ${bot.name} is ${up ? "up" : "DOWN (the supervisor doesn't list it)"}`);
+  bot.up = up;
+  return up;
+}
+const refreshHealth = () => Promise.all(bots.filter((b) => !b.session).map(checkHealth));
+await refreshHealth();
+setInterval(refreshHealth, 20_000).unref();
 async function waitForCallStatus(bot, wanted, ms, { graceMs = 8000 } = {}) {
   const start = Date.now();
   let st = null;
@@ -320,7 +340,7 @@ function findSession(token, create) {
 // Start a call: borrow a free bot and send it in. Returns the join promise, which
 // resolves to [status, text] for whoever is waiting on it.
 function startCall(s, url) {
-  const bot = bots.find((b) => !b.session);
+  const bot = bots.find(isFree);
   if (!bot) return Promise.resolve([503, "All demo bots are busy right now. Try again in a few minutes."]);
   bot.session = s;
   Object.assign(s, { bot, meetUrl: url, state: "joining", spoken: 0, shared: false });
@@ -591,6 +611,7 @@ const handlers = {
       url = String(b.url || "").trim();
       if (!MEET_URL.test(url)) return [400, 'Send {"url": "https://meet.google.com/abc-defg-hij"}. Only Google Meet links are accepted in this demo.'];
     }
+    await refreshHealth();
     return startCall(s, url);
   },
   async "GET listen"(s) {
@@ -674,7 +695,8 @@ async function admin(req, parts) {
     // lasts `hours`.
     const hours = b.hours != null ? Number(b.hours) : meetUrl ? minutes / 60 + 0.5 : 24;
     if (!(hours > 0 && hours <= 24 * 30)) return [400, { error: "hours must be over 0 and at most 720" }];
-    if (meetUrl && !bots.some((x) => !x.session)) return [503, { error: "all bots busy" }];
+    if (meetUrl) await refreshHealth();
+    if (meetUrl && !bots.some(isFree)) return [503, { error: "all bots busy" }];
     const s = makeSession({ meetUrl, minutes, hours, label: b.label || "" });
     if (meetUrl) startCall(s, meetUrl); // don't wait: the visitor's page polls status
     return [200, { token: s.token, base: sessionBase(s), connectLine: connectLine(s), prompt: renderPrompt(s), ...pub(s) }];
@@ -690,6 +712,7 @@ async function admin(req, parts) {
   }
   if (parts[1] === "calls" && parts.length === 3 && (req.method === "GET" || req.method === "POST")) {
     const b = req.method === "POST" ? await readJson(req) : {};
+    if (req.method === "POST") await refreshHealth(); // before the checks below, so nothing awaits between them and the bind
     const seen = findSession(parts[2], false);
     if (seen?.state === "ended") return [410, { error: "this call is over" }];
     if (!seen?.call) return [404, { error: "not a valid call token (or it expired)" }];
@@ -698,7 +721,7 @@ async function admin(req, parts) {
     if (!MEET_URL.test(meetUrl)) return [400, { error: "meetUrl must be a meet.google.com link" }];
     const minutes = b.minutes == null ? CALL_MINUTES : Number(b.minutes);
     if (!(minutes >= 0.1 && minutes <= 120)) return [400, { error: "minutes must be 0.1 to 120" }];
-    if (!bots.some((x) => !x.session)) return [503, { error: "all bots busy" }];
+    if (!bots.some(isFree)) return [503, { error: "all bots busy" }];
     const s = findSession(parts[2], true);
     s.meetUrl = meetUrl; s.callMs = Math.round(minutes * 60_000);
     expireAt(s, Date.now() + s.callMs + 30 * 60_000);
@@ -707,7 +730,8 @@ async function admin(req, parts) {
     return [200, { existing: false, meetUrl, ...pub(s) }];
   }
   if (key === "GET pool" && parts.length === 2) {
-    return [200, { bots: bots.map((x) => ({ name: x.name, port: x.port, session: x.session ? tokenId(x.session.token) : null })) }];
+    await refreshHealth();
+    return [200, { bots: bots.map((x) => ({ name: x.name, port: x.port, up: x.up, session: x.session ? tokenId(x.session.token) : null })) }];
   }
   return [404, { error: "unknown admin endpoint" }];
 }
@@ -780,13 +804,15 @@ async function mcpCall(s, name, args = {}) {
     const raw = String(args.url || args.room_id || "").trim();
     const url = /^[a-z]{3}-[a-z]{4}-[a-z]{3}$/.test(raw) ? `https://meet.google.com/${raw}` : raw;
     if (!s.bound && !roomOf(url)) return mcpText("Pass a Google Meet, Zoom or Microsoft Teams meeting link, e.g. https://meet.google.com/abc-defg-hij.", true);
+    if (s.state !== "joining") await refreshHealth();
     const [code, text] = s.state === "joining" ? await s.joinPromise : await startCall(s, s.bound ? s.meetUrl : url);
     return mcpText(text, code >= 400);
   }
   if (name === "start_call") {
     if (s.state === "in-call" || s.state === "joining") return mcpText("The bot is already in a call. leave_call first.", true);
     if (!s.userEmail) return mcpText("start_call needs a signed-in connector (OAuth). Use join_call with a meeting link instead.", true);
-    if (!bots.some((b) => !b.session)) return mcpText("The hosted bot is busy in another call. Try again in a few minutes.", true);
+    await refreshHealth();
+    if (!bots.some(isFree)) return mcpText("The hosted bot is busy in another call. Try again in a few minutes.", true);
     let room;
     try {
       room = await meetRequest({ action: "create", email: s.userEmail, idemKey: b64u(crypto.randomBytes(12)) });

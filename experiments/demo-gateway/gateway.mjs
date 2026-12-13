@@ -67,6 +67,7 @@
 //          -> {token, base, id, state, bot, ...}
 //   GET    /admin/sessions   list (6-character ids, never tokens)
 //   DELETE /admin/sessions/<token>   end it now
+//   DELETE /admin/calls/<t>  mark a call link used (ends a session waiting on it)
 //   GET    /admin/pool       bots, whether each is up, and which session holds each
 //   GET    /admin/calls/<call token>   {state, meetUrl}: where a call link stands
 //   POST   /admin/calls/<call token>   {meetUrl, minutes?}: bind the Meet the
@@ -772,6 +773,17 @@ async function admin(req, parts) {
     if (!s) return [404, { error: "no such session" }];
     await endSession(s, "ended by operator");
     return [200, pub(s)];
+  }
+  if (parts[1] === "calls" && parts.length === 3 && req.method === "DELETE") {
+    // The website found the link already used (its Meet is closed): end any
+    // session waiting on it, so the agent's join hears so, and refuse it from now on.
+    const call = verifyCall(parts[2]);
+    if (!call) return [404, { error: "not a valid call token (or it expired)" }];
+    const s = sessions.get(parts[2]);
+    if (s) await endSession(s, "this call link has been used");
+    else { spentCalls.set(jtiOf(parts[2]), call.exp); saveSpent(); }
+    console.log(`[gateway] session ${tokenId(parts[2])} call link marked used`);
+    return [200, { ok: true }];
   }
   if (parts[1] === "calls" && parts.length === 3 && (req.method === "GET" || req.method === "POST")) {
     const b = req.method === "POST" ? await readJson(req) : {};

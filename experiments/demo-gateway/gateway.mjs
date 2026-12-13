@@ -79,7 +79,8 @@
 //   DEMO_TOKEN                 optional standing open session, 16+ chars
 //   BOTS                       pool, "Bob=http://127.0.0.1:7870,Carl=http://127.0.0.1:7871"
 //                              (or VIBECONF_BASE_URL + VIBECONF_BOT_NAME for one bot)
-//   PUBLIC_BASE                e.g. https://3-17-181-198.sslip.io, for the URLs handed out
+//   PUBLIC_BASE                e.g. https://3-17-181-198.sslip.io: the remote MCP's URL and OAuth issuer
+//   SESSION_BASE               e.g. https://gw.openmeetings.ai: session URLs in prompts (default PUBLIC_BASE)
 //   CALL_MINUTES               default per-call cap, default 15
 //   MCP_DIR                    folder holding server.js and its node_modules
 //   MCP_SERVER                 server script, default MCP_DIR/server.js
@@ -117,6 +118,10 @@ const MCP_DIR = env.MCP_DIR || path.resolve(new URL(".", import.meta.url).pathna
 const MCP_SERVER = env.MCP_SERVER || path.join(MCP_DIR, "server.js");
 const PORT = Number(env.PORT || 8787);
 const PUBLIC_BASE = (env.PUBLIC_BASE || `http://127.0.0.1:${PORT}`).replace(/\/$/, "");
+// Where the session URLs in prompts point (the curl flow). Separate from
+// PUBLIC_BASE, which the remote MCP's OAuth issuer and resource are built on:
+// moving that breaks connectors already added with the old URL.
+const SESSION_BASE = (env.SESSION_BASE || PUBLIC_BASE).replace(/\/$/, "");
 // Tool titles and hints (#982), shared with mcp-server/server.js. deploy.sh copies
 // the file in next to this one; in the repo it's two folders up.
 const { TOOL_ANNOTATIONS } = await import(existsSync(new URL("./tool-annotations.mjs", import.meta.url))
@@ -460,7 +465,7 @@ function retire(s) {
   setTimeout(() => sessions.delete(s.token), ENDED_KEEP_MS).unref();
 }
 
-const sessionBase = (s) => `${PUBLIC_BASE}/s/${s.token}`;
+const sessionBase = (s) => `${SESSION_BASE}/s/${s.token}`;
 const connectLine = (s) => `Read ${sessionBase(s)}/prompt and follow it.`;
 function renderPrompt(s) {
   const text = PROMPT_TEMPLATE

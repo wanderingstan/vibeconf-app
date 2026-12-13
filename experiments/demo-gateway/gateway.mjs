@@ -41,7 +41,8 @@
 //   POST join   {url?}       bring the bot into the call (url only for open sessions)
 //   GET  listen              wait for speech (long poll, up to ~55 s); returns text
 //   POST say    {text, emoji?}
-//   POST board  {markdown}   replaces the whiteboard and presents it
+//   POST board  {markdown}   replaces the whiteboard and presents it; a bare
+//                            http(s) URL shows that web page instead
 //   POST chat   {text}
 //   POST leave               the bot leaves and the call is over
 //
@@ -411,7 +412,7 @@ async function endCall(s, reason, { retryable = false } = {}) {
   // retry it. A bound call with no agent yet (the website's /try) would sit
   // "on its way" forever, while the empty Meet can't even be restarted.
   const final = s.bound && !(retryable && s.agentConnected);
-  s.bot = null; s.callEndsAt = null; s.shared = false; s.agentConnected = false;
+  s.bot = null; s.callEndsAt = null; s.shared = false; s.showingPage = false; s.agentConnected = false;
   s.state = final ? "ended" : "idle";
   if (final) { s.endedReason = reason; retire(s); }
   console.log(`[gateway] session ${tokenId(s.token)} call over (${reason}), bot ${bot.name} leaving`);
@@ -467,6 +468,34 @@ async function waitForBoardRoom(code, ms = 60_000) {
   }
   return false;
 }
+
+// Board content that is nothing but one http(s) URL is shown as that web page
+// (load_url), not as markdown: "put google.com on the board" means the page.
+function pageUrl(text) {
+  const t = String(text).trim();
+  if (!/^https?:\/\/\S+$/i.test(t)) return null;
+  try { return new URL(t).href; } catch { return null; }
+}
+
+// Get the share ready for what comes next, BEFORE writing it, so the write's own
+// report ("nobody is presenting", "you're presenting something else") is about
+// the screen the room will actually see. kind: "board" (markdown) or "page"
+// (a URL load_url will show). A board after a page loads the board back.
+async function showOnShare(s, bot, kind) {
+  if (s.bot !== bot) return;
+  if (!s.shared) { const sh = await tool(bot, "start_share"); s.shared = sh.ok; }
+  else if (kind === "board" && s.showingPage) {
+    await tool(bot, "load_url", { url: `${WEBSITE_URL}/room/${roomOf(s.meetUrl)}?mode=whiteboard&surface=share` });
+  }
+  s.showingPage = kind === "page";
+}
+
+// Until the box runs an app release with the update_whiteboard fix (it read the
+// sharing flag from the wrong place, so it said this after EVERY write), drop
+// the false "nobody is presenting" sentence while we know the bot is sharing.
+// Remove once the box's app is past 0.8.71.
+const FALSE_NOBODY = / Nobody is presenting anything right now — the room CANNOT see this\. Use start_share to present the whiteboard, or send_chat instead\./;
+const boardText = (s, text) => (s.shared ? String(text).replace(FALSE_NOBODY, "") : text);
 
 async function greet(s, bot) {
   const still = () => s.bot === bot && s.state === "in-call" && !s.agentConnected;
@@ -661,12 +690,13 @@ const handlers = {
   async "POST board"(s, b) {
     if (s.state !== "in-call") return NOT_IN_CALL;
     await agentArrived(s);
-    const md = String(b.markdown ?? b.content ?? "");
-    if (!md.trim()) return [400, 'Send {"markdown": "..."}'];
+    const md = String(b.markdown ?? b.content ?? b.url ?? "");
+    if (!md.trim()) return [400, 'Send {"markdown": "..."}, or a bare https:// URL to show that page'];
     const bot = s.bot;
-    const r = await tool(bot, "update_whiteboard", { content: md });
-    if (r.ok && !s.shared && s.bot === bot) { const sh = await tool(bot, "start_share"); s.shared = sh.ok; }
-    return [r.ok ? 200 : 502, r.text];
+    const url = pageUrl(md);
+    await showOnShare(s, bot, url ? "page" : "board");
+    const r = url ? await tool(bot, "load_url", { url }) : await tool(bot, "update_whiteboard", { content: md });
+    return [r.ok ? 200 : 502, boardText(s, r.text)];
   },
   async "POST chat"(s, b) {
     if (s.state !== "in-call") return NOT_IN_CALL;
@@ -883,10 +913,13 @@ async function mcpCall(s, name, args = {}) {
   if (listens) s.listening = true;
   try {
     const bot = s.bot;
+    if (name === "update_whiteboard") await showOnShare(s, bot, "board");
+    else if (name === "load_url") await showOnShare(s, bot, "page");
+    else if (name === "start_share" || name === "share_whiteboard") s.showingPage = false;
+    else if (name === "stop_sharing") s.shared = false;
     const res = await bot.client.callTool({ name, arguments: a }, undefined, { timeout: 120_000 });
-    if (name === "update_whiteboard" && !res.isError && !s.shared && s.bot === bot) {
-      const sh = await tool(bot, "start_share"); s.shared = sh.ok;
-    }
+    if ((name === "start_share" || name === "share_whiteboard") && !res.isError) s.shared = true;
+    if (name === "update_whiteboard") res.content = (res.content || []).map((c) => (c.type === "text" ? { ...c, text: boardText(s, c.text) } : c));
     if (busy) res.content = (res.content || []).map((c) => (c.type === "text" ? { ...c, text: noteListening(c.text) } : c));
     return res;
   } finally {
@@ -905,7 +938,7 @@ const CALL_LOOP = `
 
 1. Say a one-sentence hello with \`speak\` (for example "Hi, I'm here and ready when you are."), so the people in the call know the agent is on the line. It returns what's said next.
 2. Answer what came back with \`speak\`, which again returns the next thing said. If nobody spoke, or it needs no answer, call \`wait_for_speech\` to keep listening. Only one listen runs at a time.
-3. When a turn needs real work (looking things up, a diagram with \`update_whiteboard\`, which is markdown on the bot's shared screen), first acknowledge with \`speak\` and \`listen_after: false\` ("Sure, putting that on the board now."), so it returns at once. Do the work, then \`speak\` the result briefly, which listens again.
+3. When a turn needs real work (looking things up, a diagram with \`update_whiteboard\`, which is markdown on the bot's shared screen, or a web page with \`load_url\`), first acknowledge with \`speak\` and \`listen_after: false\` ("Sure, putting that on the board now."), so it returns at once. Do the work, then \`speak\` the result briefly, which listens again.
 4. Speak the way people talk: short sentences, no markdown, lists or URLs read aloud. Put detail on the whiteboard or in chat (\`send_chat\`) instead.
 5. Keep taking turns until the user says they're done or everyone has left, then say a short goodbye and call \`leave_call\`.
 
@@ -945,7 +978,7 @@ async function handleMcp(req, res, s) {
     capabilities: { tools: {}, prompts: {} },
     instructions: "These tools drive a hosted Vibeconferencing bot in a Google Meet, Zoom or Microsoft Teams call. Ask the user for the meeting link, " +
       "call join_call with it, and say hello with speak. speak keeps listening and returns what is said next, so answer " +
-      "that with speak again (wait_for_speech when nobody spoke) until the conversation is over, and finish with leave_call. update_whiteboard shows markdown on the bot's shared screen.",
+      "that with speak again (wait_for_speech when nobody spoke) until the conversation is over, and finish with leave_call. update_whiteboard shows markdown on the bot's shared screen; load_url shows a web page there instead.",
   });
   server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: await mcpToolList() }));
   server.setRequestHandler(CallToolRequestSchema, async (r) => mcpCall(s, r.params.name, r.params.arguments || {}));

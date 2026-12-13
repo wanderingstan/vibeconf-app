@@ -1783,13 +1783,19 @@ server.tool(
       // read fresh here rather than trusting stale local state.
       let presenceNote = "";
       try {
-        const status = await getRoomStatus(roomId);
+        // The flags live under `status`, not at the top of the sync payload.
+        // Reading them off the top made this say "nobody is presenting" after
+        // every write, even mid-share (seen on the hosted demo, 2026-12-13).
+        const status = (await getRoomStatus(roomId)).status || {};
         if (!status.sharing && !status.presenterName) {
           presenceNote = ` Nobody is presenting anything right now — the room CANNOT see this. `
             + `Use start_share to present the whiteboard, or send_chat instead.`;
         } else if (status.sharing) {
           const shareUrl = status.screenShareUrl || status.whiteboardLoadedUrl || "";
-          const onBoard = !shareUrl || shareUrl === status.whiteboardUrl || shareUrl === status.roomUrl;
+          // Compare pages, not query strings: the share loads the board with
+          // surface=share, whiteboardUrl carries surface=viewer.
+          const page = (u) => { try { const x = new URL(u); return x.origin + x.pathname; } catch { return u || ""; } };
+          const onBoard = !shareUrl || [status.whiteboardUrl, status.roomUrl].some((u) => u && page(u) === page(shareUrl));
           if (!onBoard) {
             presenceNote = ` But you're currently presenting something else (${shareUrl}), not this board — `
               + `the room can't see this update until your share points back at the whiteboard.`;

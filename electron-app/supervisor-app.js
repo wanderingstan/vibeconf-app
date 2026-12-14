@@ -1391,7 +1391,7 @@ function createWindow() {
     width: SIDEBAR_W + PANEL_W,
     height: 760,
     minHeight: 520,
-    backgroundColor: '#FFF4DA', // --cream, so nothing flashes dark before the page paints
+    backgroundColor: '#F6F5F1', // --cream, so nothing flashes dark before the page paints
     title: 'Vibeconferencing',
     icon: path.join(__dirname, 'icon.png'), // Windows / Linux taskbar
     webPreferences: {
@@ -1409,7 +1409,7 @@ function createWindow() {
       nodeIntegration: false,
     },
   });
-  panelHost.setBackgroundColor('#FFF4DA');
+  panelHost.setBackgroundColor('#F6F5F1');
   // The hosted panel's own warnings and errors, in the supervisor's log: the
   // first place a relay gap (a call that did not cross) shows up.
   panelHost.webContents.on('console-message', (e) => {

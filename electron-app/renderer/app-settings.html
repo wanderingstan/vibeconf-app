@@ -9,10 +9,10 @@
        plum ink, mono eyebrows with a pink ✦, one pink primary per window.
        Native inputs keep their shape; only colour, border and type change. */
     :root {
-      --cream: #FFF4DA; --paper: #FFFDF7; --paper-lo: #FFE7B3;
-      --ink: #4A3140; --ink-soft: #6B5566; --ink-faint: #9A8798;
-      --pink: #E62776; --pink-deep: #B31199; --magenta: #9F0BA4; --line: #F1D9A4;
-      --shadow: -1px 2px 6px rgba(74, 49, 64, 0.20);
+      --cream: #F6F5F1; --paper: #FFFFFF; --paper-lo: #E2F7F7;
+      --ink: #111114; --ink-soft: #5D5D66; --ink-faint: #8A8A93;
+      --pink: #3ECFCF; --pink-hover: #2EBDBD; --pink-deep: #C2412D; --magenta: #111114; --line: #E4E2DB;
+      --shadow: -1px 2px 6px rgba(17, 17, 20, 0.20);
     }
     body { font-family: 'Inter', system-ui, -apple-system, sans-serif; background: var(--cream); color: var(--ink); margin: 0; font-size: 13px; }
     .as-header { padding: 14px 16px 12px; background: var(--paper); border-bottom: 1px solid var(--line); }
@@ -21,7 +21,7 @@
     .as-header .sub strong { color: var(--ink); }
     .as-section { padding: 14px 16px 16px; border-bottom: 1px solid var(--line); }
     /* Section headers are mono eyebrows — the strongest brand tell at app scale. */
-    .as-section h2 { font-family: 'JetBrains Mono', ui-monospace, Menlo, monospace; font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: .18em; color: var(--magenta); margin: 0 0 10px; }
+    .as-section h2 { font-family: 'JetBrains Mono', ui-monospace, Menlo, monospace; font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: .18em; color: var(--ink-soft); margin: 0 0 10px; }
     .as-section h2::before { content: "✦ "; color: var(--pink); }
     label { display: block; font-size: 12px; font-weight: 500; color: var(--ink); margin: 8px 0 4px; }
     input[type=text], input[type=password], select {
@@ -34,13 +34,13 @@
     .row-check { display: flex; align-items: center; gap: 8px; margin-top: 8px; }
     .row-check label { margin: 0; }
     .ext-link, a { color: var(--magenta); text-decoration: underline; text-underline-offset: 2px; text-decoration-thickness: 1.5px; }
-    .ext-link:hover, a:hover { color: var(--pink-deep); }
+    .ext-link:hover, a:hover { color: var(--ink-soft); }
     /* Buttons: Inter 600, pill, 1.5px ink border. Primary = pink fill, the one per
        window; secondary = paper. The inline styles that used to live on each
        button are gone — these classes replace them. */
     button { font-family: 'Inter', system-ui, -apple-system, sans-serif; font-weight: 600; font-size: 12.5px; border-radius: 999px; padding: 8px 16px; border: 1.5px solid var(--ink); cursor: pointer; }
-    button.primary { background: var(--pink); color: var(--cream); box-shadow: var(--shadow); }
-    button.primary:hover { background: var(--pink-deep); }
+    button.primary { background: var(--pink); color: var(--ink); box-shadow: var(--shadow); }
+    button.primary:hover { background: var(--pink-hover); }
     button.secondary { background: var(--paper); color: var(--ink); }
     button.secondary:hover { background: var(--paper-lo); }
     /* State is a glyph + a word, in ink — the palette has no green. */

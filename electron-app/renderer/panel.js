@@ -1883,7 +1883,7 @@ function closeProfileMenu() {
 function inlinePrompt({ title, placeholder = '', initial = '', okLabel = 'OK' }) {
   return new Promise((resolve) => {
     const overlay = document.createElement('div');
-    overlay.style.cssText = 'position:fixed;inset:0;z-index:200;background:rgba(74,49,64,0.45);display:flex;align-items:center;justify-content:center';
+    overlay.style.cssText = 'position:fixed;inset:0;z-index:200;background:rgba(17,17,20,0.45);display:flex;align-items:center;justify-content:center';
     const box = document.createElement('div');
     box.style.cssText = 'background:var(--paper);border:1.5px solid var(--ink);border-radius:10px;padding:16px;width:min(360px,86vw);box-shadow:var(--shadow)';
     const t = document.createElement('div');
@@ -1924,7 +1924,7 @@ function inlinePrompt({ title, placeholder = '', initial = '', okLabel = 'OK' })
 function basicAuthPrompt({ host = '', realm = '' }) {
   return new Promise((resolve) => {
     const overlay = document.createElement('div');
-    overlay.style.cssText = 'position:fixed;inset:0;z-index:200;background:rgba(74,49,64,0.45);display:flex;align-items:center;justify-content:center';
+    overlay.style.cssText = 'position:fixed;inset:0;z-index:200;background:rgba(17,17,20,0.45);display:flex;align-items:center;justify-content:center';
     const box = document.createElement('div');
     box.style.cssText = 'background:var(--paper);border:1.5px solid var(--ink);border-radius:10px;padding:16px;width:min(360px,86vw);box-shadow:var(--shadow)';
     const t = document.createElement('div');

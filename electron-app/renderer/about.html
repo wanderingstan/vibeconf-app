@@ -5,14 +5,14 @@
   <title>About Vibeconferencing</title>
   <link rel="stylesheet" href="fonts.css" />
   <style>
-    /* The site's system (decided 2026-09-06): cream ground, plum ink, Bricolage
+    /* The site's system (decided 2026-09-06): warm paper ground, ink, Bricolage
        Grotesque for the name, mono for the small facts. Layer 1 only, see docs/STYLE-GUIDE.md.
        Same tokens as panel.css. */
     body {
       margin: 0;
       padding: 28px 24px 22px;
-      background: #FFF4DA;
-      color: #4A3140;
+      background: #F6F5F1;
+      color: #111114;
       font-family: 'Inter', system-ui, -apple-system, sans-serif;
       text-align: center;
       -webkit-user-select: none;
@@ -27,34 +27,34 @@
       width: 96px; height: 96px;
       margin: 0 auto 14px;
       display: block;
-      filter: drop-shadow(-1px 2px 4px rgba(74, 49, 64, 0.22));
+      filter: drop-shadow(-1px 2px 4px rgba(17, 17, 20, 0.22));
     }
     h1 { font-family: 'Bricolage Grotesque', 'Inter', system-ui, sans-serif; font-size: 17px; font-weight: 700; margin: 0 0 4px; letter-spacing: -0.01em; }
     .version, .runtime, .copyright, .unknown {
       font-family: 'JetBrains Mono', ui-monospace, Menlo, monospace;
       letter-spacing: 0.06em;
     }
-    .version { font-size: 11px; color: #6B5566; margin: 0 0 2px; text-transform: uppercase; letter-spacing: 0.12em; }
+    .version { font-size: 11px; color: #5D5D66; margin: 0 0 2px; text-transform: uppercase; letter-spacing: 0.12em; }
     /* The product line. Filled from package.json's description at runtime — see
        about.js — so this file holds no copy of the wording to drift out of sync. */
-    .tagline { font-size: 13px; color: #6B5566; margin: 12px 0 0; line-height: 1.45; }
+    .tagline { font-size: 13px; color: #5D5D66; margin: 12px 0 0; line-height: 1.45; }
     /* Runtime versions: support detail, so present but visually subordinate. */
     .runtime {
       margin-top: 16px; padding-top: 14px;
-      border-top: 1px solid #F1D9A4;
-      font-size: 10.5px; color: #6B5566; line-height: 1.6;
+      border-top: 1px solid #E4E2DB;
+      font-size: 10.5px; color: #5D5D66; line-height: 1.6;
       font-variant-numeric: tabular-nums;
     }
     .links { margin-top: 14px; font-size: 13px; }
     a {
-      color: #9F0BA4; text-decoration: underline; text-underline-offset: 3px; text-decoration-thickness: 1.5px;
+      color: #111114; text-decoration: underline; text-underline-offset: 3px; text-decoration-thickness: 1.5px;
       -webkit-app-region: no-drag;   /* a draggable link cannot be clicked */
     }
-    a:hover { color: #B31199; }
-    .copyright { margin-top: 12px; font-size: 10.5px; color: #6B5566; }
+    a:hover { color: #5D5D66; }
+    .copyright { margin-top: 12px; font-size: 10.5px; color: #5D5D66; }
     /* Shown instead of the version when the lookup fails, so the box degrades
        to "we don't know" rather than to a blank space. */
-    .unknown { color: #9A8798; font-style: italic; }
+    .unknown { color: #8A8A93; font-style: italic; }
   </style>
 </head>
 <body>

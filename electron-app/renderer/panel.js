@@ -3067,8 +3067,27 @@ function unlockCalendarIdentity() {
 const meetAccountEmail = document.getElementById('meetAccountEmail');
 // Show WHICH Google account the bot is actually signed in as — surfaces the gap
 // that hid #250 (mode said "account" while the bot was silently logged out).
+// #963: the account's needs-attention state from main (meet-account-health.js).
+// It wins over both modes: a bound account whose session went away reads as a
+// guest by cookies alone, which is exactly how #250 hid.
+let meetAccountHealth = null;
+const MEET_PROBLEM_TEXT = {
+  expired: 'Google session expired',
+  'identity-check': 'Google wants the bot to confirm its identity',
+  'signed-out': 'Signed out of Google',
+};
 function refreshAccountEmail(mode) {
   if (!meetAccountEmail) return;
+  if (meetAccountHealth) {
+    const what = MEET_PROBLEM_TEXT[meetAccountHealth.reason] || MEET_PROBLEM_TEXT['signed-out'];
+    meetAccountEmail.textContent = '⚠ ' + what
+      + (meetAccountHealth.email ? ' (' + meetAccountHealth.email + ')' : '')
+      + '. Sign in again so the bot can be let into its meetings.';
+    meetAccountEmail.className = 'conn-status bad';
+    if (meetSignInBtn) meetSignInBtn.style.display = '';
+    unlockCalendarIdentity();
+    return;
+  }
   if (mode !== 'account') {
     meetAccountEmail.textContent = '✓ Joins as a guest';
     meetAccountEmail.className = 'conn-status ok';
@@ -3371,6 +3390,14 @@ setInterval(() => {
 // (The "⚡ Fast model" health line + its 7s reachability poll lived here. The
 // panel no longer surfaces it — the on-device model still backs triage /
 // engagement in main.js, it just isn't something the user acts on.)
+
+// #963: main re-checks the Google account while idle and pushes changes.
+function applyMeetAccountHealth(problem) {
+  meetAccountHealth = problem || null;
+  refreshAccountEmail(lastMeetMode);
+}
+api.invoke('meet-account-health').then(applyMeetAccountHealth).catch(() => {});
+api.on('meet-account-health', applyMeetAccountHealth);
 
 // Initial state on panel load.
 api.invoke('get-meet-mode').then((info) => {

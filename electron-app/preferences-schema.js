@@ -218,6 +218,17 @@ const PREFERENCES = {
       'vibeconferencing.com with Calendar access connected. See ' +
       'startCalendarPolling in main.js.',
   },
+  ownerAlertEmails: {
+    type: 'boolean',
+    default: true,
+    label: 'Email me when this bot needs me',
+    description:
+      'When the bot needs its owner (an account signed out, its agent signed out, '
+      + 'a call it had to leave), also email the address you signed in to the '
+      + 'website with, so you hear about it away from this machine (#965). At most '
+      + 'one email per bot and kind of problem every 6 hours. Needs the app signed '
+      + 'in to the website; the desktop notification shows either way.',
+  },
   sessionPerCalendarInvitees: {
     type: 'boolean',
     default: false,

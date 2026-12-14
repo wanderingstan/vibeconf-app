@@ -2267,6 +2267,13 @@ async function autoJoin(botName) {
     // detection, so keep generous slack. (A genuine denial hits handleDenialPage
     // above and fails fast regardless of this grace.)
     const LIMBO_GRACE_SECONDS = 35;
+    // #554: knocking on a meeting with nobody left to admit us. Meet itself
+    // evicts after ~10.5 minutes; that held a bot (a profile, a port, a slice of
+    // a shared box) for 4.5 minutes after the meeting had collapsed. The text is
+    // unambiguous, but held for a minute anyway so a host who steps out and
+    // straight back in does not lose their bot.
+    const NO_HOST_BAIL_SECONDS = 60;
+    let noHostSeconds = 0;
     let logEvery = 30;
     while (!admitted) {
       await delay(1000);
@@ -2307,6 +2314,19 @@ async function autoJoin(botName) {
       // rather than burning the 15s limbo grace. Shared with the join-click
       // loop above via handleDenialPage (#263).
       if (await handleDenialPage(bodyText, 'admission')) return;
+
+      const noHost = (MEET.join.noHostTexts || []).some((t) => bodyLower.includes(t));
+      if (noHost && !inCallToolbar) {
+        noHostSeconds++;
+        if (noHostSeconds >= NO_HOST_BAIL_SECONDS) {
+          sendStatus("Error: couldn't enter call (nobody left to admit the bot)");
+          console.warn('[electron-meet] Gave up knocking: Meet says nobody can admit us (',
+            noHostSeconds, 's), after', waitedSeconds, 's in the lobby');
+          return;
+        }
+      } else {
+        noHostSeconds = 0;
+      }
 
       // #330: the waiting room can expose a "Leave call"-labelled control (and no
       // join UI), so `inCallUI && !hasJoinUI` alone once declared admission on the
@@ -4215,6 +4235,9 @@ class GoogleMeetProvider extends CallProvider {
     // on counting and reports a ghost call ~12s later — landing in the middle of a
     // rename's rejoin and kicking the bot straight back out.
     markDeliberateLeave();
+    // #730: a dialog over the toolbar can swallow the click and leave the bot
+    // sitting in the call. Clear what we know how to clear first.
+    try { dismissBlockingModals(); } catch { /* best effort */ }
     const clicked = this._clickLeave();
     console.log('[electron-meet] leave → Leave-call button ' + (clicked ? 'clicked' : 'NOT found'));
     return clicked;

@@ -1466,6 +1466,64 @@ function stopRealtimeVoice(why) {
   try { sendExtMsg({ action: 'stop-realtime' }); } catch { /* view already gone */ }
 }
 
+// #555: "A user should always be able to hang up." In the phases before the
+// bot is in the call (navigating, joining, waiting to be admitted) a leave is
+// the wrong tool: it clicked a Meet button that may not exist, then entered
+// after-call work, which with afterCallWorkSeconds at 1800 left a stuck join
+// looking untouched for half an hour. A call that never started has nothing to
+// write up. So an abort ends it straight away, and shares nothing with the
+// view that is usually what broke: the leave click is best effort and guarded,
+// and finishCall needs no view.
+const PRE_CALL_PHASES = new Set(['navigating', 'joining', 'waiting-to-be-admitted']);
+function abortCall(source) {
+  const st = localServer && localServer.callStatus;
+  if (!st || st === 'idle' || st === 'call-complete') return false;
+  if (!PRE_CALL_PHASES.has(st)) { requestCleanLeave(source); return true; }
+  console.log('[electron] Abort (' + source + ') while ' + st + ': ending the join, no after-call work');
+  shareIntended = false;
+  shareGeneration++;
+  try {
+    if (meetView && !meetView.webContents.isDestroyed()) meetView.webContents.send('trigger-leave-call');
+  } catch { /* the view is the usual suspect; nothing below needs it */ }
+  // The agent's wait_for_speech ends with a terminal answer rather than polling
+  // a room that is going away.
+  try { localServer.abortCallWaiters('aborted before the bot got in (' + source + ')'); } catch { /* best effort */ }
+  finishCall();
+  return true;
+}
+
+// #730: the leave click is a hope, not a confirmation. Watch for the bot to be
+// gone from the Meet; if it is not, dismiss whatever dialog swallowed the click
+// and click again; if it is STILL there, take the view off the Meet, which
+// drops participation unconditionally. Only Meet is checked: the probe reads
+// Meet's own toolbar. Resolves once the bot is out or every lever is pulled.
+async function confirmLeftMeet(reason) {
+  const { stillInCallProbe, isMeetCallUrl, waitUntilLeft } = require('./leave-verify.js');
+  const view = () => (meetView && !meetView.webContents.isDestroyed()) ? meetView : null;
+  if (!view() || !isMeetCallUrl(view().webContents.getURL())) return;
+  const probe = () => {
+    const v = view();
+    if (!v || !isMeetCallUrl(v.webContents.getURL())) return Promise.resolve(false);
+    return v.webContents.executeJavaScript(stillInCallProbe(), true);
+  };
+  let outcome = await waitUntilLeft({ probe, timeoutMs: 4000 });
+  if (outcome === 'left') return;
+  if (outcome === 'stayed') {
+    console.warn('[electron] #730: still in the Meet after Leave (' + reason + '): clicking again (leave() clears known dialogs first)');
+    try { view() && view().webContents.send('trigger-leave-call'); } catch { /* best effort */ }
+    outcome = await waitUntilLeft({ probe, timeoutMs: 3000 });
+    if (outcome === 'left') { console.log('[electron] #730: left on the second click'); return; }
+  }
+  // Still there, or the page can't say. Navigating the view away ends the
+  // participation for certain; the call's room, transcript and tools live in
+  // the local server, so after-call work does not need the Meet page.
+  console.warn('[electron] #730: could not confirm the bot left the Meet (' + outcome + '); taking the view off the call');
+  try { loadIdlePage('leave not confirmed (#730)'); } catch (err) {
+    console.error('[electron] #730: could not navigate the view away:', err.message);
+    try { broadcastError("The bot may still be in the Meet: leaving didn't take. Close its window or quit the app to drop it."); } catch { /* no window */ }
+  }
+}
+
 function requestCleanLeave(reason) {
   // #209: finalize any call audio(+video) recording before teardown. Async
   // now (video stop + merge are real work) — fire-and-forget, teardown must
@@ -1492,14 +1550,19 @@ function requestCleanLeave(reason) {
     if (meetView && !meetView.webContents.isDestroyed()) {
       meetView.webContents.send('trigger-leave-call');
     }
-    // Let the click register with Google's servers, then END THE BOT'S
-    // PARTICIPATION — which is not the same as tearing the app down.
+    // Let the click register with Google's servers, then CHECK it did (#730),
+    // then END THE BOT'S PARTICIPATION, which is not the same as tearing the
+    // app down.
     //
     // If after-call work is enabled, the bot enters that phase here and the
     // teardown waits for it: the room, the transcript and every tool stay live
     // while the agent wraps up. Otherwise this is the old behaviour, teardown
     // immediately. See call-phase.js.
-    setTimeout(() => beginAfterCallWorkOrTeardown(reason), LEAVE_CLICK_SETTLE_MS);
+    setTimeout(() => {
+      confirmLeftMeet(reason)
+        .catch((err) => console.warn('[electron] leave check failed:', err.message))
+        .finally(() => beginAfterCallWorkOrTeardown(reason));
+    }, LEAVE_CLICK_SETTLE_MS);
   };
 
   const checkAndLeave = () => {
@@ -12522,7 +12585,9 @@ function createMainWindow() {
           enabled: !!localServer && localServer.callStatus !== 'idle',
           click: () => {
             if (!localServer || localServer.callStatus === 'idle') return;
-            try { requestCleanLeave('menu'); } catch (err) { console.warn('[electron] Hang Up from menu failed:', err.message); }
+            // #555: abortCall leaves a live call the usual way, and ends a join
+            // that never got in without after-call work or the Meet view.
+            try { abortCall('menu'); } catch (err) { console.warn('[electron] Hang Up from menu failed:', err.message); }
           },
         },
       ],
@@ -14493,6 +14558,8 @@ function setupIPC() {
   // teardown — the bug where the panel showed "left" while the bot's view
   // stayed in the live Meet.
   ipcMain.on('leave-call-requested', () => requestCleanLeave('leave-call'));
+  // #555: the panel's Cancel, shown while a join is in progress.
+  ipcMain.on('abort-call', () => abortCall('panel cancel'));
 
   ipcMain.on('get-meet-status', (event) => {
     if (meetView && !meetView.webContents.isDestroyed()) {

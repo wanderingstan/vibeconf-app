@@ -202,6 +202,11 @@ function findCloseAffordance(dlg, isClose = (label) => MEET.modals.closeTexts.in
 }
 
 const KNOWN_MODAL_HEADINGS = MEET.modals.knownHeadings; // for clearer logging only — NOT a gate
+// Set when the bot clicks "Continue as guest". Meet pops that dialog up when a
+// signed-out visitor interacts with the name field, which can be mid-typing: it
+// takes focus, and Meet keeps only the characters it saw by then (a bot joined
+// as "Gue", 2026-12-12). The join loop retypes the name before clicking Join.
+let _guestDialogClicked = false;
 // Signed-out pre-join: "sign in ... or continue as a guest". A bot that isn't
 // signed in can only continue as a guest, so pick that. Signed-in bots never
 // see this dialog, so it can't downgrade an account join. Called from the modal
@@ -217,6 +222,7 @@ function clickContinueAsGuest() {
     (b.textContent || '').trim().toLowerCase().startsWith(want));
   if (!btn) return false;
   btn.click();
+  _guestDialogClicked = true;
   console.log('[electron-meet] Clicked "Continue as guest" on the sign-in-or-guest dialog');
   return true;
 }
@@ -2187,6 +2193,19 @@ async function autoJoin(botName) {
         findByJoinAriaLabel();
 
       if (joinBtn) {
+        // The guest dialog may have cut the name short (see _guestDialogClicked).
+        // The input can still show the whole name while Meet kept a prefix, so
+        // retype it rather than trust .value.
+        if (_guestDialogClicked) {
+          _guestDialogClicked = false;
+          const again = MEET.join.nameInputs.map((sel) => document.querySelector(sel)).find(Boolean) || null;
+          if (again && botName) {
+            await typeIntoInput(again, botName);
+            await delay(500);
+            console.log('[electron-meet] Retyped persona name after the guest dialog:', inputText(again));
+            continue; // look for the join button again: the retype can re-render it
+          }
+        }
         const btnText = joinBtn.textContent.trim();
         console.log('[electron-meet] Clicking join:', btnText.slice(0, 30));
         joinBtn.click();

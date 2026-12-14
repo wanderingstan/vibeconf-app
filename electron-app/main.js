@@ -15454,6 +15454,10 @@ function setupIPC() {
     console.log('[electron] Captions ready — flushing pending bot speech');
     localServer._flushPendingBotSpeech();
     applyCaptionLanguagePref();
+    // Captions are on now, not only once the first caption text arrives (which
+    // waits for someone to speak). Callers that wait on status.captionsOn,
+    // like the hosted gateway's join, would otherwise hold until then.
+    localServer.setCaptionsOn(true);
   });
 
   // #360: the renderer reports how far playback got when a stop-tts hit. Pair

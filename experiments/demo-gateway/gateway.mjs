@@ -273,6 +273,16 @@ function watchAlone(s, bot) {
   s.timers.push(timer);
 }
 
+// The join's own reply if it finishes by `until`, else a plain "still joining"
+// that tells the agent to ask again (never an empty reply or a timeout).
+async function joinWithin(s, until, p = s.joinPromise) {
+  if (!p) return [500, statusText(s)];
+  const late = Symbol();
+  const r = await Promise.race([p, sleep(Math.max(1000, until - Date.now())).then(() => late)]);
+  if (r !== late) return r;
+  return [200, `${s.bot?.name || "The bot"} is still getting into the call (Meet can take a minute or two). ${cmd(s, "join")} again: it waits until it's in.`];
+}
+
 async function untilNotJoining(s) {
   while (s.state === "joining") await sleep(250);
 }
@@ -391,8 +401,22 @@ function startCall(s, url) {
     // Wait until the bot is really in the call, so the agent's next step (the
     // hello) lands. Agents tend to skip straight to listen otherwise.
     // Two minutes: Meet sometimes fails the first attempt and the app retries.
-    const st = await waitForCallStatus(bot, ["in-call"], 120_000);
+    let st = await waitForCallStatus(bot, ["in-call"], JOIN_STUCK_MS);
     if (s.bot !== bot) return [410, "The call ended while the bot was joining."];
+    if (st !== "in-call") {
+      // Stuck (2026-12-13: two minutes at "navigating"): start the join over
+      // once ourselves, which got it in within 20 s, instead of handing the
+      // agent an error to retry.
+      console.log(`[gateway] session ${tokenId(s.token)} join stuck (${st || "unknown"}), retrying`);
+      await tool(bot, "leave_call").catch(() => {});
+      for (const end = Date.now() + 20_000; Date.now() < end; await sleep(1000)) {
+        if (!["in-call", "joining", "in-lobby", "navigating"].includes(await callStatus(bot))) break;
+      }
+      if (s.bot !== bot) return [410, "The call ended while the bot was joining."];
+      const r2 = await tool(bot, "join_call", { room_id: url });
+      st = r2.ok ? await waitForCallStatus(bot, ["in-call"], JOIN_STUCK_MS) : st;
+      if (s.bot !== bot) return [410, "The call ended while the bot was joining."];
+    }
     if (st !== "in-call") {
       await endCall(s, `join stuck (${st || "unknown"})`, { retryable: true });
       return [504, `The bot couldn't get into the call (status: ${st || "unknown"}). Try ${cmd(s, "join")} again in a minute.`];
@@ -690,25 +714,28 @@ const handlers = {
   async "GET prompt"(s) { return [200, renderPrompt(s)]; },
   async "POST join"(s, b) {
     await agentArrived(s);
+    // One budget for the whole request: agents' tools time out (Claude Code's
+    // shell at 2 minutes), and a cut-off request reads as an empty reply.
+    const until = Date.now() + JOIN_WAIT_MS;
     // No early hand-back of the link: an agent that ended its turn to show it
     // wasn't there when its user arrived (2026-12-13). The /try page shows the
     // same link, so the agent just waits here.
     if (s.state === "waiting") {
       // A call link nobody has opened yet. Wait like listen does, then hand the
       // turn back: agents' tools time out (Claude Code's shell at 2 minutes).
-      for (const end = Date.now() + JOIN_WAIT_MS; s.state === "waiting" && Date.now() < end;) await sleep(500);
+      while (s.state === "waiting" && Date.now() < until) await sleep(500);
       if (s.state === "waiting") return [200, `Still waiting for your user to open ${s.call.link}. Call POST join again (remind them of the link in one line if it's been a while).`];
       if (s.state === "ended") return [410, statusText(s)];
     }
     if (s.state === "in-call") return [200, "You're in the call now. Say a short hello (POST say): it keeps listening and returns what people say next, so answer that the same way." + ABOUT];
-    if (s.state === "joining") return s.joinPromise;
+    if (s.state === "joining") return joinWithin(s, until);
     let url = s.meetUrl;
     if (!s.bound) {
       url = String(b.url || "").trim();
       if (!MEET_URL.test(url)) return [400, 'Send {"url": "https://meet.google.com/abc-defg-hij"}. Only Google Meet links are accepted in this demo.'];
     }
     await refreshHealth();
-    return startCall(s, url);
+    return joinWithin(s, until, startCall(s, url));
   },
   async "GET listen"(s) {
     await agentArrived(s);
@@ -767,8 +794,9 @@ const handlers = {
     return [200, bound ? "Left the call. This session is over: thanks for trying it!" : "Left the call."];
   },
 };
-const JOIN_WAIT_MS = 50_000;
-const LIMITS = { status: 30, prompt: 10, join: 3, listen: 30, say: 20, board: 10, chat: 10, leave: 3 };
+const JOIN_WAIT_MS = Number(env.JOIN_WAIT_MS || 50_000);
+const JOIN_STUCK_MS = Number(env.JOIN_STUCK_MS || 120_000); // in the call by then, or the join starts over (once)
+const LIMITS = { status: 30, prompt: 10, join: 6, listen: 30, say: 20, board: 10, chat: 10, leave: 3 };
 
 // --- operator endpoints -----------------------------------------------------
 const pub = (s) => ({
@@ -918,7 +946,8 @@ async function mcpCall(s, name, args = {}) {
     const url = /^[a-z]{3}-[a-z]{4}-[a-z]{3}$/.test(raw) ? `https://meet.google.com/${raw}` : raw;
     if (!s.bound && !roomOf(url)) return mcpText("Pass a Google Meet, Zoom or Microsoft Teams meeting link, e.g. https://meet.google.com/abc-defg-hij.", true);
     if (s.state !== "joining") await refreshHealth();
-    const [code, text] = s.state === "joining" ? await s.joinPromise : await startCall(s, s.bound ? s.meetUrl : url);
+    const until = Date.now() + JOIN_WAIT_MS;
+    const [code, text] = await joinWithin(s, until, s.state === "joining" ? s.joinPromise : startCall(s, s.bound ? s.meetUrl : url));
     return mcpText(text, code >= 400);
   }
   if (name === "start_call") {

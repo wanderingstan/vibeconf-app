@@ -3763,9 +3763,13 @@ const AGENT_LIVENESS_POLL_MS = 5_000;
 function pollAgentLiveness() {
   let absent = false;
   try { absent = localServer.agentAbsentInCall(); } catch { return; }
-  if (absent === _agentAbsent) return;
+  let reason = null;
+  try { reason = absent ? localServer.agentAbsenceReason() : null; } catch { reason = null; }
+  // A change of REASON counts too (#955): quiet → blocked when the permission
+  // hook lands is exactly the moment the notice should change.
+  if (absent === _agentAbsent && reason === _agentAbsentReason) return;
   _agentAbsent = absent;
-  try { _agentAbsentReason = absent ? localServer.agentAbsenceReason() : null; } catch { _agentAbsentReason = null; }
+  _agentAbsentReason = reason;
   if (meetView && !meetView.webContents.isDestroyed()) {
     meetView.webContents.send('extension-message', {
       action: 'set-agent-absent',
@@ -3775,7 +3779,7 @@ function pollAgentLiveness() {
     });
   }
   console.warn('[electron]', absent
-    ? '\u{1FAE5} no agent driving — avatar shows nobody home'
+    ? '\u{1FAE5} no agent driving — avatar shows nobody home (' + reason + ')'
     : '\u{1FAE5} agent back — avatar restored');
 
   // Raise it as a real app error on the way OUT. broadcastError already does
@@ -3803,11 +3807,15 @@ function pollAgentLiveness() {
   // process is gone; a quiet stretch might just as easily be an agent sitting
   // on a permission prompt, and telling someone to restart a session that is
   // alive and waiting for them would be actively unhelpful.
-  const reason = _agentAbsentReason || 'quiet';
-  const message = reason === 'dropped'
+  const why = _agentAbsentReason || 'quiet';
+  const blockedOn = (() => { try { return localServer.agentNotification && localServer.agentNotification.tool; } catch { return null; } })();
+  const message = why === 'blocked'
+    ? `${resolvedBotName() || 'The bot'} is waiting for you to approve a tool`
+      + (blockedOn ? ` (${blockedOn})` : '') + '. Approve or deny it in its terminal; until then it cannot answer in the call.'
+    : why === 'dropped'
     ? "The agent driving this bot disconnected. Its terminal has exited or lost "
       + 'its connection, so nothing is answering in the call. Restart the session to reconnect it.'
-    : reason === 'never'
+    : why === 'never'
       ? "No agent ever attached to this bot. It's in the call but nothing is driving it. "
         + 'Check the terminal: the session may have failed to start, or be waiting on a Claude login.'
       : "This bot has gone quiet: no agent activity for a while, so it may not answer. "

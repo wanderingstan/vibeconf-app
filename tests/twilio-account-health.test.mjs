@@ -53,7 +53,7 @@ test('the panel says the same as the module, with no em-dash after the warning s
     const t = twilioProblemText(reason, '+15551234567');
     assert.ok(panel.includes(t.replace('+15551234567', '${account.label}')), reason);
     assert.match(t, /Connect again/);
-    assert.doesNotMatch(t, /—/);
+    assert.doesNotMatch(t, /\u2014/);
   }
 });
 

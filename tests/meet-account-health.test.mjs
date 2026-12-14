@@ -68,7 +68,7 @@ test('the text names the fix and has no em-dashes', () => {
     const t = problemText(r, bound);
     assert.match(t, /Sign in again/);
     assert.match(t, /scripty@buildfirst\.ai/);
-    assert.doesNotMatch(t, /—/);
+    assert.doesNotMatch(t, /\u2014/);
   }
 });
 

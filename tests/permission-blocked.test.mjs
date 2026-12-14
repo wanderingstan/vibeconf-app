@@ -79,8 +79,19 @@ test('wiring: hook installed and forwarded, notice and face differ', () => {
   assert.match(main, /why === 'blocked'/);
   assert.match(main, /is waiting for you to approve a tool/);
   assert.match(main, /absent === _agentAbsent && reason === _agentAbsentReason/, 'a reason change re-raises');
-  assert.match(avatar, /agentAbsentReason === 'blocked' \? '\\u\{1F64B\}'/);
+  assert.match(avatar, /agentAbsentReason === 'blocked' \? '\\u\{1F645\}'/);
   // The wait_for_speech handler clears it.
   const ls = readFileSync(new URL('../electron-app/local-server.js', import.meta.url), 'utf8');
   assert.match(ls, /this\.lastWaitForSpeechAt = Date\.now\(\);\n      \/\/ Listening again[^\n]*\n      if \(this\.agentNotification\) this\.agentNotification = null;/);
+});
+
+test('blocked: the call hears it in chat, once, and hears when it is over', () => {
+  const main = readFileSync(new URL('../electron-app/main.js', import.meta.url), 'utf8');
+  assert.match(main, /postBlockedChat\(absent && reason === 'blocked'\);/);
+  const fn = main.slice(main.indexOf('function postBlockedChat('), main.indexOf('function postBlockedChat(') + 900);
+  assert.match(fn, /if \(blocked === _blockedChatPosted\) return;/, 'once per transition');
+  assert.match(fn, /callStatus === 'in-call'/, 'only into a live call');
+  assert.match(fn, /callClient\.sendChat\(text/);
+  assert.match(main, /function finishCall\(\) \{\n  _blockedChatPosted = false;/, 'reset per call');
+  assert.doesNotMatch(main.match(/const BLOCKED_CHAT_TEXT = .*/)[0], /—/, 'no em-dashes');
 });

@@ -337,9 +337,10 @@
       // the one worth showing. 🫥 is already this UI's "nobody home" (it is what
       // callStatus shows out of a call), so it reads without a legend.
       // #955: blocked on a permission prompt is a different fault with a
-      // different fix (someone approves a tool), so a different face: 🙋.
+      // different fix (someone approves a tool), so a different face: 🙅,
+      // "can't right now". Not 🙋: that is this UI's "wants to speak".
       const agentAbsentEmoji = this.agentAbsent
-        ? (this.agentAbsentReason === 'blocked' ? '\u{1F64B}' : '\u{1FAE5}') // 🙋 / 🫥
+        ? (this.agentAbsentReason === 'blocked' ? '\u{1F645}' : '\u{1FAE5}') // 🙅 / 🫥
         : null;
       const deafEmoji = this.deaf ? '\u{1F649}' : null; // 🙉
       // #424: impaired ranks just under deaf — deaf is a KNOWN cause (captions

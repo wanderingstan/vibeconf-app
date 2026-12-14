@@ -144,8 +144,8 @@ test('losing the agent raises a real app error, not just a face', () => {
 
 test('the avatar shows 🫥, ranked above deaf', () => {
   assert.match(inject, /case 'set-agent-absent':/);
-  // 🫥, or 🙋 when it is blocked on a permission prompt (#955).
-  assert.match(inject, /agentAbsentEmoji = this\.agentAbsent\n\s+\? \(this\.agentAbsentReason === 'blocked' \? '\\u\{1F64B\}' : '\\u\{1FAE5\}'\)/);
+  // 🫥, or 🙅 when it is blocked on a permission prompt (#955).
+  assert.match(inject, /agentAbsentEmoji = this\.agentAbsent\n\s+\? \(this\.agentAbsentReason === 'blocked' \? '\\u\{1F645\}' : '\\u\{1FAE5\}'\)/);
   // "Can't hear you" presumes someone is home to hear. If nothing is driving,
   // that is the more basic truth.
   const chain = inject.slice(inject.indexOf('const emoji =\n        notOnLine'));

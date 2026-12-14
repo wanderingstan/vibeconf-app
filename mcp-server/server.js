@@ -1795,7 +1795,7 @@ server.tool(
           // Compare pages, not query strings: the share loads the board with
           // surface=share, whiteboardUrl carries surface=viewer.
           const page = (u) => { try { const x = new URL(u); return x.origin + x.pathname; } catch { return u || ""; } };
-          const onBoard = !shareUrl || [status.whiteboardUrl, status.roomUrl].some((u) => u && page(u) === page(shareUrl));
+          const onBoard = !shareUrl || [status.whiteboardUrl, status.roomUrl, status.localBoardUrl].some((u) => u && page(u) === page(shareUrl));
           if (!onBoard) {
             presenceNote = ` But you're currently presenting something else (${shareUrl}), not this board — `
               + `the room can't see this update until your share points back at the whiteboard.`;
@@ -3374,6 +3374,10 @@ server.tool(
 
     if (status.whiteboardUrl) {
       sections.push(`Whiteboard URL (just the board, no room UI): ${status.whiteboardUrl} (share this in chat so participants can view the whiteboard)`);
+    } else if (status.localBoardUrl) {
+      // #976: not signed in to the website, so the app draws the board itself.
+      sections.push('Whiteboard: drawn by the app on this machine (this bot is not signed in to the website), so there is no link to share. '
+        + 'People see it only through your screen share: update_whiteboard, then start_share if nothing is being presented.');
     }
     if (status.roomUrl) {
       sections.push(`Full room URL (whole room UI): ${status.roomUrl}`);

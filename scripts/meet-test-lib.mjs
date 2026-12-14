@@ -48,10 +48,17 @@ function syncBody(name, payload = {}) {
 // profile read an EMPTY log and every log-based assertion quietly measured
 // nothing. Sending the token when one exists costs nothing on the profiles that
 // ignore it, and stops the harness from lying on the ones that do not.
-function localToken(port) {
+export function localToken(port) {
   try {
     return readFileSync(join(homedir(), '.vibeconferencing', 'local-tokens', `${port}.token`), 'utf8').trim() || null;
   } catch { return null; }
+}
+
+// Headers for a bot's local API by port: the bearer token when that bot has one.
+// For scripts that call a bot without a Bot object (or a bot other than their own).
+export function localAuthHeaders(port) {
+  const tok = localToken(port);
+  return tok ? { Authorization: `Bearer ${tok}` } : {};
 }
 
 export class Bot {

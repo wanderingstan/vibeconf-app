@@ -174,7 +174,9 @@ if (( KILL )); then
   left=0
   for i in $(seq 1 $N); do
     port=$((BASE_PORT + i - 1))
-    if curl -sf -X POST "http://127.0.0.1:$port/api/sync/fleet-leave" \
+    tokf="$HOME/.vibeconferencing/local-tokens/$port.token"
+    auth=(); [[ -f "$tokf" ]] && auth=(-H "Authorization: Bearer $(<"$tokf")")
+    if curl -sf -X POST "http://127.0.0.1:$port/api/sync/fleet-leave" "${auth[@]}" \
          -H 'Content-Type: application/json' -d '{"sender":"fleet-kill","meta":{"action":"leave"}}' >/dev/null 2>&1; then
       echo "  • sent leave to bot on $port"; left=1
     fi
@@ -417,13 +419,12 @@ for i in $(seq 1 $N); do
   # config existed: the voice pinning below looked applied on disk and did
   # nothing at all in the running bot.
   node "$REPO/scripts/profile-pref.mjs" "$PROFDIR" ttsProvider=macos-say onboardingComplete=true ${voice:+macosVoice="$voice"}
-  # VIBECONF_REQUIRE_TOKEN=0: #201 made the local-server control API require a
-  # Bearer token by default. The agent-less harness drives that API directly and
-  # has no token, so with auth on every call returns {"error":"unauthorized"} and
-  # the whole run cascades. Test bots are local, isolated, single-purpose — the
-  # legacy no-auth server is correct here. (Passed as an ENV var, not a CLI flag,
-  # because that's what local-server reads; see the launch notes below for how it
-  # reaches each launch mode.)
+  # Auth is ON, as in every shipped install (#212). The harness reads each bot's
+  # token from ~/.vibeconferencing/local-tokens/<port>.token (meet-test-lib.mjs),
+  # the same way the MCP does. This used to launch with VIBECONF_REQUIRE_TOKEN=0,
+  # which left every lane, --dmg included, testing a server no user runs.
+  # Escape hatch: `VIBECONF_REQUIRE_TOKEN=0 scripts/spawn-test-fleet.sh ...`.
+  # Both launch paths below inherit this shell's env, so the var reaches the app.
   if (( PKG )); then
     # Launch the bundle's executable DIRECTLY (not `open -n`) so the env reaches
     # the app: `open -n --args` gets a FRESH LaunchServices environment and drops
@@ -432,11 +433,11 @@ for i in $(seq 1 $N); do
     # like `open -n` gave us. Explicit bundle PATH ("$APP") runs exactly the chosen
     # copy (installed vs built). ${=WINFLAGS}: zsh word-splits into argv entries.
     _exec="$APP/Contents/MacOS/$(defaults read "$APP/Contents/Info.plist" CFBundleExecutable)"
-    VIBECONF_REQUIRE_TOKEN=0 "$_exec" --profile="$profile" --local-port="$port" --bot-name="$name" ${=ACCT_FLAG} ${=WINFLAGS} ${=EXTRA_ARGS} \
+    "$_exec" --profile="$profile" --local-port="$port" --bot-name="$name" ${=ACCT_FLAG} ${=WINFLAGS} ${=EXTRA_ARGS} \
       >"/tmp/vibeconf-$profile.log" 2>&1 &
   else
-    # Source: pnpm dev inherits the shell env, so the inline var reaches the app.
-    nohup zsh -c "cd '$ELECTRON' && VIBECONF_REQUIRE_TOKEN=0 pnpm dev -- --profile=$profile --local-port=$port --bot-name=$name $ACCT_FLAG $WINFLAGS $EXTRA_ARGS" \
+    # Source: pnpm dev inherits the shell env.
+    nohup zsh -c "cd '$ELECTRON' && pnpm dev -- --profile=$profile --local-port=$port --bot-name=$name $ACCT_FLAG $WINFLAGS $EXTRA_ARGS" \
       >"/tmp/vibeconf-$profile.log" 2>&1 &
   fi
   BOTS_ARG+="${BOTS_ARG:+,}$name:$port"

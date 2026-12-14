@@ -7,9 +7,10 @@
 // so it never flakes on their latency.
 //
 // Checks:
-//   1. the local control API is reachable and NOT 'unauthorized'
-//      (guards the #201 mandatory-token regression + the fleet's
-//      VIBECONF_REQUIRE_TOKEN=0 wiring — the whole nightly went red on this).
+//   1. the local control API is reachable and NOT 'unauthorized' with the
+//      bot's token (the fleet runs with auth on since #212), and a request with
+//      no token or a wrong one IS a 401, so the gate is proven loud, not just
+//      present.
 //   2. status returns a valid callStatus (app booted, IPC/local-server wiring intact).
 //   3. join_call DISPATCHES — callStatus leaves 'idle' within the dispatch window.
 //      We do NOT wait for in-call (that needs a real Google admission); setRoom
@@ -20,7 +21,7 @@
 // Run:  node scripts/smoke-app-health.mjs --bots Alice:7901
 // Exit code is non-zero if any check failed, so a runner/CI can gate on it.
 
-import { Bot, sleep } from './meet-test-lib.mjs';
+import { Bot, sleep, localToken } from './meet-test-lib.mjs';
 
 const arg = (n, d) => { const i = process.argv.indexOf('--' + n); return i !== -1 && process.argv[i + 1] ? process.argv[i + 1] : d; };
 const [name, portStr] = arg('bots', 'Alice:7901').split(',')[0].split(':');
@@ -37,8 +38,11 @@ const check = (label, ok, detail = '') => {
 console.log(`app-health smoke → ${bot.base} as "${name}" (Google-free)`);
 
 // 1) Control API reachable + authorized. A no-op 'leave' against a throwaway room
-//    is the cheapest authenticated write. `unauthorized` here means the mandatory
-//    token is on and the fleet didn't disable it (the exact 2026-08-01 breakage).
+//    is the cheapest authenticated write, sent with the bot's token (meet-test-lib
+//    reads it from ~/.vibeconferencing/local-tokens/<port>.token, as the MCP does).
+//    The fleet runs with auth ON since #212, so this exercises the real path.
+const authOff = process.env.VIBECONF_REQUIRE_TOKEN === '0';
+const hasToken = !!localToken(port);
 let authOk = false, authDetail = '';
 try {
   const { data, status } = await bot._post(
@@ -49,6 +53,29 @@ try {
   authDetail = data?.error ? data.error : `HTTP ${status}`;
 } catch (e) { authDetail = e.message; }
 check('control API reachable + authorized', authOk, authDetail);
+
+// 1b) The gate is on and LOUD: no token, or a wrong one, is a 401 (#212). Without
+//     this a run with auth silently off would pass check 1 by construction.
+//     Skipped only under the VIBECONF_REQUIRE_TOKEN=0 escape hatch.
+if (authOff) {
+  console.log('⏭️  token gate checks skipped: VIBECONF_REQUIRE_TOKEN=0');
+} else {
+  check('the bot wrote its control token', hasToken, `~/.vibeconferencing/local-tokens/${port}.token`);
+  const leave = JSON.stringify({ sender: name, role: 'bot', meta: { action: 'leave' } });
+  for (const [label, headers] of [
+    ['no token', {}],
+    ['wrong token', { Authorization: 'Bearer not-the-token' }],
+  ]) {
+    let status = null;
+    try {
+      const r = await fetch(`${bot.base}/api/sync/no-room`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: leave,
+      });
+      status = r.status;
+    } catch (e) { status = e.message; }
+    check(`${label} is refused with 401`, status === 401, `got ${status}`);
+  }
+}
 
 // 2) Status shape — app booted and the local-server is wired to the renderer.
 let cs0 = null;

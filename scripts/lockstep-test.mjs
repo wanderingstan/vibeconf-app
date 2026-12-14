@@ -97,7 +97,7 @@ const SPEAK_MARK = /Queuing TTS audio/;
 // this script measured nothing at all).
 async function logPath(bot) {
   try {
-    const resp = await fetch(`${bot.base}/api/sync/${ROOM}`);
+    const resp = await fetch(`${bot.base}/api/sync/${ROOM}`, { headers: bot._auth() });
     const data = await resp.json();
     return data?.status?.sessionLogPath || null;
   } catch { return null; }
@@ -182,7 +182,7 @@ async function run() {
       while (Date.now() < deadline) {
         const seen = await Promise.all(BOTS.map(async (b) => {
           try {
-            const resp = await fetch(`${b.base}/api/sync/${ROOM}`);
+            const resp = await fetch(`${b.base}/api/sync/${ROOM}`, { headers: b._auth() });
             const data = await resp.json();
             return ((data?.transcript?.entries) || []).some(
               (e) => e.participantName === PROMPTER.name && /topic number/i.test(e.text || ''));

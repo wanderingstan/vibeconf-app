@@ -21,6 +21,7 @@
 
 import { createRequire } from 'node:module';
 import { resolveTarget } from './meet-targets.mjs';
+import { localAuthHeaders } from './meet-test-lib.mjs';
 
 const require = createRequire(import.meta.url);
 const { turnKey, hash32 } = require('../electron-app/speak-order.js');
@@ -36,7 +37,7 @@ const BOTS = flag('bots', 'Alice:7901,Bob:7902,Charlie:7903').split(',').map((s)
 
 async function transcriptOf(bot) {
   try {
-    const resp = await fetch(`http://127.0.0.1:${bot.port}/api/sync/${ROOM}`);
+    const resp = await fetch(`http://127.0.0.1:${bot.port}/api/sync/${ROOM}`, { headers: localAuthHeaders(bot.port) });
     const data = await resp.json();
     return ((data && data.transcript && data.transcript.entries) || [])
       .map((e) => ({ who: e.participantName, text: e.text, at: e.timestamp }));

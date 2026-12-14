@@ -123,8 +123,12 @@ PORT=$(curl -sf -m 2 http://127.0.0.1:7864/api/instances | jq -r '.instances[0].
 PORT=${PORT:-${VIBECONF_LOCAL_PORT:-7865}}
 ```
 
+The request needs that bot's control token, which the app keeps in a file only
+you can read (without it the bot answers 401):
+
 ```
 curl -s -X POST "http://127.0.0.1:${PORT}/api/adopt-session-as-bot" \
+  -H "Authorization: Bearer $(cat ~/.vibeconferencing/local-tokens/${PORT}.token)" \
   -H 'Content-Type: application/json' \
   -d "$(jq -nc --arg w "$(pwd)" --arg s "$CLAUDE_CODE_SESSION_ID" --arg b "<bot name>" --arg t "<call, or empty>" \
         '{workdir:$w, session:$s, botName:$b} + (if $t == "" then {} else {target:$t} end)')"

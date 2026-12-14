@@ -1828,8 +1828,13 @@ const localServer = new globalThis.LocalServer({
   getUnfinishedWrapUp: () => { try { return store.get('agentUnfinishedWrapUp') || null; } catch { return null; } },
   clearUnfinishedWrapUp: () => { try { store.set('agentUnfinishedWrapUp', null); } catch { /* noop */ } },
 
+  // Routes served from here rather than local-server.js. They run AFTER the token
+  // gate (#907): only the ones local-server.js's isOpenRoute names (GET /docs*,
+  // POST /claude-ready) are reachable without the token. A new route here that a
+  // tokenless caller needs has to be added there, with its reason.
+  //
   // Claude-ready feedback loop: a launched Claude session's SessionStart hook POSTs here
-  // once it's up — which only happens when Claude Code is BOTH installed and signed in
+  // once it's up, which only happens when Claude Code is BOTH installed and signed in
   // (a session can't start otherwise). Open, localhost-only, no side effects but flipping
   // the flag. See markClaudeReady + ensureClaudeReadyHook.
   extraRoutes: async (req, res) => {
@@ -14114,7 +14119,13 @@ function setupIPC() {
     if (running[runningKey]) {
       const port = running[runningKey];
       try {
-        await fetch(`http://127.0.0.1:${port}/api/focus`, { method: 'POST' });
+        // With the token and a JSON body (#908): without them the gate answers
+        // 401 or 415, which this used to report as focused.
+        const { botAuthHeaders } = require('./local-token.js');
+        const res = await fetch(`http://127.0.0.1:${port}/api/focus`, {
+          method: 'POST', headers: botAuthHeaders(port, { json: true }), body: '{}', signal: AbortSignal.timeout(2000),
+        });
+        if (!res.ok) return { ok: false, error: `Profile running on ${port} but would not focus: HTTP ${res.status}` };
         return { ok: true, focused: true, port, runningKey };
       } catch (err) {
         return { ok: false, error: `Profile running on ${port} but focus failed: ${err.message}` };

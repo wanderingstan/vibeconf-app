@@ -99,10 +99,11 @@ test('relay traffic does not count as the agent being alive', () => {
 
 test('the relay routes sit behind the bot\'s auth check', () => {
   const src = readFileSync(new URL('../electron-app/local-server.js', import.meta.url), 'utf8');
-  const auth = src.indexOf("const isOpen = (req.method === 'GET' && reqPath === '/api/sync/no-room')");
+  const auth = src.indexOf('if (!isOpenRoute(req.method, reqPath))');
   const routes = src.indexOf("url.pathname.startsWith('/api/panel/')");
   assert.ok(auth > 0 && routes > auth, '/api/panel/* is mounted after the token check');
-  assert.doesNotMatch(src.slice(auth, auth + 200), /api\/panel/, 'and is not on the open list');
+  const start = src.indexOf('function isOpenRoute(');
+  assert.doesNotMatch(src.slice(start, src.indexOf('\n}\n', start)), /api\/panel/, 'and is not on the open list');
 });
 
 test('main.js installs the relay before registering any handler', () => {

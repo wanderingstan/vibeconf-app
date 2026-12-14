@@ -205,7 +205,7 @@ test('select and hello go over the channel; after a disconnect select says "show
 
 test('the app window spawns bots as children, not detached launches', () => {
   const sup = read('electron-app/supervisor-app.js');
-  const fn = sup.slice(sup.indexOf('function launchProfile('), sup.indexOf('function botAuthHeaders('));
+  const fn = sup.slice(sup.indexOf('function launchProfile('), sup.indexOf('Every bot\'s local API wants its per-launch token'));
   assert.match(fn, /botChildren\.start\(name, app\.getPath\('exe'\), argv, \{ env \}\)/);
   assert.doesNotMatch(fn, /profileLaunchCommand\(|execFile\(|detached: true/);
   assert.match(fn, /delete env\.ELECTRON_RUN_AS_NODE/);

@@ -3151,9 +3151,8 @@ function updateBotNameBig() {
   updateSettingsHeading();
 }
 
-// The name is set in Syne, which runs wider than the Google Sans it replaced, so
-// a long one ("Optimus Prime") overflows the 380px banner where the old face
-// still fit. Step the size down from the stylesheet's 26px to a 15px floor;
+// The name is set in the display face, which runs wide, so a long one
+// ("Optimus Prime") can overflow the 380px banner. Step the size down from the stylesheet's 26px to a 15px floor;
 // only past that does the ellipsis take over. Measured against the button that
 // wraps the name, since that is the box the name actually has. Runs on every
 // rename and on resize, and is a no-op when the name fits at full size.
@@ -3175,7 +3174,7 @@ function fitBotName() {
   }
 }
 window.addEventListener('resize', fitBotName);
-// Syne is a vendored webfont and can land AFTER the first name paint; a size
+// The display face is a vendored webfont and can land AFTER the first name paint; a size
 // measured against the fallback face is wrong once the real one arrives.
 if (document.fonts && document.fonts.ready) document.fonts.ready.then(fitBotName);
 

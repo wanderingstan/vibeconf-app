@@ -66,14 +66,16 @@ Shadows are soft plum, never a hard black offset:
 
 | Role | Family | Weights | Fallback stack |
 | --- | --- | --- | --- |
-| Display | Syne | 700, 800 | Futura, Trebuchet MS, sans-serif |
-| Body | DM Sans | 400, 500, 600, 700 | Avenir Next, -apple-system, sans-serif |
+| Display | Bricolage Grotesque | 600, 700 | Inter, system-ui, sans-serif |
+| Body | Inter | 400, 500, 600, 700 | system-ui, -apple-system, sans-serif |
 | Mono | JetBrains Mono | 400, 500 | ui-monospace, Menlo, monospace |
 
-- **Syne** is for names, headings, and button labels. Headings are 800 at
-  display sizes with `-0.02em` tracking, 700 below that. Buttons are 700,
-  sentence case, no uppercase transform.
-- **DM Sans** is everything else people read.
+- **Bricolage Grotesque** is for names and headings, at 700 with `-0.01em`
+  to `-0.02em` tracking.
+- **Inter** is everything else people read, buttons included: buttons are
+  Inter 600, sentence case, no uppercase transform (the site's `pill`).
+- These match the Open Meetings site (`src/theme.ts` on the website's
+  `openmeetings` branch, Dec 2026), which replaced Syne + DM Sans.
 - **JetBrains Mono** is for fine print and eyebrows: 10 to 11px, 500 or 700,
   uppercase, tracked `.06em` on the site and `.18em` in the app.
 - The **mono eyebrow** is the strongest brand tell at app scale. In the app
@@ -122,7 +124,7 @@ billboard type, seals, or grain. At app density those read as noise.
   black outline, so it reads on any artwork, including near-white. This is
   the one surface in the app that is not cream.
 - Long bot names step down from 26px to a 15px floor before the ellipsis
-  (`fitBotName()` in `panel.js`). Syne is wider than the old Google Sans.
+  (`fitBotName()` in `panel.js`).
 - The Brain and Troubleshooting windows are cream like everything else, with
   no developer-surface special case.
 - The app icon is untouched.

@@ -20,8 +20,8 @@
       --ink: #4A3140; --ink-soft: #6B5566; --ink-faint: #9A8798;
       --magenta: #9F0BA4; --pink: #E62776; --go: #44CE81; --go-deep: #3BBE74;
       --shadow-lo: -1px 1px 3px rgba(74, 49, 64, 0.14);
-      --font-display: 'Syne', Futura, 'Trebuchet MS', sans-serif;
-      --font-body: 'DM Sans', 'Avenir Next', -apple-system, sans-serif;
+      --font-display: 'Bricolage Grotesque', 'Inter', system-ui, sans-serif;
+      --font-body: 'Inter', system-ui, -apple-system, sans-serif;
       --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
 
       --bg: var(--cream); --surface: #FFEDC4; --hover: var(--paper-lo); --line: #F1D9A4;
@@ -165,8 +165,8 @@
     .session .live { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--go-deep); margin-right: 6px; vertical-align: 1px; }
 
     /* A session on the stage: what it is, its last lines, and the bot it could become. */
-    .stage.has-session { display: block; text-align: left; overflow-y: auto; color: var(--ink); font-size: 13px; padding: 20px 16px; font-family: var(--font-body, 'DM Sans', sans-serif); }
-    .sess-title { font-family: var(--font-display); font-weight: 800; font-size: 26px; line-height: 1.15; color: var(--ink); overflow-wrap: anywhere; }
+    .stage.has-session { display: block; text-align: left; overflow-y: auto; color: var(--ink); font-size: 13px; padding: 20px 16px; font-family: var(--font-body, 'Inter', sans-serif); }
+    .sess-title { font-family: var(--font-display); font-weight: 700; font-size: 26px; line-height: 1.15; color: var(--ink); overflow-wrap: anywhere; }
     .sess-meta { margin-top: 4px; font-family: var(--font-mono, monospace); font-size: 11px; letter-spacing: .08em; color: var(--ink-soft); overflow-wrap: anywhere; }
     .sess-excerpt { margin: 14px 0 16px; max-height: 210px; overflow-y: auto; border: 1px solid var(--line); border-radius: 6px; background: var(--paper); padding: 8px 10px; display: flex; flex-direction: column; gap: 8px; }
     .sess-line { font-size: 12px; line-height: 1.45; color: var(--ink); white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -334,14 +334,14 @@
       display: flex; justify-content: space-between; gap: 12px;
     }
 
-    /* ── Type, as in the bot panel: Syne for names, DM Sans for body, JetBrains
+    /* ── Type, as in the bot panel: Bricolage Grotesque for names, Inter for body, JetBrains
        Mono for the small print (status lines, the account, notes). ── */
     body { font-family: var(--font-body); }
     .bot .name { font-family: var(--font-display); font-weight: 700; font-size: 15px; letter-spacing: 0.1px; }
     .sub, .tag, .account, .empty, .pane footer, .waking-note, .stage, .err, .event .for {
       font-family: var(--font-mono); font-size: 11.5px;
     }
-    .waking-name { font-family: var(--font-display); font-weight: 800; font-size: 22px; }
+    .waking-name { font-family: var(--font-display); font-weight: 700; font-size: 22px; }
     .tag { background: var(--paper-lo); color: var(--ink-soft); }
     .bot:hover .tag { background: var(--paper); }
     .bot.selected { background: var(--paper-lo); }

@@ -17,13 +17,13 @@
     }
     * { box-sizing: border-box; }
     body {
-      margin: 0; font-family: 'DM Sans', -apple-system, system-ui, sans-serif;
+      margin: 0; font-family: 'Inter', system-ui, -apple-system, sans-serif;
       background: var(--cream); color: var(--ink); font-size: 14px; line-height: 1.5;
       display: flex; flex-direction: column; height: 100vh;
     }
     header { padding: 18px 24px 10px; }
     /* Step title: display face, but at app density — this is a wizard, not a poster. */
-    header h1 { font-family: 'Syne', Futura, sans-serif; font-size: 20px; font-weight: 700; margin: 0 0 10px; letter-spacing: -0.01em; }
+    header h1 { font-family: 'Bricolage Grotesque', 'Inter', system-ui, sans-serif; font-size: 20px; font-weight: 700; margin: 0 0 10px; letter-spacing: -0.01em; }
     .dots { display: flex; gap: 6px; }
     .dots span { width: 22px; height: 5px; border-radius: 3px; background: var(--line); }
     .dots span.done { background: var(--ink-faint); }
@@ -31,7 +31,7 @@
     main { flex: 1; overflow-y: auto; padding: 6px 24px 12px; }
     section[data-step] { display: none; }
     section[data-step].active { display: block; }
-    h2 { font-family: 'Syne', Futura, sans-serif; font-size: 16px; font-weight: 700; margin: 6px 0 4px; }
+    h2 { font-family: 'Bricolage Grotesque', 'Inter', system-ui, sans-serif; font-size: 16px; font-weight: 700; margin: 6px 0 4px; }
     p.sub { color: var(--ink-soft); margin: 0 0 14px; }
     label { display: block; font-size: 12px; font-weight: 500; color: var(--ink); margin: 10px 0 4px; }
     input[type=text], input[type=password], select {
@@ -41,10 +41,10 @@
     input:focus, select:focus { outline: 2px solid var(--pink); outline-offset: 1px; }
     a { color: var(--magenta); text-decoration: underline; text-underline-offset: 2px; text-decoration-thickness: 1.5px; }
     a:hover { color: var(--pink-deep); }
-    /* One pink primary per step; everything else is paper. Syne on buttons. */
+    /* One pink primary per step; everything else is paper. Inter 600 on buttons. */
     .btn {
       background: var(--pink); color: var(--cream); border: 1.5px solid var(--ink); border-radius: 999px;
-      padding: 8px 18px; font-size: 13px; font-weight: 700; cursor: pointer; font-family: 'Syne', Futura, sans-serif;
+      padding: 8px 18px; font-size: 13px; font-weight: 600; cursor: pointer; font-family: 'Inter', system-ui, -apple-system, sans-serif;
       box-shadow: var(--shadow);
     }
     .btn:hover { background: var(--pink-deep); }

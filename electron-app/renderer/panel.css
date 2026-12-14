@@ -1606,14 +1606,14 @@ button.hosted-open-call:hover:not(:disabled) { background: var(--paper-lo); }
    colour tokens, so everything in it follows; the Settings screen is another
    screen and stays light. Teal stays for the live dot, red for Leave. */
 html.on-air #mainScreen {
-  --cream: #111114;
-  --paper: #1B1B21;
-  --paper-lo: #26262E;
-  --ink: #F6F5F1;
-  --ink-soft: #A6A6B0;
-  --ink-faint: #7C7C86;
-  --line: #2E2E36;
-  --magenta: var(--accent);   /* teal reads as text on ink */
+  --cream: #202124;
+  --paper: #2d2e30;
+  --paper-lo: #3c4043;
+  --ink: #e8eaed;
+  --ink-soft: #9aa0a6;
+  --ink-faint: #80868b;
+  --line: #3c4043;
+  --magenta: var(--accent);   /* teal reads as text on the dark ground */
   --shadow: 0 1px 4px rgba(0, 0, 0, 0.5);
   --shadow-lo: 0 1px 2px rgba(0, 0, 0, 0.4);
 }
@@ -1621,10 +1621,10 @@ html.on-air #mainScreen {
 .hosted #mainScreen .container { background: var(--cream); color: var(--ink); transition: background-color .35s ease, color .35s ease; }
 /* Labels that sit on a colour keep their own contrast whatever the ground:
    teal is labelled ink, red white (docs/STYLE-GUIDE.md). */
-html.on-air #mainScreen button.primary:not(.danger) { color: #111114; }
+html.on-air #mainScreen button.primary:not(.danger) { color: #202124; }
 html.on-air #mainScreen button.primary.danger { color: #fff; }
 html.on-air .hosted .bot-hero,
-html.on-air.hosted .bot-hero { border-color: #3A3A42; }
+html.on-air.hosted .bot-hero { border-color: #5f6368; }
 
 .hosted-status .live-dot {
   display: inline-block; width: 7px; height: 7px; border-radius: 50%;

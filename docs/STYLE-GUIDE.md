@@ -47,8 +47,9 @@ Contrast rules that shaped the table:
   look alike (the reason green call came in, Stan 2026-09-24, still holds).
 - A success state is a glyph plus a word in ink (`--ok-ink` for "works").
 
-In-call (`html.on-air`), the main pane flips to the site's ink: ground
-`#111114`, panels `#1B1B21`, text `#F6F5F1`; there teal may be text.
+In-call (`html.on-air`), the main pane flips to the site's call palette
+(`darkTheme.ts`, unchanged by the redesign): ground `#202124`, panels
+`#2d2e30`, text `#e8eaed`; there teal may be text.
 
 Shadows (app): soft and neutral, `rgba(17,17,20,…)`. The site uses none.
 The Sept 2026 values, for reference:

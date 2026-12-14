@@ -472,7 +472,7 @@ async function announceNewCalls(meetUrls) {
   if (!news.length || !Notification.isSupported() || process.env.VIBECONF_NO_NOTIFICATIONS) return;
   const n = new Notification({
     title: 'Google Meet Detected',
-    body: `Found call: ${news[0]}. Add a bot to it from Vibeconferencing.`,
+    body: `Found call: ${news[0]}. Add a bot to it from Open Meetings.`,
     silent: false,
   });
   n.on('click', () => {
@@ -500,7 +500,7 @@ async function scanTick() {
         dialog.showMessageBox({
           type: 'warning',
           title: 'Permission needed to detect Google Meet',
-          message: 'Vibeconferencing needs Automation permission to find your active Google Meet call.',
+          message: 'Open Meetings needs Automation permission to find your active Google Meet call.',
           detail: 'Open System Settings → Privacy & Security → Automation, then enable the checkbox under Vibeconferencing for your browser (Google Chrome / Brave / Safari).',
           buttons: ['Open System Settings', 'Later'],
           defaultId: 0,
@@ -1262,8 +1262,8 @@ async function confirmQuit() {
     buttons: ['Keep running', 'Quit anyway'],
     defaultId: 0,
     cancelId: 0,
-    title: 'Quit Vibeconferencing?',
-    message: 'Quit Vibeconferencing?',
+    title: 'Quit Open Meetings?',
+    message: 'Quit Open Meetings?',
     detail,
     checkboxLabel: "Don't ask again",
     checkboxChecked: false,
@@ -1392,7 +1392,7 @@ function createWindow() {
     height: 760,
     minHeight: 520,
     backgroundColor: '#F6F5F1', // --cream, so nothing flashes dark before the page paints
-    title: 'Vibeconferencing',
+    title: 'Open Meetings',
     icon: path.join(__dirname, 'icon.png'), // Windows / Linux taskbar
     webPreferences: {
       preload: path.join(__dirname, 'preload-supervisor.js'),

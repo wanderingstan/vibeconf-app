@@ -584,7 +584,7 @@ function chooseAgentMcpServer({ ownPath, ownOk, launcher, inherited, fallbackOk,
   }
   return {
     server: own,
-    warning: `This bot's agent has no Vibeconferencing tools: its MCP server at ${ownPath} cannot start `
+    warning: `This bot's agent has no Open Meetings tools: its MCP server at ${ownPath} cannot start `
       + '(missing dependencies; run npm install in mcp-server) and there is no other one registered to fall back to.',
   };
 }

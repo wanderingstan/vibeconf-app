@@ -3232,9 +3232,10 @@ server.tool(
     // reachable:false is NOT the same as "found nothing" (see detected-calls.js).
     let base = { reachable: false };
     try {
-      const resp = await vfetch(`${BASE_URL}/api/sync/no-room`);
+      const resp = await vfetch(`${BASE_URL}/api/sync/no-room?scan=1`);
       const data = await resp.json();
       base = {
+        detectionStarting: !!data.detectionStarting,
         reachable: true,
         urls: data.detectedMeetUrls || [],
         localServerUrl: data.status?.localServerUrl || null,
@@ -3261,7 +3262,11 @@ server.tool(
         askSupervisorForCalls(),
         base.reachable ? null : discoverInstances().catch(() => []),
       ]);
-      const text = describeNoCall({ baseUrl: BASE_URL, base, supervisor, instances });
+      let text = describeNoCall({ baseUrl: BASE_URL, base, supervisor, instances });
+      // #975: the app was still in first-run setup and only now started looking.
+      if (base.detectionStarting && !(base.urls || []).length) {
+        text += "\n\nThe app only just started looking for calls in the browser (it waits for first-run setup otherwise). macOS may ask the user to let it control the browser. Call get_room_info again in a few seconds.";
+      }
       return { content: [{ type: "text", text }] };
     }
 

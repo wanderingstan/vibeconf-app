@@ -2853,6 +2853,13 @@ async function startFreshCall() {
   setJoinPhase('starting'); // asking the website for a room, not joining yet
   try {
     const r = await api.invoke('create-and-join-meet');
+    if (r?.ok && r.viaBrowser) {
+      // #976: signed out of the website, so the Meet is being made in the
+      // user's own browser; the bot joins once detection sees it.
+      showError('Opened a new Google Meet in your browser. Your bot joins it as soon as it opens.', 'instant-call-browser');
+      setJoinPhase(null);
+      return;
+    }
     if (r?.ok) {
       // Main has already pointed the bot's view at the room. Put the link in
       // the field so the in-call view can show and copy it for the human.
@@ -4574,6 +4581,11 @@ api.on('meet-status', (status) => {
       updateCurlCommand(match[1]);
     }
   }
+});
+
+api.on('instant-call-found', ({ expired } = {}) => {
+  clearError('instant-call-browser');
+  if (expired) showError("No new Google Meet showed up in your browser, so your bot didn't join. Press Call again, or paste a Meet link.", 'instant-call-browser');
 });
 
 api.on('call-status-changed', ({ status, provider }) => {

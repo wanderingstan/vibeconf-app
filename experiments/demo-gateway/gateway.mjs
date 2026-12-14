@@ -407,6 +407,7 @@ function startCall(s, url) {
     }
     watchAlone(s, bot);
     if (!s.agentConnected) s.greeter = greet(s, bot).catch((e) => console.warn(`[gateway] greeter: ${e.message}`));
+    else nudgeLater(s, bot);
     // In the call isn't the same as hearing it: wait for captions too, or the
     // visitor's first words land before the bot can hear them.
     const hearing = await waitForCaptions(bot, roomOf(url), 10_000);
@@ -569,6 +570,30 @@ async function greet(s, bot) {
     }
     if (!r.ok) await sleep(2000);
   }
+}
+
+// The agent handed its user the link and then stopped to wait for them, which
+// agents in apps that show nothing mid-turn (Claude on the web, on a phone) do:
+// the user is in the call with a silent bot. If no agent request comes in
+// NUDGE_MS after the bot is in, the bot tells the user to go back to their agent.
+const NUDGE_MS = Number(env.NUDGE_MS || 30_000);
+const NUDGE = "Your agent should take over my voice in a moment. If it doesn't, go back to your agent and tell it you're in the call.";
+function nudgeLater(s, bot) {
+  const inAt = Date.now();
+  s.timers.push(setTimeout(async () => {
+    if (s.bot !== bot || s.state !== "in-call" || (s.agentReqAt || 0) > inAt || s.agentInFlight > 0) return;
+    console.log(`[gateway] session ${tokenId(s.token)} no agent request since the bot got in: nudging`);
+    await tool(bot, "send_chat", { text: NUDGE }).catch(() => {});
+    if (s.bot === bot && (s.agentReqAt || 0) <= inAt) await tool(bot, "speak", { text: NUDGE, listen_after: false }).catch(() => {});
+  }, NUDGE_MS));
+}
+
+// Track the agent's requests for the nudge: one in flight (a join waiting for
+// the bot, a listen) or one that just returned means it's still at the wheel.
+async function agentRequest(s, fn, counts = true) {
+  if (!counts) return fn();
+  s.agentInFlight = (s.agentInFlight || 0) + 1; s.agentReqAt = Date.now();
+  try { return await fn(); } finally { s.agentInFlight--; s.agentReqAt = Date.now(); }
 }
 
 // The visitor's agent has made a real request: the greeter steps aside. Waits
@@ -1026,7 +1051,7 @@ async function handleMcp(req, res, s) {
       "that with speak again (wait_for_speech when nobody spoke) until the conversation is over, and finish with leave_call. update_whiteboard shows markdown on the bot's shared screen; load_url shows a web page there instead.",
   });
   server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: await mcpToolList() }));
-  server.setRequestHandler(CallToolRequestSchema, async (r) => mcpCall(s, r.params.name, r.params.arguments || {}));
+  server.setRequestHandler(CallToolRequestSchema, async (r) => agentRequest(s, () => mcpCall(s, r.params.name, r.params.arguments || {}), r.params.name !== "call_status"));
   server.setRequestHandler(ListPromptsRequestSchema, async () => ({
     prompts: Object.entries(MCP_PROMPTS).map(([name, p]) => ({ name, description: p.description, arguments: p.arguments })),
   }));
@@ -1370,7 +1395,7 @@ http.createServer(async (req, res) => {
         const name = parts[2], h = handlers[`${req.method} ${name}`];
         if (!h) [status, body] = [404, "Unknown endpoint. Use: GET status, GET prompt, POST join, GET listen, POST say, POST board, POST chat, POST leave."];
         else if (!rateOk(s, name, LIMITS[name])) [status, body] = [429, "Too many requests, slow down."];
-        else [status, body] = await h(s, req.method === "POST" ? await readJson(req) : {}, req);
+        else [status, body] = await agentRequest(s, async () => h(s, req.method === "POST" ? await readJson(req) : {}, req), name !== "status" && name !== "prompt");
       }
     } else if (parts[0] === "admin") {
       const auth = String(req.headers.authorization || "").replace(/^Bearer\s+/i, "");

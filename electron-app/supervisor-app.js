@@ -32,6 +32,7 @@ const { spawnArgsForProfile, allowedLaunchArgs } = require('./profile-launch.js'
 const { supervisorPort } = require('./supervisor-port.js');
 const { scanBrowsers, isAutomationDenied } = require('./browser-call-scan.js');
 const { createBotChildren } = require('./bot-children.js');
+const { botAuthHeaders } = require('./local-token.js');
 
 // The app window relays every bot's log lines to its own stdout. When whatever
 // was reading that stdout goes away (the terminal or launcher that started it),
@@ -412,20 +413,8 @@ function launchProfile(name, { openSettings = false, extraArgs = [] } = {}) {
   return { ok: true, port, pid: started.pid };
 }
 
-// Every bot's local API wants its per-launch token, except discovery
-// (/api/sync/no-room). Each instance writes it to
-// ~/.vibeconferencing/local-tokens/<port>.token, readable only by this user;
-// read per request, like the MCP does, because a restarted bot has a new one.
-function botAuthHeaders(port) {
-  try {
-    const os = require('os');
-    const fs = require('fs');
-    const tok = fs.readFileSync(path.join(os.homedir(), '.vibeconferencing', 'local-tokens', `${port}.token`), 'utf8').trim();
-    return tok ? { Authorization: `Bearer ${tok}` } : {};
-  } catch {
-    return {}; // auth disabled on that bot, or no token yet: let it answer 401 if it minds
-  }
-}
+// Every bot's local API wants its per-launch token: botAuthHeaders, from
+// local-token.js (required at the top).
 
 // Focus a running bot by asking it to raise itself — the supervisor has no
 // handle on another process's windows, but every instance serves /api/focus.
@@ -435,7 +424,7 @@ async function focusProfile(name) {
   if (!inst) return launchProfile(name);
   try {
     const res = await fetch(`http://127.0.0.1:${inst.port}/api/focus`, {
-      method: 'POST', headers: botAuthHeaders(inst.port), signal: AbortSignal.timeout(2000),
+      method: 'POST', headers: botAuthHeaders(inst.port, { json: true }), body: '{}', signal: AbortSignal.timeout(2000),
     });
     if (!res.ok) return { ok: false, error: `running on ${inst.port} but would not focus: HTTP ${res.status}` };
     return { ok: true, focused: true, port: inst.port };

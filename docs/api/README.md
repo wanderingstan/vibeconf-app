@@ -63,7 +63,9 @@ cat ~/.vibeconferencing/local-tokens/7865.token
 Send it as `Authorization: Bearer <token>`. Three things need no token: the
 directory on port `7864`, `GET /api/sync/no-room` (a bot's coarse status,
 which is how clients find bots), and `GET /asset/{token}` (board images,
-which carry their own capability in the path).
+which carry their own capability in the path). A bot also serves its own
+explorer at `GET /docs` without one, and takes `POST /claude-ready`, the ping a
+freshly launched Claude session sends, without one. Nothing else is open.
 
 Every `POST` must be `Content-Type: application/json`. A wrong token is a
 `401`; a wrong content type is a `415`. Both come back as

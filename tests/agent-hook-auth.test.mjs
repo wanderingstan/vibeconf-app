@@ -51,10 +51,12 @@ test('a missing token file does not break the hook', () => {
 test('/api/agent-session is not an open route — the token is genuinely required', () => {
   // If this ever becomes open, the test above stops meaning anything. Verified
   // live against a running instance: no token -> 401, with token -> 200.
-  const open = server.slice(server.indexOf('const isOpen ='));
-  const line = open.slice(0, open.indexOf('\n'));
-  assert.doesNotMatch(line, /agent-session/, 'it must stay behind auth');
-  assert.match(line, /\/api\/sync\/no-room/, 'only discovery and assets are open');
+  // The open list is isOpenRoute (#907); read its body.
+  const start = server.indexOf('function isOpenRoute(');
+  const body = server.slice(start, server.indexOf('\n}\n', start));
+  assert.ok(start > 0, 'isOpenRoute is the open list');
+  assert.doesNotMatch(body, /agent-session/, 'it must stay behind auth');
+  assert.match(body, /\/api\/sync\/no-room/, 'discovery is open');
 });
 
 test('the hook is rewritten when its content changes', () => {

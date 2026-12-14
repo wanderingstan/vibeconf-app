@@ -44,6 +44,23 @@ const CONVERSATION_TOOL_LINE = /^🔧 (wait_for_speech|speak|hold_voice)\b/;
 // the MCP client side could be wired and validated live.
 const AUTH_TOKEN_DIR = path.join(os.homedir(), '.vibeconferencing', 'local-tokens');
 function localTokenPath(port) { return path.join(AUTH_TOKEN_DIR, `${port}.token`); }
+
+// The only routes reachable without the token (#907). Everything else, the
+// routes main.js adds through extraRoutes included, goes through the bearer
+// check and the JSON content-type check. Add to this list only for a route a
+// tokenless caller truly needs, and say who that caller is.
+//   GET /api/sync/no-room   discovery ping (MCP, join-call skill); coarse status only
+//   /asset/<token>          carries its own per-asset capability token (#157)
+//   GET /docs, /docs/openapi.yaml   the API explorer (extraRoutes); static, nothing secret
+//   POST /claude-ready      a launched session's SessionStart hook (extraRoutes), a
+//                           plain curl that never had the token; flips a readiness flag
+function isOpenRoute(method, reqPath) {
+  if (method === 'GET' && reqPath === '/api/sync/no-room') return true;
+  if (reqPath.startsWith('/asset/')) return true;
+  if (method === 'GET' && (reqPath === '/docs' || reqPath === '/docs/' || reqPath === '/docs/openapi.yaml')) return true;
+  if (method === 'POST' && reqPath === '/claude-ready') return true;
+  return false;
+}
 const prefsSchema = require('./preferences-schema.js');
 const { classifyAgent, agentIsAbsent, AGENT_AWAY_MS } = require('./agent-liveness.js');
 const { isFinished } = require('@vibeconferencing/calls/core/call-phase.js');
@@ -5702,20 +5719,13 @@ class LocalServer {
       return;
     }
 
-    // Custom routes (main.js) get first crack — BEFORE the auth gate — so they can serve
-    // open localhost-only routes like the Claude-ready ping. Returns true if it handled it.
-    if (this.extraRoutes) {
-      try { if (await this.extraRoutes(req, res)) return; }
-      catch (err) { console.error('[local-server] extraRoutes error:', err && err.message); }
-    }
-
-    // #356: bearer-token gate. Open routes stay reachable so instance discovery
-    // and opaque-token asset serving keep working: GET /api/sync/no-room is the
-    // MCP's discovery ping (returns only coarse status), and /asset/<token> already
-    // carries its own per-asset capability token in the path (#157).
+    // #356: bearer-token gate. Only the routes isOpenRoute names skip it (see the
+    // list there). It runs BEFORE extraRoutes on purpose (#907): extraRoutes used
+    // to get first crack so it could serve the Claude-ready ping, which left
+    // /api/adopt-session-as-bot and /api/realtime/* open to a cross-site
+    // text/plain POST from any web page.
     if (requireAuth) {
-      const isOpen = (req.method === 'GET' && reqPath === '/api/sync/no-room') || reqPath.startsWith('/asset/');
-      if (!isOpen) {
+      if (!isOpenRoute(req.method, reqPath)) {
         const auth = req.headers['authorization'] || '';
         const presented = auth.startsWith('Bearer ') ? auth.slice(7) : '';
         // Constant-time compare to avoid leaking the token via timing.
@@ -5738,6 +5748,14 @@ class LocalServer {
           }
         }
       }
+    }
+
+    // Custom routes (main.js). After the gate: the open ones among them are in
+    // isOpenRoute, the rest need the token like any other route. Returns true if
+    // it handled the request.
+    if (this.extraRoutes) {
+      try { if (await this.extraRoutes(req, res)) return; }
+      catch (err) { console.error('[local-server] extraRoutes error:', err && err.message); }
     }
 
     const url = new URL(req.url, `http://127.0.0.1:${this.port}`);
@@ -7213,3 +7231,4 @@ globalThis.LocalServer = LocalServer;
 // Same channel, for the one module-level helper worth testing on its own: the
 // name matching is what the peer discovery stands or falls on (#430).
 LocalServer._namesMatch = namesMatch;
+LocalServer._isOpenRoute = isOpenRoute;

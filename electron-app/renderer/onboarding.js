@@ -158,7 +158,7 @@ $('runSetupCallBtn')?.addEventListener('click', async () => {
   let r;
   try { r = await api.invoke('create-and-join-meet', { onboardingCall: true }); } catch (e) { r = { ok: false, code: 'unknown', detail: e?.message }; }
   if (!r?.ok) {
-    err.textContent = CREATE_MEET_ERRORS[r?.code] || CREATE_MEET_ERRORS.unknown;
+    err.textContent = (r?.code && String(r.code).startsWith('agent-') && r.message) ? r.message : (CREATE_MEET_ERRORS[r?.code] || CREATE_MEET_ERRORS.unknown);
     err.style.display = '';
     btn.textContent = label;
     btn.disabled = false;

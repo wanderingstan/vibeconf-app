@@ -662,6 +662,11 @@ class LocalServer {
     // whole surface — including the long tool-work stretches where the loop is
     // legitimately not waiting and would otherwise look dead.
     this.lastAgentActivityAt = null;
+    // #780: the Stop-hook nudge. Which session drives this bot, how many times in
+    // a row it has been sent back to listen, and when it last stopped for good.
+    this.drivingSessionId = null;
+    this.stopNudges = 0;
+    this.loopStoppedAt = null;
     // Set when a long-poll's socket dies before the poll resolves, i.e. the
     // agent process went away mid-wait. Unlike the timestamp above this is not
     // an inference from elapsed time — it is the OS telling us the peer is
@@ -2183,6 +2188,11 @@ class LocalServer {
   // Bind (or rebind) the agent-activity tail to a Claude session transcript.
   // Called from the /api/agent-session route, which the PostToolUse hook hits.
   setAgentSession({ sessionId, transcriptPath } = {}) {
+    // #780: remember WHICH session drives this bot, before any early return
+    // below (the stream-agent guard included). The Stop hook is global, so this
+    // is how /api/agent-stop tells the driving agent from every other Claude
+    // session on the machine.
+    if (sessionId) this.drivingSessionId = sessionId;
     if (!transcriptPath) return;
     // #242: an app-launched agent's own stream WINS over any transcript bind.
     //
@@ -2474,6 +2484,32 @@ class LocalServer {
       } catch { /* no handover available */ }
     }
     return plan;
+  }
+
+  // #780: the agent is trying to end its turn. See stopped-loop.js.
+  agentStopDecision({ sessionId, appSpawned } = {}) {
+    const { stopDecision, NUDGE_REASON } = require('./stopped-loop.js');
+    const d = stopDecision({
+      callStatus: this.callStatus,
+      appSpawned,
+      sessionId,
+      drivingSessionId: this.drivingSessionId,
+      activeWaiters: this.waiters.length,
+      consecutiveNudges: this.stopNudges || 0,
+    });
+    if (d.block) {
+      this.stopNudges = (this.stopNudges || 0) + 1;
+      console.log(ts(), '[local-server] 🔁 agent tried to end its turn mid-call, sending it back to listen (nudge',
+        this.stopNudges + ')');
+      return { block: true, reason: NUDGE_REASON };
+    }
+    // Worth a line only when it is the interesting let-through: the driving
+    // agent of a live call stopping for good after its nudges.
+    if (this.callStatus === 'in-call' && sessionId && sessionId === this.drivingSessionId) {
+      console.warn(ts(), '[local-server] agent ended its turn mid-call:', d.why);
+      this.loopStoppedAt = Date.now();
+    }
+    return { block: false };
   }
 
   // Is anyone driving this bot? See agent-liveness.js for why wait_for_speech's
@@ -6024,6 +6060,20 @@ class LocalServer {
       return;
     }
 
+    // #780: the Stop hook asks here whether the agent may end its turn. In a
+    // live call, for the app-started agent driving this bot, the answer is no
+    // (twice at most in a row): it is sent back to wait_for_speech with a
+    // reason. Anything else, including any error, lets it stop.
+    if (url.pathname === '/api/agent-stop' && req.method === 'POST') {
+      const body = await this._readBody(req);
+      let parsed;
+      try { parsed = JSON.parse(body || '{}'); } catch { parsed = {}; }
+      const result = this.agentStopDecision({ sessionId: parsed.sessionId, appSpawned: parsed.appSpawned === true });
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify(result));
+      return;
+    }
+
     if (url.pathname === '/api/bank-probe' && req.method === 'POST') {
       const body = await this._readBody(req);
       let parsed;
@@ -6495,6 +6545,8 @@ class LocalServer {
     // a real waiter. Without this, immediate-return acks make the panel's
     // Last WfS line grow stale even though the agent is actively polling.
     this.lastWaitForSpeechAt = Date.now();
+    // #780: the loop is running again, so a later stop gets fresh nudges.
+    this.stopNudges = 0;
 
     // Agent is back at the listen-for-next-turn step → any "working" thinking
     // state we set during inter-turn tool calls should clear so the avatar

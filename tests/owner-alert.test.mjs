@@ -71,7 +71,7 @@ test('kinds match the website, and an unknown one is not sent', async () => {
 test('on by default, as a setting the owner can turn off', () => {
   assert.equal(PREFERENCES.ownerAlertEmails.type, 'boolean');
   assert.equal(PREFERENCES.ownerAlertEmails.default, true);
-  assert.doesNotMatch(PREFERENCES.ownerAlertEmails.description + PREFERENCES.ownerAlertEmails.label, /—/);
+  assert.doesNotMatch(PREFERENCES.ownerAlertEmails.description + PREFERENCES.ownerAlertEmails.label, /\u2014/);
   assert.match(main, /enabled: prefValue\('ownerAlertEmails'\) !== false && !SUPPRESS_NOTIFICATIONS/);
 });
 

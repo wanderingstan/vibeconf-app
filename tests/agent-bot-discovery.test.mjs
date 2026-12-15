@@ -123,7 +123,7 @@ test('chooseAgentMcpServer: own server when it can start, pinned to the bot', ()
   // Neither: keep ours, and say plainly that the agent will have no tools.
   const none = chooseAgentMcpServer({ ...base, ownOk: false, fallbackOk: false });
   assert.deepEqual(none.server.args, ['/dev/mcp/server.js']);
-  assert.match(none.warning, /no Vibeconferencing tools/);
+  assert.match(none.warning, /no Open Meetings tools/);
 });
 
 test('main.js uses it where a named bot writes its agent\'s MCP config, and shows the warning', () => {

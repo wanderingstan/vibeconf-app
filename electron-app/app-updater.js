@@ -64,7 +64,7 @@ function createAppUpdater({
     manualPending = false;
     showDialog({
       type: 'info',
-      message: `Update available: Vibeconferencing ${version}`,
+      message: `Update available: Open Meetings ${version}`,
       detail: "It's downloading in the background now. You'll get a prompt to install "
         + "when it's ready, and you can keep working until then.",
       buttons: ['OK'],
@@ -119,7 +119,7 @@ function createAppUpdater({
 
     const { response } = await showDialog({
       type: 'info',
-      message: `Vibeconferencing ${version} is ready to install.`,
+      message: `Open Meetings ${version} is ready to install.`,
       detail: 'It has already downloaded. Restarting takes a few seconds, or it '
         + 'will install by itself the next time you quit.',
       buttons: ['Restart Now', 'Later'],
@@ -192,7 +192,7 @@ function createAppUpdater({
         announceManualDownloading(result.updateInfo.version);
       } else if (!silentWhenCurrent) {
         manualPending = false;
-        await showDialog({ type: 'info', message: `Vibeconferencing ${current} is up to date.`, buttons: ['OK'] });
+        await showDialog({ type: 'info', message: `Open Meetings ${current} is up to date.`, buttons: ['OK'] });
       }
     } catch (err) {
       warn('check failed:', err.message);

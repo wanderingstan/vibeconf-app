@@ -36,8 +36,8 @@
       "entitlements": "entitlements.mac.plist",
       "entitlementsInherit": "entitlements.mac.plist",
       "extendInfo": {
-        "NSMicrophoneUsageDescription": "Vibeconferencing needs microphone access to enable bot audio in Google Meet calls.",
-        "NSCameraUsageDescription": "Vibeconferencing needs camera access to display the bot's virtual camera in Google Meet calls.",
+        "NSMicrophoneUsageDescription": "Open Meetings needs microphone access to enable bot audio in Google Meet calls.",
+        "NSCameraUsageDescription": "Open Meetings needs camera access to display the bot's virtual camera in Google Meet calls.",
         "LSAppNapIsDisabled": true
       }
     },

@@ -472,7 +472,7 @@ async function announceNewCalls(meetUrls) {
   if (!news.length || !Notification.isSupported() || process.env.VIBECONF_NO_NOTIFICATIONS) return;
   const n = new Notification({
     title: 'Google Meet Detected',
-    body: `Found call: ${news[0]}. Add a bot to it from Vibeconferencing.`,
+    body: `Found call: ${news[0]}. Add a bot to it from Open Meetings.`,
     silent: false,
   });
   n.on('click', () => {
@@ -500,7 +500,7 @@ async function scanTick() {
         dialog.showMessageBox({
           type: 'warning',
           title: 'Permission needed to detect Google Meet',
-          message: 'Vibeconferencing needs Automation permission to find your active Google Meet call.',
+          message: 'Open Meetings needs Automation permission to find your active Google Meet call.',
           detail: 'Open System Settings → Privacy & Security → Automation, then enable the checkbox under Vibeconferencing for your browser (Google Chrome / Brave / Safari).',
           buttons: ['Open System Settings', 'Later'],
           defaultId: 0,
@@ -1262,8 +1262,8 @@ async function confirmQuit() {
     buttons: ['Keep running', 'Quit anyway'],
     defaultId: 0,
     cancelId: 0,
-    title: 'Quit Vibeconferencing?',
-    message: 'Quit Vibeconferencing?',
+    title: 'Quit Open Meetings?',
+    message: 'Quit Open Meetings?',
     detail,
     checkboxLabel: "Don't ask again",
     checkboxChecked: false,
@@ -1352,20 +1352,23 @@ function openAppSettings() {
 
 function installMenu() {
   if (process.platform !== 'darwin') return;
+  const { DISPLAY_NAME } = require('./display-name.js');
+  // The native About panel says app.name (Vibeconferencing) unless told otherwise.
+  app.setAboutPanelOptions({ applicationName: DISPLAY_NAME });
   Menu.setApplicationMenu(Menu.buildFromTemplate([
     {
-      label: app.name,
+      label: DISPLAY_NAME,
       submenu: [
-        { role: 'about' },
+        { role: 'about', label: `About ${DISPLAY_NAME}` },
         { label: 'Check for Updates…', click: () => { if (appUpdater) appUpdater.check({ silentWhenCurrent: false }); } },
         { type: 'separator' },
         { label: 'Settings…', accelerator: 'Command+,', enabled: !!relay.port, click: () => openAppSettings() },
         { type: 'separator' },
-        { role: 'hide' },
+        { role: 'hide', label: `Hide ${DISPLAY_NAME}` },
         { role: 'hideOthers' },
         { role: 'unhide' },
         { type: 'separator' },
-        { label: `Quit ${app.name}`, accelerator: 'Command+Q', click: () => { requestQuit(); } },
+        { label: `Quit ${DISPLAY_NAME}`, accelerator: 'Command+Q', click: () => { requestQuit(); } },
       ],
     },
     { role: 'editMenu' },
@@ -1391,8 +1394,8 @@ function createWindow() {
     width: SIDEBAR_W + PANEL_W,
     height: 760,
     minHeight: 520,
-    backgroundColor: '#FFF4DA', // --cream, so nothing flashes dark before the page paints
-    title: 'Vibeconferencing',
+    backgroundColor: '#F6F5F1', // --cream, so nothing flashes dark before the page paints
+    title: 'Open Meetings',
     icon: path.join(__dirname, 'icon.png'), // Windows / Linux taskbar
     webPreferences: {
       preload: path.join(__dirname, 'preload-supervisor.js'),
@@ -1409,7 +1412,7 @@ function createWindow() {
       nodeIntegration: false,
     },
   });
-  panelHost.setBackgroundColor('#FFF4DA');
+  panelHost.setBackgroundColor('#F6F5F1');
   // The hosted panel's own warnings and errors, in the supervisor's log: the
   // first place a relay gap (a call that did not cross) shows up.
   panelHost.webContents.on('console-message', (e) => {

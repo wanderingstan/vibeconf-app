@@ -1,6 +1,7 @@
 /* ── The site's system, in the app ──────────────────────────────────────────
-   Decided 2026-09-06 (Seth + Stan): the Fluent palette + Syne, the same tokens
-   as vibeconferencing.com. Layer 1 only here, see docs/STYLE-GUIDE.md: cream
+   Open Meetings (Dec 2026): the same palette and type as the website's
+   theme.ts: ink on warm paper, one teal accent, Bricolage Grotesque, Inter,
+   JetBrains Mono. It replaced the Fluent cream/plum/pink of Sept 2026. Layer 1 only here, see docs/STYLE-GUIDE.md: cream
    grounds, ink lines, mono eyebrows, the face big, native controls left
    native. No billboard type, seals or grain at app density.
 
@@ -8,37 +9,52 @@
    (Stan, 2026-09-07 — "the window is the identity"), so the user's own avatar
    background fills it and the chrome on top of it keeps its dark scrims and
    light text, because it has to survive any artwork someone picks. Everything
-   that is app furniture rather than the bot sits on cream. */
+   that is app furniture rather than the bot sits on paper. */
 :root {
-  --cream: #FFF4DA;
-  --paper: #FFFDF7;
-  --paper-lo: #FFE7B3;
-  --ink: #4A3140;         /* the Fluent set's darkest pixel is #3F2831 — nothing pure */
-  --ink-soft: #6B5566;
-  --ink-faint: #9A8798;   /* decorative only — fails contrast for body text */
-  --pink: #E62776;        /* brand accent; Leave Call */
-  --pink-deep: #B31199;
-  --magenta: #9F0BA4;     /* links, eyebrows */
-  /* Call green: the Fluent set's own green (🤮 1f92e), for the buttons that
-     START a call. Green = call, red = hang up, the way every phone draws it;
-     pink on the call button read as hang-up (Stan, 2026-09-24). Labelled in
-     --ink, not cream: ink on it is 5.8:1, cream would be under 2:1. */
-  --go: #44CE81;
-  --go-deep: #3BBE74;     /* hover; still 4.9:1 against --ink */
-  --ok-ink: #1E7A47;      /* "works" status text on cream/paper (5.2:1) */
-  --line: #F1D9A4;
-  /* Soft plum, falling down-and-LEFT: the key light is upper-right, because
-     that's where every Fluent face is lit from. Never a hard black offset. */
-  --shadow: -1px 2px 6px rgba(74, 49, 64, 0.20);
-  --shadow-lo: -1px 1px 3px rgba(74, 49, 64, 0.14);
+  /* Checkboxes and radios take the accent (iOS-style coloured "on"). Chromium
+     picks a dark checkmark for a light accent like teal. */
+  accent-color: #3ECFCF;
+  /* The Open Meetings palette (Dec 2026, the website's theme.ts): ink and
+     warm paper, one accent. Teal is bright, so it is a FILL with ink text,
+     never text on paper. The old token names are kept so every rule below
+     still reads; their values are the new system's. */
+  --cream: #F6F5F1;       /* the ground: OM paper */
+  --paper: #FFFFFF;       /* cards and controls on the ground */
+  --paper-lo: #E2F7F7;    /* hover, selected, tags: OM teal tint */
+  --ink: #111114;
+  --ink-soft: #5D5D66;
+  --ink-faint: #8A8A93;   /* decorative only: fails contrast for body text */
+  --accent: #3ECFCF;      /* OM teal: the one primary action colour */
+  --accent-hover: #2EBDBD;
+  --danger: #C2412D;      /* errors, Leave Call, Delete: 5.0:1 on paper */
+  --danger-deep: #A3321F;
+  --pink: var(--accent);        /* legacy name: accent fills, focus rings, the ✦ */
+  --pink-deep: var(--danger);   /* legacy name: error text and danger borders */
+  --magenta: var(--ink);        /* legacy name: links, eyebrows */
+  /* Primary is teal with an ink label, as the site's buttons are. The buttons
+     that START a call are green, the way every phone draws it (Stan,
+     2026-12-15); Leave is red. Ink on the green is 9:1. */
+  --go: var(--accent);
+  --go-deep: var(--accent-hover);
+  --call: #34C759;
+  --call-hover: #2DB24F;
+  /* Secondary buttons: a quiet solid fill, no border (the site's pills). */
+  --btn-2: #EAE9E4;
+  --btn-2-hover: #DFDED8;
+  --ok-ink: #1E7A47;      /* "works" status text on paper (5.2:1) */
+  --line: #E4E2DB;
+  /* Soft and neutral, falling down-and-LEFT: the key light is upper-right,
+     because that's where every Fluent face is lit from. */
+  --shadow: -1px 2px 6px rgba(17, 17, 20, 0.20);
+  --shadow-lo: -1px 1px 3px rgba(17, 17, 20, 0.14);
   /* Light text straight on the bot's artwork (name, gear): a tight black
      outline so edges hold on light art, plus a soft shadow for depth. */
   --art-outline: drop-shadow(0 0 1px rgba(0, 0, 0, 0.9)) drop-shadow(0 1px 3px rgba(0, 0, 0, 0.8));
-  --font-display: 'Syne', Futura, 'Trebuchet MS', sans-serif;
-  --font-body: 'DM Sans', 'Avenir Next', -apple-system, sans-serif;
+  --font-display: 'Bricolage Grotesque', 'Inter', system-ui, sans-serif;
+  --font-body: 'Inter', system-ui, -apple-system, sans-serif;
   --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
   /* On-art chrome (the hero): light text that survives any background. */
-  --on-art: #FFF4DA;
+  --on-art: #FFFFFF;
 }
 
 * {
@@ -97,7 +113,7 @@ pre,
 h1 {
   font-family: var(--font-display);
   font-size: 17px;
-  font-weight: 800;
+  font-weight: 700;
   letter-spacing: -0.01em;
   margin-bottom: 12px;
   color: var(--ink);
@@ -109,7 +125,7 @@ h2 {
   font-size: 10px;
   font-weight: 700;
   margin-bottom: 8px;
-  color: var(--magenta);
+  color: var(--ink-soft);
   text-transform: uppercase;
   letter-spacing: 0.18em;
 }
@@ -188,15 +204,16 @@ select:focus {
   line-height: 1.4;
 }
 
-/* Buttons: Syne, pill, 1.5px ink border. The primary is the one green (call)
-   thing in a window; everything else is paper. */
+/* Buttons: Inter 600, solid pills, no border and no shadow (the site's
+   tealButton). The primary is the one teal thing in a window; everything else
+   is a quiet grey fill. */
 button {
   padding: 8px 16px;
   border-radius: 999px;
-  border: 1.5px solid var(--ink);
+  border: none;
   font-size: 12.5px;
-  font-weight: 700;
-  font-family: var(--font-display);
+  font-weight: 600;
+  font-family: var(--font-body);
   cursor: pointer;
   width: 100%;
   margin-bottom: 8px;
@@ -205,7 +222,6 @@ button {
 button.primary {
   background: var(--go);
   color: var(--ink);
-  box-shadow: var(--shadow);
 }
 
 button.primary:hover:not(:disabled) {
@@ -213,12 +229,12 @@ button.primary:hover:not(:disabled) {
 }
 
 button:not(.primary) {
-  background: var(--paper);
+  background: var(--btn-2);
   color: var(--ink);
 }
 
 button:not(.primary):hover:not(:disabled) {
-  background: var(--paper-lo);
+  background: var(--btn-2-hover);
 }
 
 button:disabled {
@@ -231,9 +247,8 @@ button:disabled {
    the bot is mid-join. Drop the accent entirely so the control goes grey and
    flat, the way a disabled button is expected to look. */
 button.primary:disabled {
-  background: var(--paper-lo);
+  background: var(--btn-2);
   color: var(--ink-faint);
-  border-color: var(--ink-faint);
   opacity: 0.85; /* the colour carries the state */
 }
 
@@ -423,11 +438,11 @@ body[data-titlebar] .hero-notices {
 }
 button.notice-action {
   width: auto; margin: 0; flex: 0 0 auto;
-  background: var(--pink); border: 1.5px solid var(--ink); color: var(--cream);
+  background: var(--pink); border: none; color: var(--ink);
   border-radius: 999px; padding: 5px 12px;
   font-weight: 700; font-size: 11.5px; white-space: nowrap; cursor: pointer;
 }
-button.notice-action:hover:not(:disabled) { background: var(--pink-deep); }
+button.notice-action:hover:not(:disabled) { background: var(--accent-hover); }
 
 .participant-row {
   display: flex;
@@ -574,16 +589,19 @@ button.screen-close {
   display: inline-flex; align-items: center; justify-content: center;
   border: none; cursor: pointer;
   font-size: 19px; line-height: 1; border-radius: 50%;
-  /* Filled ink: this is the affirmative "done" action, iOS-style. Opaque, so
-     no backdrop-filter is needed to keep text scrolling underneath from
-     showing through. iOS greys this out until something has changed; we don't
-     track a dirty state (each control here saves as you touch it), so it
-     stays filled. */
-  background: var(--ink);
-  color: var(--cream);
+  /* iOS-style: a grey ✕ ("dismiss") until something on the page changes,
+     then a filled teal ✓ ("done"), set by setSettingsDirty() in panel.js.
+     Every control saves as it is touched; the ✓ is the confirmation. Opaque,
+     so no backdrop-filter is needed to keep text scrolling underneath from
+     showing through. The soft shadow stays: it floats over the page. */
+  background: var(--btn-2);
+  color: var(--ink);
   box-shadow: var(--shadow);
+  transition: background-color .15s ease;
 }
-button.screen-close:hover:not(:disabled) { background: var(--ink-soft); color: var(--cream); }
+button.screen-close:hover:not(:disabled) { background: var(--btn-2-hover); color: var(--ink); }
+button.screen-close.is-dirty { background: var(--accent); }
+button.screen-close.is-dirty:hover:not(:disabled) { background: var(--accent-hover); }
 /* (A 146px dodge lived here for the Windows caption-button overlay. Windows has
    a standard title bar again — see titleBarOptions in main.js — so nothing
    floats over this button any more. macOS needs no nudge: controls are
@@ -702,7 +720,7 @@ button.back-btn {
 
 button.back-btn:hover:not(:disabled) {
   background: none;
-  color: var(--pink-deep);
+  color: var(--ink-soft);
 }
 
 .nav-buttons {
@@ -749,7 +767,7 @@ button.auth-action-btn {
 
 button.auth-action-btn:hover:not(:disabled) {
   background: none;
-  color: var(--pink-deep);
+  color: var(--ink-soft);
 }
 
 /* Live caption feed — the bot's-eye view (#troubleshooting) */
@@ -791,13 +809,13 @@ button.auth-action-btn:hover:not(:disabled) {
   font-size: 11.5px;
   padding: 4px 12px;
   border-radius: 999px;
-  border: 1.5px solid var(--ink);
-  background: var(--paper);
+  border: none;
+  background: var(--btn-2);
   color: var(--ink);
   cursor: pointer;
   white-space: nowrap;
 }
-.popout-btn:hover { background: var(--paper-lo); }
+.popout-btn:hover { background: var(--btn-2-hover); }
 
 /* Sign-ins section — which Google account is actually signed in */
 .account-email {
@@ -819,7 +837,7 @@ button.auth-action-btn:hover:not(:disabled) {
   text-decoration: underline;
   text-underline-offset: 2px;
 }
-.text-link:hover { color: var(--pink-deep); }
+.text-link:hover { color: var(--ink-soft); }
 
 /* ── Bot identity — the full-bleed avatar banner ────────────────────────────
    The avatar IS the masthead: flush to the window's top / left / right edges,
@@ -929,7 +947,7 @@ body[data-menu-open] .bot-hero { -webkit-app-region: no-drag; }
 .link-provider {
   display: inline-flex; align-items: center; justify-content: center;
   width: 22px; height: 22px; border-radius: 50%;
-  background: rgba(255, 253, 247, 0.9);
+  background: rgba(255, 255, 255, 0.9);
   box-shadow: var(--shadow-lo);
 }
 .link-provider .conn-logo { width: 14px; height: 14px; }
@@ -1062,8 +1080,8 @@ button.agent-namebtn {
   padding: 3px 12px 3px 12px; margin: 0; border-radius: 999px;
   text-align: left;
 }
-button.agent-namebtn:hover:not(:disabled) { background: rgba(74, 49, 64, 0.45); }
-/* The name, in the display face. Syne is wider than Google Sans, so long names
+button.agent-namebtn:hover:not(:disabled) { background: rgba(17, 17, 20, 0.45); }
+/* The name, in the display face. A display face runs wider than body text, so long names
    (“Optimus Prime”) run out of room at 380 sooner — fitBotName() in panel.js
    steps this size down to 15px before the ellipsis takes over. */
 .agent-name {
@@ -1072,7 +1090,6 @@ button.agent-namebtn:hover:not(:disabled) { background: rgba(74, 49, 64, 0.45); 
      the ellipsis nor fitBotName() could ever see a long name overflow. */
   display: block; min-width: 0;
   font-family: var(--font-display);
-  /* 700, not 800: user text, often with a g — Syne's g stub reads cut off at 800 (Seth, Sept 8). */
   font-size: 26px; font-weight: 700; color: var(--on-art); letter-spacing: -0.01em;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
@@ -1095,7 +1112,7 @@ button.agent-gear {
   background: none; border: none; color: var(--on-art); cursor: pointer;
   font-size: 26px; line-height: 1; border-radius: 50%;
 }
-button.agent-gear:hover:not(:disabled) { background: rgba(74, 49, 64, 0.45); color: var(--on-art); }
+button.agent-gear:hover:not(:disabled) { background: rgba(17, 17, 20, 0.45); color: var(--on-art); }
 /* Everything that sits ON the avatar as a ghost control (the name, the gear,
    and the 👀 / + / 🧠 / 🚧 row) gets its black outline the same way: as a
    filter on the BUTTON. Two reasons it is not text-shadow / an icon filter:
@@ -1127,16 +1144,16 @@ body[data-call-state="in-call"] button.agent-namebtn:hover:not(:disabled) { back
 .hero-incall { display: none; }
 body[data-call-state="in-call"] .hero-precall { display: none; }
 body[data-call-state="in-call"] .hero-incall { display: block; }
-/* Leave takes the hot pink, the reddest colour in the palette, now that Call
-   is green: the two used to be pink and magenta, nearly indistinguishable. */
-button.primary.danger { background: var(--pink); color: var(--cream); }
-button.primary.danger:hover:not(:disabled) { background: var(--pink-deep); }
+/* Call is green, Leave is red: hang up and call never look alike. */
+button.call:not(.danger) { background: var(--call); color: var(--ink); }
+button.call:not(.danger):hover:not(:disabled) { background: var(--call-hover); }
+button.primary.danger { background: var(--danger); color: #fff; }
+button.primary.danger:hover:not(:disabled) { background: var(--danger-deep); }
 /* On the avatar, Call and Leave sit on whatever artwork the user picked, and
-   that can be the same green or pink as the button (Jimmy's default is a
-   green park). A dark ring plus a soft drop, the same black-outline lift the
-   name and icons get, keeps the pill's edge no matter what is behind it. */
+   that can be close to the button's own colour. A soft drop (no outline,
+   the buttons are solid pills) keeps the pill off the art. */
 .bot-hero button.primary:not(:disabled) {
-  box-shadow: 0 0 0 1.5px rgba(0, 0, 0, 0.55), 0 2px 8px rgba(0, 0, 0, 0.5);
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.45);
 }
 /* Primary action + the ⋯ that reveals manual URL entry, on one line. The
    primary flexes so it stays the obvious target; ⋯ is a fixed ghost square. */
@@ -1173,7 +1190,7 @@ button.join-more {
   color: var(--on-art);
   font-size: 15px; line-height: 1;
 }
-button.join-more:hover:not(:disabled) { background: rgba(74, 49, 64, 0.45); color: var(--on-art); }
+button.join-more:hover:not(:disabled) { background: rgba(17, 17, 20, 0.45); color: var(--on-art); }
 /* The bot's-view toggle swaps 👀 for ✕ once the view is popped out. Both are
    drawn art in the same icon box now, so neither needs a size correction — the
    .is-close class survives only as a state hook for anything that wants it. */
@@ -1220,7 +1237,7 @@ button.join-more[aria-expanded="true"] .join-caret { rotate: 45deg; }
   background: none; border: none; color: var(--on-art); cursor: pointer;
   font-size: 13px; border-radius: 6px;
 }
-.call-url-copy:hover { background: rgba(74, 49, 64, 0.45); color: var(--on-art); }
+.call-url-copy:hover { background: rgba(17, 17, 20, 0.45); color: var(--on-art); }
 
 /* #305 — the bot's effective working dir under the Claude Working Directory field. */
 .workdir-path {
@@ -1258,13 +1275,13 @@ button.join-more[aria-expanded="true"] .join-caret { rotate: 45deg; }
   font-weight: 600;
   line-height: 1.6;
   border-radius: 999px;
-  border: 1.5px solid rgba(255, 244, 218, 0.55);
-  background: rgba(74, 49, 64, 0.55);
+  border: 1.5px solid rgba(246, 245, 241, 0.55);
+  background: rgba(17, 17, 20, 0.55);
   color: var(--on-art);
   cursor: pointer;
   white-space: nowrap;
 }
-.share-window-btn:hover:not(:disabled) { background: rgba(74, 49, 64, 0.85); border-color: var(--on-art); }
+.share-window-btn:hover:not(:disabled) { background: rgba(17, 17, 20, 0.85); border-color: var(--on-art); }
 .share-window-btn:disabled { opacity: 0.55; cursor: default; }
 
 /* ── Chrome icon sizes ────────────────────────────────────────────────────────
@@ -1355,8 +1372,8 @@ button.join-more .ui-icon { width: 20px; height: 20px; vertical-align: -0.3em; }
   flex: 1 1 0; min-width: 0; width: auto;
   display: flex; flex-direction: column; align-items: center; gap: 4px;
   padding: 10px 4px;
-  background: var(--paper); color: var(--ink);
-  border: 1.5px solid var(--ink); border-radius: 6px; cursor: pointer;
+  background: var(--btn-2); color: var(--ink);
+  border: none; border-radius: 6px; cursor: pointer;
   font-family: var(--font-body); font-weight: 500;
 }
 .ts-feedback .fb-emoji { font-size: 24px; line-height: 1; }
@@ -1370,7 +1387,7 @@ button.join-more .ui-icon { width: 20px; height: 20px; vertical-align: -0.3em; }
   .ts-feedback .fb-row { flex-wrap: wrap; }
   .ts-feedback button { flex: 1 1 auto; min-width: 96px; }
 }
-.ts-feedback button:hover { background: var(--paper-lo); }
+.ts-feedback button:hover { background: var(--btn-2-hover); }
 /* Flash green on click. The whole point is confirming the mark landed without
    stealing attention from the call. */
 /* Submit feedback you can't miss. Mid-call the click is often peripheral —
@@ -1383,7 +1400,7 @@ button.join-more .ui-icon { width: 20px; height: 20px; vertical-align: -0.3em; }
   100% { transform: scale(1); }
 }
 .ts-feedback button.logged {
-  background: var(--pink); border-color: var(--ink); color: var(--cream);
+  background: var(--pink); color: var(--ink);
   animation: fb-pop 320ms ease-out;
 }
 /* The note flashes too, so it is obvious the typed text went WITH the click
@@ -1437,7 +1454,7 @@ button.join-more .ui-icon { width: 20px; height: 20px; vertical-align: -0.3em; }
 }
 .brain-feed .l-say  { color: var(--ink); }
 .brain-feed .l-tool { color: var(--magenta); }
-.brain-feed .l-ask  { color: var(--pink-deep); }
+.brain-feed .l-ask  { color: var(--ink); font-weight: 600; }
 /* Reasoning. Dimmer than speech and italic — it is the agent's private working,
    so it should read as an aside rather than compete with what it actually said. */
 .brain-feed .l-think { color: var(--ink-soft); font-style: italic; }
@@ -1540,10 +1557,10 @@ html.on-air.hosted .hero-art .agent-avatar-emoji-img { cursor: default; }
 button.card-tool {
   width: 32px; height: 32px; padding: 0; margin: 0; border-radius: 50%;
   display: inline-flex; align-items: center; justify-content: center;
-  background: rgba(74, 49, 64, 0.62); border: 1px solid rgba(0, 0, 0, 0.45);
+  background: rgba(17, 17, 20, 0.62); border: 1px solid rgba(0, 0, 0, 0.45);
   color: var(--on-art); font-size: 17px; box-shadow: none;
 }
-button.card-tool:hover:not(:disabled) { background: rgba(74, 49, 64, 0.88); color: var(--on-art); }
+button.card-tool:hover:not(:disabled) { background: rgba(17, 17, 20, 0.88); color: var(--on-art); }
 /* Only what can do something: Brain needs a call (before one there is no
    activity), Troubleshoot a call or a join under way (a join stuck in a lobby
    is when it helps most); Bot's view always works. */
@@ -1560,10 +1577,10 @@ html.joining button.cancel-join { display: inline-flex; }
 .hosted .bot-hero button.card-share {
   position: absolute; left: 8px; bottom: 8px; z-index: 4; margin: 0;
   height: 32px; padding: 0 12px; border-radius: 16px;
-  background: rgba(74, 49, 64, 0.62); border: 1px solid rgba(0, 0, 0, 0.45);
+  background: rgba(17, 17, 20, 0.62); border: 1px solid rgba(0, 0, 0, 0.45);
   color: var(--on-art); font-size: 12px; box-shadow: none;
 }
-.hosted .bot-hero button.card-share:hover:not(:disabled) { background: rgba(74, 49, 64, 0.88); color: var(--on-art); }
+.hosted .bot-hero button.card-share:hover:not(:disabled) { background: rgba(17, 17, 20, 0.88); color: var(--on-art); }
 
 /* Notices below the card, in the flow, rather than across a small face. */
 .hosted .hero-notices {
@@ -1593,16 +1610,16 @@ body[data-call-state="in-call"] #hostedControls { display: none; }
 .hosted .call-url-copy:hover { background: var(--paper-lo); color: var(--ink); }
 .hosted .hero-incall .join-row { justify-content: stretch; }
 .hosted .hero-incall .join-row .primary { width: 100%; padding: 10px 16px; font-size: 15px; }
-button.hosted-open-call { width: 100%; margin: 8px 0 0; padding: 10px 16px; font-size: 15px; background: var(--paper); color: var(--ink); }
-button.hosted-open-call:hover:not(:disabled) { background: var(--paper-lo); }
-.hosted .share-window-btn { margin: 0 0 8px; border-color: var(--ink); background: var(--paper); color: var(--ink); }
+button.hosted-open-call { width: 100%; margin: 8px 0 0; padding: 10px 16px; font-size: 15px; background: var(--btn-2); color: var(--ink); }
+button.hosted-open-call:hover:not(:disabled) { background: var(--btn-2-hover); }
+.hosted .share-window-btn { margin: 0 0 8px; border: none; background: var(--btn-2); color: var(--ink); }
 
 /* On air: from joining until the bot has left, the pane goes dark, the way
    calling apps switch from their light app to a dark call. The palette is
    the website's own call view (src/darkTheme.ts there, Google Meet's dark),
    per the style guide's "what stays dark". Done by redefining the pane's
    colour tokens, so everything in it follows; the Settings screen is another
-   screen and stays light. Brand pink stays for the live dot and Leave. */
+   screen and stays light. Teal stays for the live dot, red for Leave. */
 html.on-air #mainScreen {
   --cream: #202124;
   --paper: #2d2e30;
@@ -1611,14 +1628,16 @@ html.on-air #mainScreen {
   --ink-soft: #9aa0a6;
   --ink-faint: #80868b;
   --line: #3c4043;
-  --magenta: #f48fc0;
+  --btn-2: #3c4043;
+  --btn-2-hover: #4a4e52;
+  --magenta: var(--accent);   /* teal reads as text on the dark ground */
   --shadow: 0 1px 4px rgba(0, 0, 0, 0.5);
   --shadow-lo: 0 1px 2px rgba(0, 0, 0, 0.4);
 }
 .hosted #mainScreen,
 .hosted #mainScreen .container { background: var(--cream); color: var(--ink); transition: background-color .35s ease, color .35s ease; }
 /* Labels that sit on a colour keep their own contrast whatever the ground:
-   green is labelled dark, pink light (docs/STYLE-GUIDE.md). */
+   teal is labelled ink, red white (docs/STYLE-GUIDE.md). */
 html.on-air #mainScreen button.primary:not(.danger) { color: #202124; }
 html.on-air #mainScreen button.primary.danger { color: #fff; }
 html.on-air .hosted .bot-hero,
@@ -1646,14 +1665,14 @@ button.url-clear {
 }
 button.url-clear:hover:not(:disabled) { background: var(--ink-faint); color: var(--paper); }
 
-/* Delete <bot>, at the foot of its Edit page: set apart, pink-outlined (not a
-   filled button: one primary per window), with what it does spelled out. */
+/* Delete <bot>, at the foot of its Edit page: set apart, a grey pill with red
+   text (not a red fill: one primary per window) that turns red on hover. */
 .delete-bot-zone { margin: 28px 0 8px; padding-top: 16px; border-top: 1px solid var(--line); }
 button.delete-bot-btn {
   width: auto; margin: 0; padding: 7px 18px;
-  background: var(--paper); color: var(--pink-deep); border-color: var(--pink-deep);
+  background: var(--btn-2); color: var(--danger);
 }
-button.delete-bot-btn:hover:not(:disabled) { background: var(--pink-deep); color: var(--cream); }
+button.delete-bot-btn:hover:not(:disabled) { background: var(--danger); color: #fff; }
 .delete-bot-note { margin-top: 6px; font-size: 11.5px; color: var(--ink-soft); }
 
 /* About <bot>. Left-aligned throughout, so a wide window never puts a label
@@ -1661,7 +1680,7 @@ button.delete-bot-btn:hover:not(:disabled) { background: var(--pink-deep); color
 .hosted-about { margin-top: 26px; }
 .hosted-eyebrow {
   font-family: var(--font-mono); font-size: 11px; font-weight: 700;
-  letter-spacing: .18em; text-transform: uppercase; color: var(--magenta);
+  letter-spacing: .18em; text-transform: uppercase; color: var(--ink-soft);
   margin-bottom: 4px;
 }
 .hosted-eyebrow::before { content: '\2726  '; color: var(--pink); }
@@ -1680,13 +1699,13 @@ button.about-act {
   text-decoration: underline; text-underline-offset: 3px;
   display: inline-flex; align-items: center;
 }
-button.about-act:hover:not(:disabled) { background: none; color: var(--pink-deep); }
+button.about-act:hover:not(:disabled) { background: none; color: var(--ink-soft); }
 button.about-play {
   width: 26px; height: 26px; padding: 0; margin: 0; border-radius: 50%;
   display: inline-flex; align-items: center; justify-content: center;
-  border: 1.5px solid var(--ink); background: var(--paper); color: var(--ink); font-size: 12px;
+  border: none; background: var(--btn-2); color: var(--ink); font-size: 12px;
 }
-button.about-play:hover:not(:disabled) { background: var(--paper-lo); }
+button.about-play:hover:not(:disabled) { background: var(--btn-2-hover); }
 button.hosted-edit {
   width: auto; margin: 14px 0 0; padding: 7px 18px;
   display: inline-flex; align-items: center;

@@ -139,7 +139,7 @@
             <!-- #555: a way out of a join that is stuck navigating, joining or
                  knocking. Shown only while joining (html.joining, panel.css). -->
             <button id="cancelJoinBtn" class="cancel-join" title="Stop joining this call">Cancel</button>
-            <button id="joinBtn" class="primary" title="Calls open in Chrome/Safari are detected automatically. You can also type /join-call in any Claude Code session.">Call now</button>
+            <button id="joinBtn" class="primary call" title="Calls open in Chrome/Safari are detected automatically. You can also type /join-call in any Claude Code session.">Call now</button>
             <!-- Manual entry. A + rather than a disclosure triangle, because what
                  it reveals is literally "Add <bot> to call" — so the control can
                  say what it DOES instead of only "there is more below". Rotated
@@ -197,8 +197,8 @@
                banner is what lets the avatar fill the whole window in the
                small (pre-call) state — as its own row below, it left a band of
                grey above and below itself. -->
-          <div class="app-footer" title="Vibeconferencing, and your vibeconferencing.com login (for the shared whiteboard rooms; signing in once covers all bots).">
-            <span class="app-footer-name">Vibeconferencing</span>
+          <div class="app-footer" title="Open Meetings, and your vibeconferencing.com login (for the shared whiteboard rooms; signing in once covers all bots).">
+            <span class="app-footer-name">Open Meetings</span>
             <span id="appVersion" class="app-version"></span>
             <span id="userIdStatus">checking…</span>
             <button id="userSignInMainBtn" class="auth-action-btn" style="display:none">Sign in</button>
@@ -239,8 +239,8 @@
              check is defined once (scripts/gen-ui-icons.mjs) rather than being a
              second hand-written path here. Sized to 26px in panel.css so it
              spans ~half the circle, as Apple's does. -->
-        <button id="backFromSettingsBtn" class="screen-close" aria-label="Done" title="Done, back to the bot (Esc)">
-          <i class="ui-icon ui-icon-check" aria-hidden="true"></i>
+        <button id="backFromSettingsBtn" class="screen-close" aria-label="Close" title="Close, back to the bot (Esc)">
+          <i class="ui-icon ui-icon-close" aria-hidden="true"></i>
         </button>
       </div>
 
@@ -267,7 +267,7 @@
              the muted .popout-btn style it read as a settings action — the one
              thing it is not. The label is rewritten with the bot's name by
              updateSetupCallBtnLabel(); this text is the pre-paint fallback. -->
-        <button id="setupCallBtn" class="primary" title="Run a guided setup call: pick a name, voice, emoji, and more, live in a call">Call your bot for setup</button>
+        <button id="setupCallBtn" class="primary call" title="Run a guided setup call: pick a name, voice, emoji, and more, live in a call">Call your bot for setup</button>
       </div>
 
       <!-- Name first — it's the bot's identity and the thing the panel shows.
@@ -289,7 +289,7 @@
           <input type="checkbox" id="realtimeVoice" />
           <span>Realtime voice <span class="helper-text">(experiment)</span></span>
         </label>
-        <div style="font-size:11px;color:#6B5566;margin-top:2px;line-height:1.4">
+        <div style="font-size:11px;color:#5D5D66;margin-top:2px;line-height:1.4">
           This bot hears the call as audio and answers in under a second, in one of
           OpenAI's voices, with Claude feeding it facts behind the scenes. It replaces
           the voice settings below. Needs an OpenAI key in <strong>App Settings</strong> (⌘,),
@@ -305,7 +305,7 @@
       <div class="field" id="realtimeVoiceNameField" style="display:none">
         <label for="realtimeVoiceName">Voice</label>
         <select id="realtimeVoiceName"></select>
-        <div style="font-size:11px;color:#6B5566;margin-top:2px">
+        <div style="font-size:11px;color:#5D5D66;margin-top:2px">
           OpenAI's voices, not ElevenLabs'. A realtime bot never calls ElevenLabs, so these
           are the only voices it can use. No cloning, and the choice is fixed for the length
           of a call. Takes effect the next time the bot joins.
@@ -320,11 +320,11 @@
         <!-- Mid-call the audible audition is skipped (#394) — the human is
              already listening to the live call — so this note is the only
              feedback that a voice pick registered. Shown briefly, then cleared. -->
-        <div id="voiceSetNote" style="display:none;font-size:11px;color:#4A3140;margin-top:4px;line-height:1.4"></div>
+        <div id="voiceSetNote" style="display:none;font-size:11px;color:#111114;margin-top:4px;line-height:1.4"></div>
         <!-- Why ElevenLabs voices are missing, when we know. A scoped key that
              lacks `voices_read` 401s the list call while TTS still works, which
              otherwise looks identical to "no key set". -->
-        <div id="elevenVoiceError" style="display:none;font-size:11px;color:#B31199;margin-top:4px;line-height:1.4"></div>
+        <div id="elevenVoiceError" style="display:none;font-size:11px;color:#C2412D;margin-top:4px;line-height:1.4"></div>
         <!-- The way in when the LIST is unavailable. A key scoped without
              `voices_read` can synthesise but not enumerate, so pasting an id is
              the only route to an ElevenLabs voice — which makes this belong
@@ -336,15 +336,15 @@
         <div class="field" id="ttsVoiceIdField" style="display:none;margin-top:8px">
           <label for="ttsVoiceId">ElevenLabs Voice ID</label>
           <input type="text" id="ttsVoiceId" placeholder="CwhRBWXzGAHq8TQ4Fs17" />
-          <div style="font-size:11px;color:#6B5566;margin-top:2px">Paste the id from the end of the voice's page URL on elevenlabs.io. Overrides the picker above.</div>
+          <div style="font-size:11px;color:#5D5D66;margin-top:2px">Paste the id from the end of the voice's page URL on elevenlabs.io. Overrides the picker above.</div>
         </div>
-        <div style="font-size:11px;color:#6B5566;margin-top:2px">
+        <div style="font-size:11px;color:#5D5D66;margin-top:2px">
           Every voice available right now, best first. ElevenLabs voices appear once a key is set in <strong>App Settings</strong> (⌘,); Voicebox voices when its local app is running.
-          <a href="#" id="refreshVoicesBtn" style="color:#9F0BA4;text-decoration:underline">Refresh voices</a><!--
+          <a href="#" id="refreshVoicesBtn" style="color:#111114;text-decoration:underline">Refresh voices</a><!--
             The separator lives INSIDE the span with the link, so hiding it on
             non-macOS doesn't leave a dangling " · ".
        --><span id="macVoicesLink"> ·
-          <a href="#" id="openVoiceSettingsBtn" style="color:#9F0BA4;text-decoration:underline">Download more macOS voices…</a></span>
+          <a href="#" id="openVoiceSettingsBtn" style="color:#111114;text-decoration:underline">Download more macOS voices…</a></span>
         </div>
       </div>
 
@@ -417,7 +417,7 @@
         </select>
         <div style="display:flex;align-items:center;gap:8px;margin-top:6px">
           <button id="chooseAvatarBgBtn" class="popout-btn">Choose image…</button>
-          <span id="avatarBgStatus" style="font-size:11px;color:#4A3140"></span>
+          <span id="avatarBgStatus" style="font-size:11px;color:#111114"></span>
         </div>
       </div>
 
@@ -601,7 +601,7 @@
             <input type="checkbox" id="sessionPerCalendarInvitees" />
             Separate sessions for each calendar meeting
           </label>
-          <div style="font-size:11px;color:#6B5566;margin-top:2px">If enabled, each unique set of meeting participants gets its own session. If disabled, all calendar meetings with this bot share the same session.</div>
+          <div style="font-size:11px;color:#5D5D66;margin-top:2px">If enabled, each unique set of meeting participants gets its own session. If disabled, all calendar meetings with this bot share the same session.</div>
         </div>
       </div>
 
@@ -610,12 +610,12 @@
         <div class="field">
           <label for="claudeModel">Claude Model</label>
           <input type="text" id="claudeModel" placeholder="opus" />
-          <div style="font-size:11px;color:#6B5566;margin-top:2px">Model for the launched Claude session (passed as <code>--model</code>). Blank = <code>opus</code>. Use an alias (<code>sonnet</code>, <code>opus</code>, <code>haiku</code>) or a full model id.</div>
+          <div style="font-size:11px;color:#5D5D66;margin-top:2px">Model for the launched Claude session (passed as <code>--model</code>). Blank = <code>opus</code>. Use an alias (<code>sonnet</code>, <code>opus</code>, <code>haiku</code>) or a full model id.</div>
         </div>
         <div class="field">
           <label for="claudeWorkDir">Working Directory</label>
           <input type="text" id="claudeWorkDir" placeholder="(auto: this bot's trusted folder)" />
-          <div style="font-size:11px;color:#6B5566;margin-top:2px">Where the bot's agent session starts. Leave blank to use this bot's own trusted folder (recommended); set a path to override.</div>
+          <div style="font-size:11px;color:#5D5D66;margin-top:2px">Where the bot's agent session starts. Leave blank to use this bot's own trusted folder (recommended); set a path to override.</div>
           <div class="workdir-row" style="display:flex;align-items:center;gap:8px;margin-top:6px">
             <code id="agentWorkdirPath" class="workdir-path" title="The folder the bot's session actually starts in">…</code>
             <button id="openAgentWorkdirBtn" class="popout-btn" title="Reveal the bot's working folder in Finder">Open in Finder</button>
@@ -624,8 +624,8 @@
         <div class="field">
           <label for="agentSessionId">Session name/id</label>
           <input type="text" id="agentSessionId" placeholder="(the bot’s name)" />
-          <div style="font-size:11px;color:#6B5566;margin-top:2px">The bot keeps <em>one</em> ongoing session and resumes it every launch, instead of starting fresh and forgetting the last call. It follows the bot's name on its own, so you shouldn't need to touch this — rename the bot and the session is renamed too, keeping its history. The name is shown because it's a real handle: <code>claude --resume &lt;name&gt;</code> in the working folder above reaches the same session. Type a name here to take it over (it then stops following the bot's name), or paste a session id to pin this bot to a specific existing session; clear the field to go back to following. Sessions belong to the working directory above, so changing that starts a new one.</div>
-          <div style="font-size:11px;color:#6B5566;margin-top:6px" id="agentSessionStatus">…</div>
+          <div style="font-size:11px;color:#5D5D66;margin-top:2px">The bot keeps <em>one</em> ongoing session and resumes it every launch, instead of starting fresh and forgetting the last call. It follows the bot's name on its own, so you shouldn't need to touch this — rename the bot and the session is renamed too, keeping its history. The name is shown because it's a real handle: <code>claude --resume &lt;name&gt;</code> in the working folder above reaches the same session. Type a name here to take it over (it then stops following the bot's name), or paste a session id to pin this bot to a specific existing session; clear the field to go back to following. Sessions belong to the working directory above, so changing that starts a new one.</div>
+          <div style="font-size:11px;color:#5D5D66;margin-top:6px" id="agentSessionStatus">…</div>
           <!-- A name that isn't the bot's name is legal (see above) but is
                almost always a typo: the field has stopped following renames, so
                the bot resumes a session belonging to some other name. Loud
@@ -642,18 +642,18 @@
         </div>
         <div class="field">
           <label for="agentClaudeMd">Personality (CLAUDE.md)</label>
-          <div style="font-size:11px;color:#6B5566;margin:0 0 6px">The bot's standing instructions, loaded at the start of every call. This is the <code>CLAUDE.md</code> in its working folder. Edit freely.</div>
+          <div style="font-size:11px;color:#5D5D66;margin:0 0 6px">The bot's standing instructions, loaded at the start of every call. This is the <code>CLAUDE.md</code> in its working folder. Edit freely.</div>
           <textarea id="agentClaudeMd" rows="12" spellcheck="false" placeholder="(loading…)" style="width:100%;box-sizing:border-box;font-family:var(--font-mono);font-size:12px;line-height:1.45;resize:vertical"></textarea>
           <div style="display:flex;align-items:center;gap:10px;margin-top:6px">
             <button id="saveAgentClaudeMdBtn" class="popout-btn">Save personality</button>
-            <span id="agentClaudeMdStatus" style="font-size:11px;color:#4A3140"></span>
+            <span id="agentClaudeMdStatus" style="font-size:11px;color:#111114"></span>
           </div>
         </div>
       </div>
 
       <div class="section">
         <h2>Acknowledgments</h2>
-        <div style="font-size:11px;color:#6B5566;margin-bottom:8px">
+        <div style="font-size:11px;color:#5D5D66;margin-bottom:8px">
           When someone finishes speaking, the bot can play a short ack ("Mm-hmm")
           or a longer one ("Let me think about that") while the agent generates a
           real response. Below the short threshold, no ack plays at all.
@@ -661,22 +661,22 @@
         <div class="field">
           <label for="ackShortMin">Short-ack threshold (words)</label>
           <input type="number" id="ackShortMin" min="0" step="1" placeholder="20" />
-          <div style="font-size:11px;color:#6B5566;margin-top:2px">Below this, skip the ack entirely. Default: 20.</div>
+          <div style="font-size:11px;color:#5D5D66;margin-top:2px">Below this, skip the ack entirely. Default: 20.</div>
         </div>
         <div class="field">
           <label for="ackLongMin">Long-ack threshold (words)</label>
           <input type="number" id="ackLongMin" min="0" step="1" placeholder="50" />
-          <div style="font-size:11px;color:#6B5566;margin-top:2px">At or above this, use the longer "let me think" ack. Default: 50.</div>
+          <div style="font-size:11px;color:#5D5D66;margin-top:2px">At or above this, use the longer "let me think" ack. Default: 50.</div>
         </div>
         <div class="field">
           <label for="ackShortPhrases">Short ack phrases (one per line)</label>
           <textarea id="ackShortPhrases" rows="4" style="resize:vertical" placeholder="Mm-hmm.&#10;Okay.&#10;Got it.&#10;Mm."></textarea>
-          <div style="font-size:11px;color:#6B5566;margin-top:2px">Bot picks one at random. The agent can also edit these mid-call via set_preference.</div>
+          <div style="font-size:11px;color:#5D5D66;margin-top:2px">Bot picks one at random. The agent can also edit these mid-call via set_preference.</div>
         </div>
         <div class="field">
           <label for="ackLongPhrases">Long ack phrases (one per line)</label>
           <textarea id="ackLongPhrases" rows="4" style="resize:vertical" placeholder="Let me think about that.&#10;Hmm, let me consider that.&#10;Give me a moment."></textarea>
-          <div style="font-size:11px;color:#6B5566;margin-top:2px">Used when the user spoke a lot. Gives the agent more time to respond.</div>
+          <div style="font-size:11px;color:#5D5D66;margin-top:2px">Used when the user spoke a lot. Gives the agent more time to respond.</div>
         </div>
       </div>
     </div>
@@ -856,7 +856,7 @@
             <div class="field">
               <label for="websiteUrl">Website URL</label>
               <input type="text" id="websiteUrl" placeholder="https://vibeconferencing.com" />
-              <div style="font-size:11px;color:#6B5566;margin-top:2px">Leave blank for the production default (vibeconferencing.com). Set to a Vercel preview URL to test against a feature branch. Applies to all bots on this machine.</div>
+              <div style="font-size:11px;color:#5D5D66;margin-top:2px">Leave blank for the production default (vibeconferencing.com). Set to a Vercel preview URL to test against a feature branch. Applies to all bots on this machine.</div>
             </div>
           </div>
         </div>

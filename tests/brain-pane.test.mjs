@@ -184,8 +184,8 @@ test('every window title names the BOT, not just the app', () => {
     assert.ok(main.includes(`windowTitle(${q})`), `${suffix} window must be named after the bot`);
   }
   // No window should carry a hardcoded bot-agnostic title any more.
-  assert.doesNotMatch(main, /title: 'Vibeconferencing — Brain'/);
-  assert.doesNotMatch(main, /title: "Vibeconferencing — Bot's view"/);
+  assert.doesNotMatch(main, /title: 'Open Meetings — Brain'/);
+  assert.doesNotMatch(main, /title: "Open Meetings — Bot's view"/);
 });
 
 test('the name goes first, matching the main window', () => {
@@ -194,7 +194,7 @@ test('the name goes first, matching the main window', () => {
   const fn = main.slice(main.indexOf('function windowTitle(suffix)'));
   const body = fn.slice(0, fn.indexOf('\n}'));
   assert.match(body, /`\$\{n\} — \$\{suffix\}`/);
-  assert.match(body, /Vibeconferencing — \$\{suffix\}/, 'and an unnamed bot still gets a sane title');
+  assert.match(body, /Open Meetings — \$\{suffix\}/, 'and an unnamed bot still gets a sane title');
 });
 
 test('renaming a bot retitles the satellites too, not just the main window', () => {
@@ -320,7 +320,7 @@ test('the guided-setup button looks and reads like the call it is', () => {
   // It starts a real call, but in the muted .popout-btn style it read as a
   // settings action — the one thing it is not.
   const row = panelHtml.slice(panelHtml.indexOf('id="setupCallBtn"'));
-  assert.match(row.slice(0, 120), /class="primary"/);
+  assert.match(row.slice(0, 120), /class="primary call"/);
   assert.doesNotMatch(row.slice(0, 120), /popout-btn/);
 
   // It sits INSIDE the "you can also just ask the bot" note, because the two are

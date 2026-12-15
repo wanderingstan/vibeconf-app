@@ -11,6 +11,9 @@
    light text, because it has to survive any artwork someone picks. Everything
    that is app furniture rather than the bot sits on paper. */
 :root {
+  /* Checkboxes and radios take the accent (iOS-style coloured "on"). Chromium
+     picks a dark checkmark for a light accent like teal. */
+  accent-color: #3ECFCF;
   /* The Open Meetings palette (Dec 2026, the website's theme.ts): ink and
      warm paper, one accent. Teal is bright, so it is a FILL with ink text,
      never text on paper. The old token names are kept so every rule below
@@ -28,10 +31,13 @@
   --pink: var(--accent);        /* legacy name: accent fills, focus rings, the ✦ */
   --pink-deep: var(--danger);   /* legacy name: error text and danger borders */
   --magenta: var(--ink);        /* legacy name: links, eyebrows */
-  /* Call is teal with an ink label, as the site's primary buttons are. Leave
-     is red, so the two never read as the same button. */
+  /* Primary is teal with an ink label, as the site's buttons are. The buttons
+     that START a call are green, the way every phone draws it (Stan,
+     2026-12-15); Leave is red. Ink on the green is 9:1. */
   --go: var(--accent);
   --go-deep: var(--accent-hover);
+  --call: #34C759;
+  --call-hover: #2DB24F;
   /* Secondary buttons: a quiet solid fill, no border (the site's pills). */
   --btn-2: #EAE9E4;
   --btn-2-hover: #DFDED8;
@@ -1135,7 +1141,9 @@ body[data-call-state="in-call"] button.agent-namebtn:hover:not(:disabled) { back
 .hero-incall { display: none; }
 body[data-call-state="in-call"] .hero-precall { display: none; }
 body[data-call-state="in-call"] .hero-incall { display: block; }
-/* Leave is red, Call is teal: hang up and call never look alike. */
+/* Call is green, Leave is red: hang up and call never look alike. */
+button.call:not(.danger) { background: var(--call); color: var(--ink); }
+button.call:not(.danger):hover:not(:disabled) { background: var(--call-hover); }
 button.primary.danger { background: var(--danger); color: #fff; }
 button.primary.danger:hover:not(:disabled) { background: var(--danger-deep); }
 /* On the avatar, Call and Leave sit on whatever artwork the user picked, and

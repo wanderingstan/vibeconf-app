@@ -320,7 +320,7 @@ test('the guided-setup button looks and reads like the call it is', () => {
   // It starts a real call, but in the muted .popout-btn style it read as a
   // settings action — the one thing it is not.
   const row = panelHtml.slice(panelHtml.indexOf('id="setupCallBtn"'));
-  assert.match(row.slice(0, 120), /class="primary"/);
+  assert.match(row.slice(0, 120), /class="primary call"/);
   assert.doesNotMatch(row.slice(0, 120), /popout-btn/);
 
   // It sits INSIDE the "you can also just ask the bot" note, because the two are

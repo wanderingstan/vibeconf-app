@@ -136,7 +136,7 @@
             <button class="join-more botview-toggle-btn" title="See what the bot sees"><i class="ui-icon ui-icon-eyes"></i></button>
             <!-- The helper text that used to sit under this button is now its
                  tooltip — true but not worth permanent screen space. -->
-            <button id="joinBtn" class="primary" title="Calls open in Chrome/Safari are detected automatically. You can also type /join-call in any Claude Code session.">Call now</button>
+            <button id="joinBtn" class="primary call" title="Calls open in Chrome/Safari are detected automatically. You can also type /join-call in any Claude Code session.">Call now</button>
             <!-- Manual entry. A + rather than a disclosure triangle, because what
                  it reveals is literally "Add <bot> to call" — so the control can
                  say what it DOES instead of only "there is more below". Rotated
@@ -264,7 +264,7 @@
              the muted .popout-btn style it read as a settings action — the one
              thing it is not. The label is rewritten with the bot's name by
              updateSetupCallBtnLabel(); this text is the pre-paint fallback. -->
-        <button id="setupCallBtn" class="primary" title="Run a guided setup call: pick a name, voice, emoji, and more, live in a call">Call your bot for setup</button>
+        <button id="setupCallBtn" class="primary call" title="Run a guided setup call: pick a name, voice, emoji, and more, live in a call">Call your bot for setup</button>
       </div>
 
       <!-- Name first — it's the bot's identity and the thing the panel shows.

@@ -4706,7 +4706,7 @@ function setupHostedLayout() {
   if (callUrlField) controls.append(callUrlField);
   const buttons = el('div', 'hosted-buttons');
   joinBtn.classList.add('hosted-add');
-  callNowBtn = el('button', 'hosted-call');
+  callNowBtn = el('button', 'hosted-call call');
   callNowBtn.addEventListener('click', () => { startFreshCall(); });
   buttons.append(joinBtn, callNowBtn);
   controls.append(buttons);

@@ -4639,6 +4639,12 @@ let onboardingWindow = null;
 // permanently missing its browser detection until the next launch. Idempotent:
 // every deferred start guards against running twice.
 const deferredStarts = [];
+// Starts browser call detection now, wizard or not (#975). Set once the
+// detection code is defined; returns 'started' | 'running' | null.
+let meetDetectionStarter = null;
+// "Call <bot> now" while signed out of the website (#976): a Meet opened in the
+// user's browser that the bot joins once detection sees it. See instant-call.js.
+let pendingInstantCall = null;
 // While the first-run wizard is up, a hosted bot doesn't ask the app window to
 // come forward: that would put the app window over the wizard (#950).
 let wizardHoldsFront = false;
@@ -5794,7 +5800,21 @@ async function createAndJoinMeet({ openBrowser = true, spawnAgent = true, onboar
   // link it's still server state we don't need in a shipped log.
   console.warn(`[meet-create] failed → status ${r.status}`
     + (r.json ? ` (body keys: ${Object.keys(r.json).join(',')})` : ''));
-  if (r.status === 401) return { ok: false, code: 'signed-out' };
+  if (r.status === 401) {
+    // #976: signed out of the website is no reason to have no call. The user's
+    // browser is signed in to Google: make the room there, and the browser
+    // detection hands it to the bot. Needs the browser (so not for a remote
+    // caller) and detection (macOS only).
+    if (openBrowser && process.platform === 'darwin') {
+      const ic = require('./instant-call.js');
+      pendingInstantCall = ic.startPending({ openUrls: localServer.detectedMeetUrls, spawnAgent, onboardingCall });
+      try { meetDetectionStarter && meetDetectionStarter(); } catch { /* best effort */ }
+      openExternalUrl(ic.NEW_MEET_URL);
+      console.log('[meet-create] signed out of the website: opened a new Meet in the browser; joining it when it appears (#976)');
+      return { ok: true, url: null, viaBrowser: true };
+    }
+    return { ok: false, code: 'signed-out' };
+  }
   if (r.status === 429) return { ok: false, code: 'rate-limited' };
   if (r.status === 502) return { ok: false, code: 'upstream' };
   if (r.status === 400) return { ok: false, code: 'bad-request' };
@@ -10273,6 +10293,26 @@ app.whenReady().then(async () => {
         localServer.setDetectedMeetUrls(urls);
         localServer.setDetectedSlackHuddle(slackHuddleUrl);
 
+        // #976: the Meet the user just made in their browser for "Call now".
+        if (pendingInstantCall) {
+          const ic = require('./instant-call.js');
+          const made = ic.pickInstantCallUrl({ pending: pendingInstantCall, urls });
+          if (made) {
+            const { spawnAgent, onboardingCall } = pendingInstantCall;
+            pendingInstantCall = null;
+            detectedMeetUrl = made;
+            console.log('[meet-create] the browser made the Meet; sending the bot in (#976)');
+            broadcastToRenderers('instant-call-found', {});
+            joinMeetUrl(made, { spawnAgent, onboardingCall });
+            return;
+          }
+          if (ic.expired(pendingInstantCall)) {
+            pendingInstantCall = null;
+            console.log('[meet-create] no new Meet appeared in the browser; giving up the instant call');
+            broadcastToRenderers('instant-call-found', { expired: true });
+          }
+        }
+
         if (slackHuddleUrl && slackHuddleUrl !== detectedSlackHuddle) {
           detectedSlackHuddle = slackHuddleUrl;
           console.log('[electron] Slack huddle detected:', slackHuddleUrl);
@@ -10328,7 +10368,23 @@ app.whenReady().then(async () => {
   // Not while the wizard is up: the first poll fires immediately and sends Apple
   // Events to System Events, Chrome, Brave and Safari, which is a TCC prompt per
   // browser — the bulk of the first-run pile-up. onboarding:finish starts it.
-  if (!onboardingPending) startMeetDetection();
+  //
+  // #975: but a new user who opens a Meet and asks their agent to join before
+  // clicking through the wizard used to hear "no call detected", which reads as
+  // "the product doesn't work". So detection starts during the wizard as soon as
+  // a scan no longer piles up unexplained prompts: the Automation decision was
+  // already made (a past probe, or the wizard's Grant button), or an agent
+  // asked get_room_info for the calls in the browser, which is the moment the
+  // user is trying to join and the prompt has an obvious reason.
+  meetDetectionStarter = () => {
+    if (meetDetectionInterval) return 'running';
+    if (process.platform !== 'darwin') return null;
+    console.log('[electron] Meet/Slack detection: starting before setup finished (#975)');
+    startMeetDetection();
+    return meetDetectionInterval ? 'started' : null;
+  };
+  localServer.onScanWanted = () => meetDetectionStarter();
+  if (!onboardingPending || store.get('automationProbed')) startMeetDetection();
   else deferredStarts.push(startMeetDetection);
 
   // --- Calendar auto-join (#299): poll vibeconferencing.com for this user's
@@ -14046,6 +14102,9 @@ function setupIPC() {
       if (key === 'automation') {
         try { store.set('automationProbed', true); } catch { /* ignore */ }
         await probeBrowserAutomation();
+        // #975: the user just answered the Automation question, so scanning
+        // raises nothing new. Find their call now, not when the wizard ends.
+        try { meetDetectionStarter && meetDetectionStarter(); } catch { /* best effort */ }
       }
     } catch (err) { console.warn('[onboarding] request-permission', key, err && err.message); }
     return { ok: true };

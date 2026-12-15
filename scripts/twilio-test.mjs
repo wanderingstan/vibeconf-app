@@ -34,7 +34,7 @@ const PROFILE = arg('profile', 'test-twilio-1');
 const [botSpec] = arg('bots', 'Alice:7901').split(',');
 const [botName, botPort] = botSpec.split(':');
 
-const cfgPath = join(homedir(), 'Library', 'Application Support', 'Vibeconferencing', 'profiles', PROFILE, 'agent', 'config.json');
+const cfgPath = join(homedir(), 'Library', 'Application Support', 'Open Meetings', 'profiles', PROFILE, 'agent', 'config.json');
 let cfg;
 try { cfg = JSON.parse(readFileSync(cfgPath, 'utf8')); } catch (e) {
   console.error(`Cannot read ${PROFILE}'s settings (${e.message}). Set the profile up first; see the header.`);

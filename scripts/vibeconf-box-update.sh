@@ -54,7 +54,7 @@ ls -l vibeconf-update.deb | awk '{print "  " \$5 " bytes"}'
 
 echo "--- stopping the app so the upgrade is not racing a live process"
 sudo systemctl stop vibeconf-app 2>/dev/null || true
-sudo pkill -f 'Vibeconferencing/vibeconferencing-agent' 2>/dev/null || true
+sudo pkill -f '/vibeconferencing-agent' 2>/dev/null || true
 sleep 2
 
 echo "--- installing with apt (NOT dpkg -i — Recommends must be honoured)"

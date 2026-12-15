@@ -393,7 +393,7 @@ function ensureClaudeIntegration({ defaultPort, botName } = {}) {
   const mcpServerRoot = bundledMcpServerRoot();
   const mcpServerPath = bundledMcpServerPath();
   const appLaunchCmd = isPackaged
-    ? 'open -a Vibeconferencing'
+    ? 'open -b com.vibeconferencing.agent'
     : `cd ${__dirname} && npx electron .`;
 
   // ~/.claude.json is durable config; only point it at a server that can

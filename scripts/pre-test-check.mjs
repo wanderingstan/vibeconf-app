@@ -32,7 +32,7 @@ const EXPECT_BRANCH = process.env.VIBECONF_EXPECT_BRANCH || 'main';
 const CHAT = process.env.VIBECONF_NOTIFY_CHAT || '';
 const ENV_FILE = process.env.VIBECONF_TELEGRAM_ENV || join(homedir(), '.claude/channels/telegram/.env');
 const RESULTS = process.env.VIBECONF_RESULTS_DIR || join(homedir(), 'vibeconf-test-results/pre-test');
-const PROFILES = join(homedir(), 'Library/Application Support/Vibeconferencing/profiles');
+const PROFILES = join(homedir(), 'Library/Application Support/Open Meetings/profiles');
 const ALWAYS = process.argv.includes('--always');
 const JSON_OUT = process.argv.includes('--json');
 
@@ -81,7 +81,7 @@ try {
     // MAIN processes only. Each app spawns several "… Helper (GPU|Renderer)"
     // children whose paths also start with MacOS/Electron, and counting those
     // reported one running bot as four nameless instances.
-    .filter((l) => /MacOS\/(Vibeconferencing|Electron) /.test(l) && !/Helper/.test(l))
+    .filter((l) => /MacOS\/(Open Meetings|Vibeconferencing|Electron) /.test(l) && !/Helper/.test(l))
     .map((l) => (l.match(/--profile=([A-Za-z0-9._-]+)/) || [])[1] || '(default profile)');
   if (running.length) {
     const reaped = running.filter((p) => /^test-meet-guest|^test-slack/.test(p));

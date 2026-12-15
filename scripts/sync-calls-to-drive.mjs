@@ -323,9 +323,9 @@ export function pickBackend({ dest, remote, archivePath, haveRclone, rcloneRemot
 
 export function defaultProfilesRoot() {
   if (process.env.VIBECONF_PROFILES_ROOT) return process.env.VIBECONF_PROFILES_ROOT;
-  if (process.platform === 'darwin') return path.join(os.homedir(), 'Library', 'Application Support', 'Vibeconferencing', 'profiles');
-  if (process.platform === 'win32') return path.join(process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming'), 'Vibeconferencing', 'profiles');
-  return path.join(process.env.XDG_CONFIG_HOME || path.join(os.homedir(), '.config'), 'Vibeconferencing', 'profiles');
+  if (process.platform === 'darwin') return path.join(os.homedir(), 'Library', 'Application Support', 'Open Meetings', 'profiles');
+  if (process.platform === 'win32') return path.join(process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming'), 'Open Meetings', 'profiles');
+  return path.join(process.env.XDG_CONFIG_HOME || path.join(os.homedir(), '.config'), 'Open Meetings', 'profiles');
 }
 
 function parseArgs(argv) {

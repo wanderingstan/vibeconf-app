@@ -117,7 +117,7 @@ curl -sf -X POST "http://127.0.0.1:7864/api/select?profile=<PROFILE>"
   request above and `join_call`:
 
 ```
-open -a Vibeconferencing
+open -b com.vibeconferencing.agent
 ```
 
   (A plain launch opens the app's window and its bots. Do not pass `--meet-url`:

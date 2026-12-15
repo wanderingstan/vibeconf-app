@@ -31,7 +31,7 @@ Pick a short kebab-case `slug` from the theme if none is given (e.g. `taylor-swi
 
 ## Where sets live
 
-`~/Library/Application Support/Vibeconferencing/emoji-sets/<slug>/` — a sibling of the
+`~/Library/Application Support/Open Meetings/emoji-sets/<slug>/` — a sibling of the
 app's `profiles/` directory. Create it with `mkdir -p`. Nothing else needs to exist there
 in advance; this skill treats it as a flat folder of images.
 

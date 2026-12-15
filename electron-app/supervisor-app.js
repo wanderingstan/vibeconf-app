@@ -1352,20 +1352,23 @@ function openAppSettings() {
 
 function installMenu() {
   if (process.platform !== 'darwin') return;
+  const { DISPLAY_NAME } = require('./display-name.js');
+  // The native About panel says app.name (Vibeconferencing) unless told otherwise.
+  app.setAboutPanelOptions({ applicationName: DISPLAY_NAME });
   Menu.setApplicationMenu(Menu.buildFromTemplate([
     {
-      label: app.name,
+      label: DISPLAY_NAME,
       submenu: [
-        { role: 'about' },
+        { role: 'about', label: `About ${DISPLAY_NAME}` },
         { label: 'Check for Updates…', click: () => { if (appUpdater) appUpdater.check({ silentWhenCurrent: false }); } },
         { type: 'separator' },
         { label: 'Settings…', accelerator: 'Command+,', enabled: !!relay.port, click: () => openAppSettings() },
         { type: 'separator' },
-        { role: 'hide' },
+        { role: 'hide', label: `Hide ${DISPLAY_NAME}` },
         { role: 'hideOthers' },
         { role: 'unhide' },
         { type: 'separator' },
-        { label: `Quit ${app.name}`, accelerator: 'Command+Q', click: () => { requestQuit(); } },
+        { label: `Quit ${DISPLAY_NAME}`, accelerator: 'Command+Q', click: () => { requestQuit(); } },
       ],
     },
     { role: 'editMenu' },

@@ -12138,14 +12138,15 @@ function createMainWindow() {
   }
 
   function buildAppMenuTemplate() {
+    const { DISPLAY_NAME } = require('./display-name.js');
     const claudeInstalled = isClaudeIntegrationInstalled();
     const codexInstalled = isCodexIntegrationInstalled();
     return [
     {
-      label: app.name,
+      label: DISPLAY_NAME,
       submenu: [
         // Our own About window, not { role: 'about' } — see openAboutWindow.
-        { label: 'About ' + app.name, click: () => openAboutWindow() },
+        { label: 'About ' + DISPLAY_NAME, click: () => openAboutWindow() },
         {
           label: 'Check for Updates…',
           click: () => checkForUpdates({ silentWhenCurrent: false }),
@@ -12249,11 +12250,11 @@ function createMainWindow() {
           },
         },
         { type: 'separator' },
-        { role: 'hide' },
+        { role: 'hide', label: `Hide ${DISPLAY_NAME}` },
         { role: 'hideOthers' },
         { role: 'unhide' },
         { type: 'separator' },
-        { role: 'quit' },
+        { role: 'quit', label: `Quit ${DISPLAY_NAME}` },
       ],
     },
     {

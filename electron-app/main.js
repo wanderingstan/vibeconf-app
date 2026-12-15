@@ -6534,13 +6534,15 @@ const ZOOM_SIGN_IN_URL = 'https://zoom.us/signin';
 // present. (_zm_everlogin_type is NOT a signal: it means "has ever logged in".)
 // Any failure reads as "not signed in", like the Slack check.
 const ZOOM_SESSION_COOKIES = ['_zm_kms', '_zm_ssid'];
+// true / false, or null when the jar could not be read (#963: signed out now
+// raises an alarm, so "could not tell" must not read as signed out).
 async function isSignedInToZoom(sess) {
   try {
     const all = await sess.cookies.get({});
     return all.some((c) => /(^|\.)zoom\.us$/.test((c.domain || '').replace(/^\./, ''))
       && ZOOM_SESSION_COOKIES.includes(c.name) && c.value);
   } catch {
-    return false;
+    return null;
   }
 }
 
@@ -6564,6 +6566,10 @@ async function isSignedInToSlack(sess) {
 // table's Slack entry never lands here instead.
 const SESSION_ACCOUNT_PROVIDERS = {
   'slack': { name: 'Slack', signedIn: (sess) => isSignedInToSlack(sess), why: "It can't join Slack huddles until it signs in again." },
+  // Zoom still works signed out, as a guest, so this is a downgrade rather
+  // than an outage: the guest page and its reCAPTCHA are back (#318). No page
+  // evidence here: a signed-out Zoom join takes the guest path, not sign-in.
+  'zoom': { name: 'Zoom', signedIn: (sess) => isSignedInToZoom(sess), why: 'It joins Zoom calls as a guest until it signs in again.' },
 };
 function sessionAccounts() {
   try { return (store && store.get('sessionAccounts')) || {}; } catch { return {}; }
@@ -10296,7 +10302,7 @@ app.whenReady().then(async () => {
   startHeartbeat();
   // #963: notice a signed-out Google account between calls, not at the next join.
   startMeetAccountWatch();
-  // #963: notice a signed-out Slack account between calls.
+  // #963: notice a signed-out Slack or Zoom account between calls.
   startSessionAccountWatch();
 
   // A sleeping machine fires no timers, so a laptop closed overnight would
@@ -15177,7 +15183,10 @@ function setupIPC() {
   // Slack. A signed-in bot joins without the guest page and its reCAPTCHA.
   ipcMain.handle('get-zoom-mode', async () => {
     const signedIn = await isSignedInToZoom(session.fromPartition(SESSION_PARTITION));
-    return { signedIn };
+    // #963: the panel poll doubles as the account check, as for Slack.
+    let account = null;
+    try { account = await checkSessionAccount('zoom', 'panel', signedIn); } catch { /* keep null */ }
+    return { signedIn: signedIn === true, problem: account?.problem || null };
   });
 
   // Which Google account the bot is ACTUALLY signed in as (not just "signed in"
@@ -15527,6 +15536,7 @@ function setupIPC() {
         }
       }
       console.log('[electron] Zoom sign-out — removed', removed, 'zoom.us cookies (Google/Slack logins preserved)');
+      forgetSessionAccount('zoom'); // #963: on purpose, so a guest by choice, not "needs attention"
     } catch (err) {
       console.warn('[electron] zoom-sign-out failed:', err.message);
     }

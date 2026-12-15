@@ -2263,8 +2263,16 @@ window.addEventListener('focus', refreshVoiceBanner);
 // because it teaches people that this banner is noise.
 const claudeAuthBanner = document.getElementById('claudeAuthBanner');
 const claudeSignInBtn = document.getElementById('claudeSignInBtn');
+const claudeAuthText = document.getElementById('claudeAuthText');
 function paintClaudeAuth(state) {
   if (claudeAuthBanner) claudeAuthBanner.style.display = state?.authed === false ? 'flex' : 'none';
+  // #966: the bot no longer joins while signed out, so the banner says that,
+  // and names an expired sign-in as such (it reads as a different fix).
+  if (claudeAuthText && state?.authed === false) {
+    claudeAuthText.textContent = state.cause === 'expired'
+      ? "Claude Code's sign-in has expired. Your bot won't join calls until you sign in again."
+      : "Claude Code isn't signed in. Your bot won't join calls until it is.";
+  }
   // #871: only where main can actually open a Terminal for it.
   if (claudeSignInBtn) claudeSignInBtn.style.display = state?.canSignIn ? '' : 'none';
 }
@@ -2681,7 +2689,20 @@ const _errorStack = [];   // [{ message, key, action }], newest last
 //
 // Keyed by id rather than shipping a function from main, because the payload
 // crosses IPC: the renderer decides what a given id is allowed to do.
+// #966: a refusal because the agent can't run carries its own sentence and a
+// way to fix it; the rest map their code to copy.
+function showCreateMeetError(r) {
+  if (r?.code && String(r.code).startsWith('agent-') && r.message) {
+    showError(r.message, 'agent-unavailable', { id: 'claude-sign-in', label: 'Sign in' });
+    return;
+  }
+  showError(CREATE_MEET_ERRORS[r?.code] || CREATE_MEET_ERRORS.unknown);
+}
+
 const ERROR_ACTIONS = {
+  // #966: Claude Code is signed out, so the bot won't join. Same Terminal as the
+  // banner's Sign in button.
+  'claude-sign-in': () => api.invoke('claude-sign-in'),
   // The bot's own browser view is already parked on Google's sign-in page (the
   // join landed there); this only puts it on screen. Deliberately NOT
   // 'meet-sign-in-as-bot', which NAVIGATES the Meet view — that would hang up
@@ -2861,7 +2882,7 @@ async function startFreshCall() {
       // enterCallState waits for 'call-status-changed', same as a manual join.
       return;
     }
-    showError(CREATE_MEET_ERRORS[r?.code] || CREATE_MEET_ERRORS.unknown);
+    showCreateMeetError(r);
   } catch (err) {
     showError('Could not start a call: ' + err.message);
   }
@@ -2941,7 +2962,7 @@ setupCallBtn?.addEventListener('click', async () => {
       setJoinPhase('joining');
       return;
     }
-    showError(CREATE_MEET_ERRORS[r?.code] || CREATE_MEET_ERRORS.unknown);
+    showCreateMeetError(r);
   } catch (err) {
     showError('Could not start a setup call: ' + err.message);
   }

@@ -5758,6 +5758,17 @@ function joinSummonedCall({ url = null, summoned = false } = {}) {
   }
 }
 
+// #965: tell the owner, away from this machine. Fire and forget: the caller has
+// already raised its desktop notification, and a failed email must not touch
+// the code path that noticed the problem. See owner-alert.js.
+function alertOwner({ kind, title, body, action } = {}) {
+  const { sendOwnerAlert } = require('./owner-alert.js');
+  return sendOwnerAlert(
+    { kind, title, body, action, botName: getActiveBotName() || resolvedBotName() || '' },
+    { enabled: prefValue('ownerAlertEmails') !== false && !SUPPRESS_NOTIFICATIONS, request: websiteRequest },
+  ).catch(() => ({ ok: false, outcome: 'failed' }));
+}
+
 async function websiteRequest(pathname, { method = 'GET', headers = {}, body = null } = {}) {
   const baseUrl = getWebsiteUrl();
   const { net } = require('electron');
@@ -6455,6 +6466,13 @@ async function isSignedInToGoogle(sess) {
 // un-authenticated branch, the panel quietly read "guest", and the first anyone
 // knew was a bot that couldn't be admitted to its own meetings.
 function notifyMeetSignInNeeded(email) {
+  alertOwner({
+    kind: 'account-signed-out',
+    title: `${getActiveBotName() || 'Your bot'} is signed out of Google`,
+    body: `Its Google session (${email}) has expired or was signed out, so it joins calls as a guest `
+      + 'and has to be let in by hand, even to meetings it was invited to.',
+    action: 'Open the bot in the app and sign it in to Google again.',
+  });
   const parent = (mainWindow && !mainWindow.isDestroyed()) ? mainWindow : null;
   dialog.showMessageBox(parent, {
     type: 'warning',
@@ -15192,6 +15210,14 @@ function setupIPC() {
   // #963: the account's needs-attention state, for the panel's Google row.
   ipcMain.handle('meet-account-health', () => meetAccountProblem());
 
+  // #965: "does email reach me?" Bypasses nothing: the website still checks
+  // the session and rate-limits (one test per 6 hours).
+  ipcMain.handle('owner-alert-test', () => alertOwner({
+    kind: 'test',
+    title: `Test alert from ${getActiveBotName() || 'your bot'}`,
+    body: 'This is how the app will tell you when this bot needs you, for example when it is signed out of an account it uses.',
+  }));
+
   ipcMain.handle('get-meet-mode', async () => {
     // Tri-state collapses to a boolean here on purpose: this only REPORTS, so an
     // unknown read showing "guest" is a cosmetic under-claim, not a destructive
@@ -15715,6 +15741,12 @@ function setupIPC() {
   function notifyCallingAppSignedOut(which, account) {
     const name = CALLING_APP_NAMES[which] || which;
     console.warn(`[electron] ${which}: the bot was signed out (${account.label}); it can't answer ${name} calls until it signs in again`);
+    alertOwner({
+      kind: 'account-signed-out',
+      title: `${getActiveBotName() || 'Your bot'} was signed out of ${name}`,
+      body: `It can't answer ${name} calls until it signs in again (${account.label}).`,
+      action: `Open Bot accounts in the app and sign in to ${name} again.`,
+    });
     try {
       const { Notification } = require('electron');
       if (!Notification.isSupported()) return;

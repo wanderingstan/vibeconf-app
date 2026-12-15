@@ -8637,6 +8637,9 @@ end tell`;
 //                       teardown is killing that pid.
 let linuxTmuxSession = null;
 let linuxTerminalChild = null;
+// Which call the live Linux agent was launched for (#766): its room and its
+// working directory, which per-invitee sessions (#570) make per-meeting.
+let linuxAgentFor = null;
 // The tmux viewport window, when there is one. Separate from the two above
 // because closing it must NOT end the agent — that separation is the whole
 // point of the tmux shape.
@@ -8675,15 +8678,44 @@ function launchClaudeLinuxTerminal({ meetCode, botName, claudeDir, dangerousMode
   const {
     detectTerminalEmulator, chooseAgentTerminalPlan, tmuxSessionName,
     buildDirectCommand, buildTmuxNewSessionArgs, buildViewportCommand,
+    tmuxReuseDecision, buildPaneStatusArgs, buildKillSessionArgs, loginShellFor,
   } = require('./linux-terminal.js');
   const { buildInteractiveAgentArgs, cleanAgentEnv } = require('./agent-spawn.js');
   const { resolveClaudeModel } = require('./claude-model.js');
 
   // One agent at a time, mirroring the headless guard: two agents on one bot
-  // both drive the same local server.
+  // both drive the same local server. But only reuse THE RIGHT AGENT, ALIVE
+  // (#696, #766): a session whose agent exited, or one launched for another
+  // call in another meeting's folder, used to be "reused" and the bot sat mute.
   if (linuxTmuxSession || linuxTerminalChild) {
-    console.log('[electron] Linux agent terminal already running — reusing it');
-    return true;
+    let paneStatus = 'alive';
+    if (linuxTmuxSession) {
+      try {
+        paneStatus = execFileSync('tmux', buildPaneStatusArgs({ session: linuxTmuxSession }), {
+          env: { ...process.env, PATH: linuxAgentPath() }, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'],
+        });
+      } catch { paneStatus = null; } // no such session: it ended with its agent
+    }
+    const decision = tmuxReuseDecision({ current: linuxAgentFor, paneStatus, room: meetCode, workdir: claudeDir });
+    if (decision.action === 'reuse') {
+      console.log('[electron] Linux agent terminal already running for this call — reusing it');
+      return true;
+    }
+    console.log('[electron] Not reusing the Linux agent terminal: ' + decision.why + '. Starting a new one.');
+    if (decision.action === 'replace') {
+      // Ending it on a call change is the simple rule (#766): the live call
+      // beats the last call's bookkeeping, as afterCallWorkPlan already says.
+      if (linuxTmuxSession) {
+        try {
+          execFileSync('tmux', buildKillSessionArgs({ session: linuxTmuxSession }),
+            { env: { ...process.env, PATH: linuxAgentPath() }, stdio: 'ignore' });
+        } catch { /* already gone */ }
+      }
+      if (linuxTerminalChild) { try { linuxTerminalChild.kill('SIGTERM'); } catch { /* gone */ } }
+    }
+    linuxTmuxSession = null;
+    linuxTerminalChild = null;
+    linuxAgentFor = null;
   }
 
   const emulator = detectTerminalEmulator({ exists: binaryExists });
@@ -8741,9 +8773,10 @@ function launchClaudeLinuxTerminal({ meetCode, botName, claudeDir, dangerousMode
       });
       child.on('exit', (code) => {
         console.log('[electron] Linux agent terminal exited, code', code);
-        linuxTerminalChild = null;
+        if (linuxTerminalChild === child) { linuxTerminalChild = null; linuxAgentFor = null; }
       });
       linuxTerminalChild = child;
+      linuxAgentFor = { room: meetCode, workdir: claudeDir };
       return true;
     }
 
@@ -8751,9 +8784,12 @@ function launchClaudeLinuxTerminal({ meetCode, botName, claudeDir, dangerousMode
     // whether or not a viewport ever opens — that ordering is what makes the
     // no-emulator (#324) case work at all.
     const session = tmuxSessionName({ profile: appProfile, port: localServer.port });
-    execFileSync('tmux', buildTmuxNewSessionArgs({ session, workdir: claudeDir, argv }),
+    // #772: under the user's login shell, so ~/.profile's ANTHROPIC_API_KEY
+    // and PATH reach the agent the way they do in the xterm shape.
+    execFileSync('tmux', buildTmuxNewSessionArgs({ session, workdir: claudeDir, argv, loginShell: loginShellFor(process.env.SHELL) }),
       { env, stdio: 'ignore' });
     linuxTmuxSession = session;
+    linuxAgentFor = { room: meetCode, workdir: claudeDir };
     console.log('[electron] agent running in tmux session', session,
       `— attach with: tmux attach -t ${session}`);
 
@@ -8776,6 +8812,7 @@ function launchClaudeLinuxTerminal({ meetCode, botName, claudeDir, dangerousMode
     console.error('[electron] Linux agent terminal launch failed:', err.message);
     linuxTmuxSession = null;
     linuxTerminalChild = null;
+    linuxAgentFor = null;
     return false; // let the caller try headless rather than joining agent-less
   }
 }
@@ -8985,6 +9022,7 @@ function closeClaudeTerminal() {
     const { buildKillSessionArgs } = require('./linux-terminal.js');
     const session = linuxTmuxSession;
     linuxTmuxSession = null;
+    linuxAgentFor = null;
     console.log('[electron] killing tmux session', session);
     execFile('tmux', buildKillSessionArgs({ session }),
       { env: { ...process.env, PATH: linuxAgentPath() } },
@@ -9009,6 +9047,7 @@ function closeClaudeTerminal() {
     console.log('[electron] ending Linux agent terminal');
     try { linuxTerminalChild.kill('SIGTERM'); } catch { /* already gone */ }
     linuxTerminalChild = null;
+    linuxAgentFor = null;
   }
 
   if (claudeTerminalWindowIds.length === 0) return;

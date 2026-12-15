@@ -4,7 +4,9 @@ Branch `claude/integration-p1-test-6dcb27` = `main` @ e53c5a75 plus these 13 PRs
 merged in this order with `--no-ff` (one merge commit per PR, so `git log --merges`
 shows which PR a line came from):
 
-#986, #987, #988, #989, #990, #991, #994, #995, #999, #1000, #1001, #997, #998
+#986, #987, #988, #989, #990, #991, #994, #995, #999, #1000, #1001, #997, #998,
+then #1005 (restyle + visible "Open Meetings" copy) and #1006 (bundle and data folder
+rename, stacked on #1005), added 2026-12-15.
 
 Main already had the Meet guest-join fixes (903c425b, 9f9fa0c1); nothing cherry-picked.
 
@@ -14,6 +16,23 @@ Main already had the Meet guest-join fixes (903c425b, 9f9fa0c1); nothing cherry-
   worktree. It restarts whatever holds :7865 (it refuses if that app is mid-call).
 - Signed, not notarized: `electron-app/dist/` (see the report for the exact .app/.dmg).
   Gatekeeper may want a right-click > Open the first time.
+
+## Before the first launch: the data folder move (#1006)
+
+The app is now named Open Meetings, so its data lives in
+`~/Library/Application Support/Open Meetings`. On first start (dev build or the
+signed app) macOS asks "Move my bots" / "Start fresh" / "Quit":
+
+- **Move my bots** renames `Vibeconferencing` to `Open Meetings` and leaves a symlink
+  at the old path, so the installed app and main-checkout dev builds keep working on
+  the same data. This is the one to pick to test with your real bots. Undo by hand:
+  quit every copy of the app, delete the symlink, rename the folder back.
+- **Start fresh** gives an empty app (no bots, no sign-ins) and leaves the old data
+  alone.
+
+Things to check here: the dialog appears once, bots and their Google/Slack sign-ins
+are all there after the move, a bot resumes its Claude session, and the panel shows
+the restyle (#1005) with "Open Meetings" copy.
 
 ## Call 1: Google Meet, you as host, one bot with an app-started agent
 
@@ -96,6 +115,7 @@ All were additive: both sides kept, nothing dropped.
 | #999 | `electron-app/main.js` startup | both start a watcher after `startHeartbeat()` | `startMeetAccountWatch()` (#995) then `startSessionAccountWatch()` (#999) |
 | #1000 | `electron-app/main.js` startup | comment wording on the same lines | kept #1000's "Slack or Zoom" comment |
 | #997 | `electron-app/local-server.js` | both added methods at the same spot | kept `agentStopDecision` (#994) and `isLocalBoard`/`localBoardUrl` (#997) |
+| #1005 | `electron-app/renderer/panel.html` | #990 added a Cancel button beside Call now; #1005 added class `call` to Call now | kept the Cancel button and the new class. The Cancel button's styling predates the restyle; check it looks right while joining |
 | #998 | `electron-app/main.js` `setupIPC` | both added an IPC handler at the same spot | kept `meet-account-health` (#995) and `owner-alert-test` (#998) |
 
 One integration-only test fix (commit after the merges): #995 and #999 each pin their
@@ -116,5 +136,6 @@ needs the same change.
 
 ## Unit tests
 
-`node --test tests/*.test.mjs`: 3068 tests, 3060 pass, 8 fail. The 8 also fail on
-untouched main (speak-listen-after x3, sync-calls-to-drive x5).
+`node --test tests/*.test.mjs`: 3080 tests, 3075 pass, 5 fail, all
+sync-calls-to-drive, which also fail on untouched main. (Before #1005/#1006 the three
+speak-listen-after tests also failed, as on main; they pass in this run.)

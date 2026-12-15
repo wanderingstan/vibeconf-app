@@ -1480,6 +1480,14 @@ function isAddToCallMode() {
 // looked live and clickable while the bot was already on its way in.
 // 'starting' (asking the website for a room) | 'joining' (bot on its way in) | null
 let joinPhase = null;
+// #555: the in-window exit from a join stuck navigating, joining or waiting to
+// be admitted. Main tears the call state down directly; it does not depend on
+// the Meet view, which is the thing that is usually broken at this point.
+document.getElementById('cancelJoinBtn')?.addEventListener('click', () => {
+  api.send('abort-call');
+  setJoinPhase(null);
+});
+
 function setJoinPhase(phase) {
   joinPhase = phase || null;
   updateJoinBtnState();

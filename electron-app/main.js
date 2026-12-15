@@ -15726,6 +15726,57 @@ function setupIPC() {
     const gate = await provisionTwilioGate('connected');
     return gate.ok ? { ok: true } : { ok: false, error: 'Connected, but the gate could not be written: ' + gate.error };
   });
+  // #963: connected but broken, for Twilio. Repeat the connect-time lookup on
+  // an idle tick; a refused key or a released number marks the account as
+  // needing attention (the same `problem` WhatsApp and Telegram use), and a
+  // good answer, or connecting again, clears it. See twilio-account-health.js.
+  async function checkTwilioAccount(source) {
+    const account = callingAppAccounts().twilio;
+    const creds = twilioCreds();
+    const phone = store.get('twilioPhoneNumber');
+    if (!account || !creds || !phone) return null;
+    const tw = require('@vibeconferencing/calls/providers/twilio-call');
+    const { judgeTwilioCheck } = require('./twilio-account-health.js');
+    let result;
+    try { result = { number: await tw.makeClient(creds).findNumber(phone) }; } catch (error) { result = { error }; }
+    const verdict = judgeTwilioCheck(result);
+    console.log(`[electron] Twilio account check (${source}): ${verdict.state}, ${verdict.detail}`);
+    const now = callingAppAccounts().twilio; // re-read: a connect may have landed meanwhile
+    if (!now) return verdict;
+    if (verdict.state === 'broken' && now.problem?.reason !== verdict.reason) {
+      setCallingAppAccount('twilio', { ...now, problem: { reason: verdict.reason, since: now.problem?.since || Date.now() } });
+      if (!now.problem) notifyTwilioBroken(verdict.reason, now);
+    } else if (verdict.state === 'healthy' && now.problem) {
+      const { problem: _cleared, ...healthy } = now;
+      setCallingAppAccount('twilio', healthy);
+    }
+    return verdict;
+  }
+  function notifyTwilioBroken(reason, account) {
+    console.warn(`[electron] twilio: ${reason} (${account.label}); calls to the number will fail until it is connected again`);
+    if (SUPPRESS_NOTIFICATIONS) return;
+    try {
+      const { Notification } = require('electron');
+      if (!Notification.isSupported()) return;
+      const n = new Notification({
+        title: `${getActiveBotName() || 'The bot'} can't answer ${account.label}`,
+        body: reason === 'number-gone'
+          ? `${account.label} is no longer on the Twilio account. Open Bot accounts to connect again.`
+          : 'Twilio no longer accepts its API key. Open Bot accounts to connect again with a current key.',
+      });
+      n.on('click', () => { if (mainWindow && !mainWindow.isDestroyed()) { mainWindow.show(); mainWindow.focus(); } });
+      n.show();
+    } catch (err) {
+      console.warn('[electron] Twilio notification failed:', err.message);
+    }
+  }
+  {
+    const { CHECK_INTERVAL_MS, FIRST_CHECK_DELAY_MS } = require('./twilio-account-health.js');
+    setTimeout(() => { checkTwilioAccount('startup').catch(() => {}); }, FIRST_CHECK_DELAY_MS).unref?.();
+    const t = setInterval(() => { checkTwilioAccount('periodic').catch(() => {}); }, CHECK_INTERVAL_MS);
+    if (t.unref) t.unref();
+  }
+
   // The phone page's access token (incoming calls only), minted here so the
   // API secret never reaches a page.
   ipcMain.handle('twilio-token', () => {

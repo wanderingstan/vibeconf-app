@@ -264,7 +264,32 @@ const brainScreen = document.getElementById('brainScreen');
 // ceiling. The rest scrolls internally (see showScreen below).
 const SETTINGS_MAX_HEIGHT = 900;
 
+// The Settings close button, iOS-style: a grey ✕ ("dismiss") until something
+// on the page is changed, then the teal ✓ ("done, saved"). Each control still
+// saves the moment it is touched; this is only the confirmation that it did.
+// Resets every time Settings is opened.
+function setSettingsDirty(dirty) {
+  const btn = document.getElementById('backFromSettingsBtn');
+  if (!btn) return;
+  btn.classList.toggle('is-dirty', dirty);
+  const icon = btn.querySelector('.ui-icon');
+  if (icon) {
+    icon.classList.toggle('ui-icon-check', dirty);
+    icon.classList.toggle('ui-icon-close', !dirty);
+  }
+  btn.setAttribute('aria-label', dirty ? 'Done' : 'Close');
+  btn.title = dirty ? 'Done, changes saved (Esc)' : 'Close, back to the bot (Esc)';
+}
+// Only a person's edit counts: isTrusted skips the change events the panel
+// dispatches itself while filling the form in.
+function markSettingsDirty(e) {
+  if (!e.isTrusted) return;
+  const t = e.target;
+  if (t && t.matches && t.matches('input, select, textarea')) setSettingsDirty(true);
+}
+
 function showScreen(screen) {
+  if (screen === settingsScreen && settingsScreen.style.display === 'none') setSettingsDirty(false);
   mainScreen.style.display = 'none';
   settingsScreen.style.display = 'none';
   troubleshootingScreen.style.display = 'none';
@@ -292,6 +317,9 @@ function showScreen(screen) {
 //
 // Deliberately not the 'screen' param, which marks a POP-OUT window and would
 // stop this panel reporting its height to main.
+settingsScreen.addEventListener('change', markSettingsDirty, true);
+settingsScreen.addEventListener('input', markSettingsDirty, true);
+
 if (new URLSearchParams(window.location.search).get('startScreen') === 'settings') {
   showScreen(settingsScreen);
 }

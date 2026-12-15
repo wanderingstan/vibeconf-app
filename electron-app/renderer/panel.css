@@ -589,18 +589,19 @@ button.screen-close {
   display: inline-flex; align-items: center; justify-content: center;
   border: none; cursor: pointer;
   font-size: 19px; line-height: 1; border-radius: 50%;
-  /* Filled accent, iOS-style: this is the affirmative "done" action (it was
-     blue before Sept 2026, ink under Fluent; teal now, the app's accent, with
-     an ink glyph). Opaque, so no backdrop-filter is needed to keep text
-     scrolling underneath from showing through. iOS greys this out until
-     something has changed; we don't track a dirty state (each control here
-     saves as you touch it), so it stays filled. The soft shadow stays: it
-     floats over the page as it scrolls. */
-  background: var(--accent);
+  /* iOS-style: a grey ✕ ("dismiss") until something on the page changes,
+     then a filled teal ✓ ("done"), set by setSettingsDirty() in panel.js.
+     Every control saves as it is touched; the ✓ is the confirmation. Opaque,
+     so no backdrop-filter is needed to keep text scrolling underneath from
+     showing through. The soft shadow stays: it floats over the page. */
+  background: var(--btn-2);
   color: var(--ink);
   box-shadow: var(--shadow);
+  transition: background-color .15s ease;
 }
-button.screen-close:hover:not(:disabled) { background: var(--accent-hover); color: var(--ink); }
+button.screen-close:hover:not(:disabled) { background: var(--btn-2-hover); color: var(--ink); }
+button.screen-close.is-dirty { background: var(--accent); }
+button.screen-close.is-dirty:hover:not(:disabled) { background: var(--accent-hover); }
 /* (A 146px dodge lived here for the Windows caption-button overlay. Windows has
    a standard title bar again — see titleBarOptions in main.js — so nothing
    floats over this button any more. macOS needs no nudge: controls are

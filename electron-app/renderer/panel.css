@@ -32,6 +32,9 @@
      is red, so the two never read as the same button. */
   --go: var(--accent);
   --go-deep: var(--accent-hover);
+  /* Secondary buttons: a quiet solid fill, no border (the site's pills). */
+  --btn-2: #EAE9E4;
+  --btn-2-hover: #DFDED8;
   --ok-ink: #1E7A47;      /* "works" status text on paper (5.2:1) */
   --line: #E4E2DB;
   /* Soft and neutral, falling down-and-LEFT: the key light is upper-right,
@@ -195,12 +198,13 @@ select:focus {
   line-height: 1.4;
 }
 
-/* Buttons: Inter 600, pill, 1.5px ink border. The primary is the one green (call)
-   thing in a window; everything else is paper. */
+/* Buttons: Inter 600, solid pills, no border and no shadow (the site's
+   tealButton). The primary is the one teal thing in a window; everything else
+   is a quiet grey fill. */
 button {
   padding: 8px 16px;
   border-radius: 999px;
-  border: 1.5px solid var(--ink);
+  border: none;
   font-size: 12.5px;
   font-weight: 600;
   font-family: var(--font-body);
@@ -212,7 +216,6 @@ button {
 button.primary {
   background: var(--go);
   color: var(--ink);
-  box-shadow: var(--shadow);
 }
 
 button.primary:hover:not(:disabled) {
@@ -220,12 +223,12 @@ button.primary:hover:not(:disabled) {
 }
 
 button:not(.primary) {
-  background: var(--paper);
+  background: var(--btn-2);
   color: var(--ink);
 }
 
 button:not(.primary):hover:not(:disabled) {
-  background: var(--paper-lo);
+  background: var(--btn-2-hover);
 }
 
 button:disabled {
@@ -238,9 +241,8 @@ button:disabled {
    the bot is mid-join. Drop the accent entirely so the control goes grey and
    flat, the way a disabled button is expected to look. */
 button.primary:disabled {
-  background: var(--paper-lo);
+  background: var(--btn-2);
   color: var(--ink-faint);
-  border-color: var(--ink-faint);
   opacity: 0.85; /* the colour carries the state */
 }
 
@@ -430,7 +432,7 @@ body[data-titlebar] .hero-notices {
 }
 button.notice-action {
   width: auto; margin: 0; flex: 0 0 auto;
-  background: var(--pink); border: 1.5px solid var(--ink); color: var(--ink);
+  background: var(--pink); border: none; color: var(--ink);
   border-radius: 999px; padding: 5px 12px;
   font-weight: 700; font-size: 11.5px; white-space: nowrap; cursor: pointer;
 }
@@ -798,13 +800,13 @@ button.auth-action-btn:hover:not(:disabled) {
   font-size: 11.5px;
   padding: 4px 12px;
   border-radius: 999px;
-  border: 1.5px solid var(--ink);
-  background: var(--paper);
+  border: none;
+  background: var(--btn-2);
   color: var(--ink);
   cursor: pointer;
   white-space: nowrap;
 }
-.popout-btn:hover { background: var(--paper-lo); }
+.popout-btn:hover { background: var(--btn-2-hover); }
 
 /* Sign-ins section — which Google account is actually signed in */
 .account-email {
@@ -1137,11 +1139,10 @@ body[data-call-state="in-call"] .hero-incall { display: block; }
 button.primary.danger { background: var(--danger); color: #fff; }
 button.primary.danger:hover:not(:disabled) { background: var(--danger-deep); }
 /* On the avatar, Call and Leave sit on whatever artwork the user picked, and
-   that can be the same green or pink as the button (Jimmy's default is a
-   green park). A dark ring plus a soft drop, the same black-outline lift the
-   name and icons get, keeps the pill's edge no matter what is behind it. */
+   that can be close to the button's own colour. A soft drop (no outline,
+   the buttons are solid pills) keeps the pill off the art. */
 .bot-hero button.primary:not(:disabled) {
-  box-shadow: 0 0 0 1.5px rgba(0, 0, 0, 0.55), 0 2px 8px rgba(0, 0, 0, 0.5);
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.45);
 }
 /* Primary action + the ⋯ that reveals manual URL entry, on one line. The
    primary flexes so it stays the obvious target; ⋯ is a fixed ghost square. */
@@ -1360,8 +1361,8 @@ button.join-more .ui-icon { width: 20px; height: 20px; vertical-align: -0.3em; }
   flex: 1 1 0; min-width: 0; width: auto;
   display: flex; flex-direction: column; align-items: center; gap: 4px;
   padding: 10px 4px;
-  background: var(--paper); color: var(--ink);
-  border: 1.5px solid var(--ink); border-radius: 6px; cursor: pointer;
+  background: var(--btn-2); color: var(--ink);
+  border: none; border-radius: 6px; cursor: pointer;
   font-family: var(--font-body); font-weight: 500;
 }
 .ts-feedback .fb-emoji { font-size: 24px; line-height: 1; }
@@ -1375,7 +1376,7 @@ button.join-more .ui-icon { width: 20px; height: 20px; vertical-align: -0.3em; }
   .ts-feedback .fb-row { flex-wrap: wrap; }
   .ts-feedback button { flex: 1 1 auto; min-width: 96px; }
 }
-.ts-feedback button:hover { background: var(--paper-lo); }
+.ts-feedback button:hover { background: var(--btn-2-hover); }
 /* Flash green on click. The whole point is confirming the mark landed without
    stealing attention from the call. */
 /* Submit feedback you can't miss. Mid-call the click is often peripheral —
@@ -1388,7 +1389,7 @@ button.join-more .ui-icon { width: 20px; height: 20px; vertical-align: -0.3em; }
   100% { transform: scale(1); }
 }
 .ts-feedback button.logged {
-  background: var(--pink); border-color: var(--ink); color: var(--ink);
+  background: var(--pink); color: var(--ink);
   animation: fb-pop 320ms ease-out;
 }
 /* The note flashes too, so it is obvious the typed text went WITH the click
@@ -1595,9 +1596,9 @@ body[data-call-state="in-call"] #hostedControls { display: none; }
 .hosted .call-url-copy:hover { background: var(--paper-lo); color: var(--ink); }
 .hosted .hero-incall .join-row { justify-content: stretch; }
 .hosted .hero-incall .join-row .primary { width: 100%; padding: 10px 16px; font-size: 15px; }
-button.hosted-open-call { width: 100%; margin: 8px 0 0; padding: 10px 16px; font-size: 15px; background: var(--paper); color: var(--ink); }
-button.hosted-open-call:hover:not(:disabled) { background: var(--paper-lo); }
-.hosted .share-window-btn { margin: 0 0 8px; border-color: var(--ink); background: var(--paper); color: var(--ink); }
+button.hosted-open-call { width: 100%; margin: 8px 0 0; padding: 10px 16px; font-size: 15px; background: var(--btn-2); color: var(--ink); }
+button.hosted-open-call:hover:not(:disabled) { background: var(--btn-2-hover); }
+.hosted .share-window-btn { margin: 0 0 8px; border: none; background: var(--btn-2); color: var(--ink); }
 
 /* On air: from joining until the bot has left, the pane goes dark, the way
    calling apps switch from their light app to a dark call. The palette is
@@ -1613,6 +1614,8 @@ html.on-air #mainScreen {
   --ink-soft: #9aa0a6;
   --ink-faint: #80868b;
   --line: #3c4043;
+  --btn-2: #3c4043;
+  --btn-2-hover: #4a4e52;
   --magenta: var(--accent);   /* teal reads as text on the dark ground */
   --shadow: 0 1px 4px rgba(0, 0, 0, 0.5);
   --shadow-lo: 0 1px 2px rgba(0, 0, 0, 0.4);
@@ -1648,12 +1651,12 @@ button.url-clear {
 }
 button.url-clear:hover:not(:disabled) { background: var(--ink-faint); color: var(--paper); }
 
-/* Delete <bot>, at the foot of its Edit page: set apart, pink-outlined (not a
-   filled button: one primary per window), with what it does spelled out. */
+/* Delete <bot>, at the foot of its Edit page: set apart, a grey pill with red
+   text (not a red fill: one primary per window) that turns red on hover. */
 .delete-bot-zone { margin: 28px 0 8px; padding-top: 16px; border-top: 1px solid var(--line); }
 button.delete-bot-btn {
   width: auto; margin: 0; padding: 7px 18px;
-  background: var(--paper); color: var(--pink-deep); border-color: var(--pink-deep);
+  background: var(--btn-2); color: var(--danger);
 }
 button.delete-bot-btn:hover:not(:disabled) { background: var(--danger); color: #fff; }
 .delete-bot-note { margin-top: 6px; font-size: 11.5px; color: var(--ink-soft); }
@@ -1686,9 +1689,9 @@ button.about-act:hover:not(:disabled) { background: none; color: var(--ink-soft)
 button.about-play {
   width: 26px; height: 26px; padding: 0; margin: 0; border-radius: 50%;
   display: inline-flex; align-items: center; justify-content: center;
-  border: 1.5px solid var(--ink); background: var(--paper); color: var(--ink); font-size: 12px;
+  border: none; background: var(--btn-2); color: var(--ink); font-size: 12px;
 }
-button.about-play:hover:not(:disabled) { background: var(--paper-lo); }
+button.about-play:hover:not(:disabled) { background: var(--btn-2-hover); }
 button.hosted-edit {
   width: auto; margin: 14px 0 0; padding: 7px 18px;
   display: inline-flex; align-items: center;

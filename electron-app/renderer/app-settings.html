@@ -35,14 +35,14 @@
     .row-check label { margin: 0; }
     .ext-link, a { color: var(--magenta); text-decoration: underline; text-underline-offset: 2px; text-decoration-thickness: 1.5px; }
     .ext-link:hover, a:hover { color: var(--ink-soft); }
-    /* Buttons: Inter 600, pill, 1.5px ink border. Primary = pink fill, the one per
-       window; secondary = paper. The inline styles that used to live on each
+    /* Buttons: Inter 600, solid pills, no border. Primary = teal fill, the one
+       per window; secondary = a quiet grey fill. The inline styles that used to live on each
        button are gone — these classes replace them. */
-    button { font-family: 'Inter', system-ui, -apple-system, sans-serif; font-weight: 600; font-size: 12.5px; border-radius: 999px; padding: 8px 16px; border: 1.5px solid var(--ink); cursor: pointer; }
-    button.primary { background: var(--pink); color: var(--ink); box-shadow: var(--shadow); }
+    button { font-family: 'Inter', system-ui, -apple-system, sans-serif; font-weight: 600; font-size: 12.5px; border-radius: 999px; padding: 8px 16px; border: none; cursor: pointer; }
+    button.primary { background: var(--pink); color: var(--ink); }
     button.primary:hover { background: var(--pink-hover); }
-    button.secondary { background: var(--paper); color: var(--ink); }
-    button.secondary:hover { background: var(--paper-lo); }
+    button.secondary { background: #EAE9E4; color: var(--ink); }
+    button.secondary:hover { background: #DFDED8; }
     /* State is a glyph + a word, in ink — the palette has no green. */
     .state-ok { color: var(--ink); font-weight: 500; }
     .state-bad { color: var(--pink-deep); font-weight: 500; }

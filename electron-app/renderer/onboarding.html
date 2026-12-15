@@ -41,15 +41,15 @@
     input:focus, select:focus { outline: 2px solid var(--pink); outline-offset: 1px; }
     a { color: var(--magenta); text-decoration: underline; text-underline-offset: 2px; text-decoration-thickness: 1.5px; }
     a:hover { color: var(--ink-soft); }
-    /* One teal primary per step; everything else is paper. Inter 600 on buttons. */
+    /* One teal primary per step; everything else is a quiet grey fill. Solid
+       pills, no border, no shadow. Inter 600 on buttons. */
     .btn {
-      background: var(--pink); color: var(--ink); border: 1.5px solid var(--ink); border-radius: 999px;
+      background: var(--pink); color: var(--ink); border: none; border-radius: 999px;
       padding: 8px 18px; font-size: 13px; font-weight: 600; cursor: pointer; font-family: 'Inter', system-ui, -apple-system, sans-serif;
-      box-shadow: var(--shadow);
     }
     .btn:hover { background: var(--pink-hover); }
-    .btn.ghost { background: var(--paper); color: var(--ink); box-shadow: none; }
-    .btn.ghost:hover { background: var(--paper-lo); }
+    .btn.ghost { background: #EAE9E4; color: var(--ink); }
+    .btn.ghost:hover { background: #DFDED8; }
     .btn:disabled { opacity: .45; cursor: default; box-shadow: none; }
     /* The one button on a step that IS the step. Claude Code is the only thing
        standing between a fresh install and a working bot, so its install button
@@ -72,7 +72,7 @@
     .choice { display: flex; gap: 8px; margin-top: 10px; }
     .choice .btn { flex: 1; }
     /* selected state for a two-button choice (keeps both the same width) */
-    .btn.ghost.selected { background: var(--pink); color: var(--ink); font-weight: 700; box-shadow: var(--shadow); }
+    .btn.ghost.selected { background: var(--pink); color: var(--ink); font-weight: 700; }
     .btn.ghost.selected:hover { background: var(--pink-hover); }
     .hint { color: var(--ink-soft); font-size: 12px; margin-top: 8px; }
     footer {

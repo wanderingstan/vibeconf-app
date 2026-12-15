@@ -1,0 +1,120 @@
+# Priority 1 integration build: test checklist
+
+Branch `claude/integration-p1-test-6dcb27` = `main` @ e53c5a75 plus these 13 PRs,
+merged in this order with `--no-ff` (one merge commit per PR, so `git log --merges`
+shows which PR a line came from):
+
+#986, #987, #988, #989, #990, #991, #994, #995, #999, #1000, #1001, #997, #998
+
+Main already had the Meet guest-join fixes (903c425b, 9f9fa0c1); nothing cherry-picked.
+
+## How to run it
+
+- Dev build (your real signed-in bots, shared userData): `scripts/dev.sh` from this
+  worktree. It restarts whatever holds :7865 (it refuses if that app is mid-call).
+- Signed, not notarized: `electron-app/dist/` (see the report for the exact .app/.dmg).
+  Gatekeeper may want a right-click > Open the first time.
+
+## Call 1: Google Meet, you as host, one bot with an app-started agent
+
+Before: set the prefs `noAgentLeaveSeconds` to 60 and `agentGoneLeaveMinutes` to 1
+(ask the agent to `set_preference`) so you don't wait the defaults (180 s, 5 min).
+Set them back afterwards: test profiles keep prefs between runs. Keep one meeting tab open.
+
+1. **#991 (#975):** with the setup wizard still showing (or right after a fresh
+   start), ask the agent to join the Meet. Detection should find the call; the join
+   should not wait on the wizard.
+2. **#986 (#966):** on launch the log should show `[agent-health] probe (...): ok`. The panel should show no "agent signed out" banner. (Signed-out case
+   below, in "Separate checks".)
+3. **#989 (#955):** in the call, ask the bot to do something that needs a tool you
+   have not allowed (e.g. "run `ls ~` in the terminal"). While the permission prompt
+   sits in its terminal, the bot's face/label should say it is blocked and a
+   notification should appear. Approve it: the label clears.
+4. **#994 (#780):** type into the agent's terminal "stop the loop and just tell me
+   hi". It should be sent back to `wait_for_speech` twice (log:
+   `sending it back to listen (nudge 1)`, `(nudge 2)`), then let go.
+5. **#987 (#749), agent-gone half:** now kill the agent's terminal/process. After
+   about 1 min (your pref) the bot posts a chat line and leaves.
+6. **#990 (#730):** rejoin, then press Hang Up in the panel. The bot should
+   actually leave (check the Meet roster from your side). If the first Leave click
+   does not take, the app clicks again, then takes the view off the call.
+
+## Call 2: Google Meet that needs admitting (another account as host, or no host)
+
+1. **#990 (#555):** start a join that waits in the lobby. Press Cancel in the
+   panel: the bot leaves the lobby at once and the agent's loop ends, no 30-minute
+   after-call work.
+2. **#990 (#554):** join a meeting with no host where Meet shows "No one can join":
+   the bot should give up instead of waiting.
+3. **#990 (#778):** while the bot is idle, load `http://127.0.0.1:7865/api/sync/<some-room>`
+   with a GET (or let something poll it): the bot must not adopt that room.
+4. **#987, no-agent half:** join where the agent never starts listening (e.g. launch
+   with the agent's terminal closed immediately after it opens). After
+   `noAgentLeaveSeconds` it posts a chat line and leaves. Note #986 already refuses
+   to start a call when the agent is known signed out, so this half fires for
+   launch failures, not for a known sign-out.
+5. **#997 (#976):** with the app signed out of vibeconferencing.com, ask the bot to
+   put a diagram on the whiteboard and present it. The board is served by the app
+   itself (`127.0.0.1:<port>/board/<token>/`), Mermaid renders, updates appear
+   without reload.
+6. **#991 (#976):** still signed out of the website, press Call in the panel: it
+   opens meet.google.com/new in your browser.
+
+## Separate checks (no call needed, or a throwaway profile)
+
+- **#986 signed-out agent:** throwaway profile with `CLAUDE_CONFIG_DIR` pointed at an
+  empty folder. Panel shows the signed-out banner; asking it to join returns
+  `agent-signed-out` and the call stays idle. MCP joins (the agent itself asking)
+  are not gated.
+- **#995 (#963 Meet):** on a test bot signed in to Google, delete just the `SID`
+  cookie in its partition and relaunch. Within a minute the Google row warns and one
+  notification shows. Sign in again: it clears.
+- **#999 (#963 Slack):** on a Slack test bot, delete its `d` cookie. The Slack row
+  warns, one notification.
+- **#1000 (#963 Zoom):** on `zoom-test`, delete `_zm_kms` and `_zm_ssid`. The Zoom
+  row warns.
+- **#1001 (#963 Twilio):** on test-twilio-1, revoke its API key in the Twilio
+  console and relaunch. After about 90 s the phone row shows the key warning, one
+  notification. Never on Jimmy's line.
+- **#998 (#965):** nothing visible to try yet. The app adds an `owner-alert-test` IPC
+  handler but no panel button calls it, and email stays inert until RESEND_API_KEY
+  and OWNER_ALERT_FROM are set on the website; that is expected. Check only that no
+  alert-related errors show in the log when the #963 detectors fire.
+- **#988 (#696, #766, #772):** Linux only (tmux reuse, login shell). Not testable on
+  this Mac; needs the TA box.
+
+## Conflicts resolved during the merge
+
+All were additive: both sides kept, nothing dropped.
+
+| merging | file | what clashed | resolution |
+| --- | --- | --- | --- |
+| #987 into #986 | `electron-app/preferences-schema.js` | both added prefs after `afterCallWorkMinutes` | kept `agentHealthCheckHours` (#986) and `noAgentLeaveSeconds` + `agentGoneLeaveMinutes` (#987) |
+| #989 | `electron-app/agent-liveness.js` | both added a function and export at the end | kept `noAgentLeaveDue` (#987) and `classifyAgentNotification` (#989) |
+| #994 | `electron-app/agent-integration.js` | both added a Claude Code hook (PermissionRequest for #989, Stop for #994) | both hooks installed; the log line now lists PostToolUse + Notification + PermissionRequest + Stop |
+| #994 | `electron-app/local-server.js` `setAgentSession` | both record the session driving the bot, under different names: `_drivingSessionId` (#989) and `drivingSessionId` (#994) | both assignments kept, so each PR reads its own field. Worth unifying to one field when merging to main |
+| #999 | `electron-app/main.js` startup | both start a watcher after `startHeartbeat()` | `startMeetAccountWatch()` (#995) then `startSessionAccountWatch()` (#999) |
+| #1000 | `electron-app/main.js` startup | comment wording on the same lines | kept #1000's "Slack or Zoom" comment |
+| #997 | `electron-app/local-server.js` | both added methods at the same spot | kept `agentStopDecision` (#994) and `isLocalBoard`/`localBoardUrl` (#997) |
+| #998 | `electron-app/main.js` `setupIPC` | both added an IPC handler at the same spot | kept `meet-account-health` (#995) and `owner-alert-test` (#998) |
+
+One integration-only test fix (commit after the merges): #995 and #999 each pin their
+watch as the call right after `startHeartbeat()`, which cannot both hold. The Slack
+test now allows up to three lines between. Whichever of the two lands second on main
+needs the same change.
+
+## Where behaviours meet (worth watching in the calls)
+
+- #986 refuses app-started joins when the agent is known signed out; #987 leaves when
+  an agent was launched but never attached. Together a known sign-out never joins,
+  and an unknown failure joins and then leaves.
+- #989 marks a permission-blocked agent as "blocked"; #987 never leaves for a quiet
+  agent, only for one whose socket closed. Step 3 then 5 of Call 1 exercise both.
+- #994's Stop hook and #989's PermissionRequest hook both go through the same hook
+  script; if the agent hangs or misbehaves at turn end, check `~/.claude/settings.json`
+  for both entries.
+
+## Unit tests
+
+`node --test tests/*.test.mjs`: 3068 tests, 3060 pass, 8 fail. The 8 also fail on
+untouched main (speak-listen-after x3, sync-calls-to-drive x5).

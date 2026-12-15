@@ -54,9 +54,10 @@ function fmtTime(when, { seconds = false } = {}) {
 // Deliberately still non-blocking for callers that don't await: the failure
 // path is a notification, not a throw, so wiring this in changes no control's
 // behaviour on the happy path.
-async function setConfig(key, value) {
+async function setConfig(key, value, { background = false } = {}) {
   try {
     await api.invoke('set-config', key, value);
+    if (!background) noteSettingsSaved();
     return true;
   } catch (err) {
     reportSettingFailure(key, err && err.message ? err.message : String(err));
@@ -288,6 +289,18 @@ function markSettingsDirty(e) {
   if (t && t.matches && t.matches('input, select, textarea')) setSettingsDirty(true);
 }
 
+// A save that came from a click rather than a form field (a file chooser, a
+// Save button). Counts only while Settings is showing and right after a real
+// click or keypress (transient user activation), so background saves such as
+// the avatar thumbnail never turn the ✓ on. Pass { gesture: false } where the
+// save itself proves a person acted (a file picked in a dialog that took
+// longer than activation lasts).
+function noteSettingsSaved({ gesture = true } = {}) {
+  if (typeof settingsScreen === 'undefined' || settingsScreen.style.display === 'none') return;
+  if (gesture && !(navigator.userActivation && navigator.userActivation.isActive)) return;
+  setSettingsDirty(true);
+}
+
 function showScreen(screen) {
   if (screen === settingsScreen && settingsScreen.style.display === 'none') setSettingsDirty(false);
   mainScreen.style.display = 'none';
@@ -492,6 +505,7 @@ chooseAvatarBgBtn?.addEventListener('click', async () => {
     const r = await api.invoke('choose-avatar-background-image');
     if (r?.canceled) return;
     if (r?.ok) {
+      noteSettingsSaved({ gesture: false });
       paintAvatarBgPreview(r.svg);
       // Repaint the avatar tiles too — the masthead and the settings heading
       // both wear this background, and waiting out the 60s timer would read as
@@ -3075,7 +3089,8 @@ function lockCalendarIdentityToAccount(email) {
   if (!calendarIdentityEmailInput) return;
   if (calendarIdentityEmailInput.value !== email) {
     calendarIdentityEmailInput.value = email;
-    setConfig('calendarIdentityEmail', email);
+    // Runs as Settings opens: a sync, not the user's edit, so no ✓.
+    setConfig('calendarIdentityEmail', email, { background: true });
   }
   calendarIdentityEmailInput.readOnly = true;
   calendarIdentityEmailInput.title = 'Set by the bot\'s Google account. Disconnect Google to use a different address.';

@@ -501,7 +501,7 @@ async function scanTick() {
           type: 'warning',
           title: 'Permission needed to detect Google Meet',
           message: 'Open Meetings needs Automation permission to find your active Google Meet call.',
-          detail: 'Open System Settings → Privacy & Security → Automation, then enable the checkbox under Vibeconferencing for your browser (Google Chrome / Brave / Safari).',
+          detail: 'Open System Settings → Privacy & Security → Automation, then enable the checkbox under Open Meetings for your browser (Google Chrome / Brave / Safari).',
           buttons: ['Open System Settings', 'Later'],
           defaultId: 0,
           cancelId: 1,

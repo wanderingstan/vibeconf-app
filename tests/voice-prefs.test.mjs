@@ -133,7 +133,10 @@ test('every voice key applies live, not just on restart', () => {
 test('the app-level config path is resolved per platform', () => {
   // Hardcoded to macOS, this returned {} on Windows and Linux — so the bot
   // there believed no ElevenLabs key was set and fell back to an OS voice.
-  const fn = mcp.slice(mcp.indexOf('function getConfigPath'));
+  // getConfigPath() goes through _appUserDataDir(), whose per-platform parent
+  // folder is _appDataParent() (shared since the Open Meetings rename).
+  assert.match(mcp, /function getConfigPath\(\) \{[\s\S]*?_appUserDataDir\(\)/);
+  const fn = mcp.slice(mcp.indexOf('function _appDataParent'));
   const body = fn.slice(0, fn.indexOf('\n}'));
   assert.match(body, /win32/, 'must handle Windows');
   assert.match(body, /APPDATA/, 'Windows userData lives under APPDATA');

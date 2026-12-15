@@ -26,7 +26,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
 import { execSync, execFileSync } from "child_process";
-import { readFileSync } from "fs";
+import { readFileSync, existsSync } from "fs";
 import { join } from "path";
 import { homedir } from "os";
 import { resolveInstance, joinNameFromRouting } from "./instance-routing.js";
@@ -87,14 +87,23 @@ const LOGS_TOKEN = process.env.VIBECONF_LOGS_TOKEN || "";
 // NOT a fix for bots: a bot profile has no vc_session, because nobody logs bot
 // profiles into vibeconferencing.com. Their remote logging is separately broken
 // and needs its own answer.
+// The app's data folder. "Open Meetings" since the Dec 2026 rename; an older
+// build still writes "Vibeconferencing" (the app leaves that path as a link to
+// the new one once it has migrated), so fall back to it when the new folder
+// isn't there yet.
+const APP_DATA_NAMES = ["Open Meetings", "Vibeconferencing"];
+function _appDataParent() {
+  if (process.platform === "darwin") return join(homedir(), "Library", "Application Support");
+  if (process.platform === "win32") return process.env.APPDATA || join(homedir(), "AppData", "Roaming");
+  return process.env.XDG_CONFIG_HOME || join(homedir(), ".config");
+}
 function _appUserDataDir() {
-  if (process.platform === "darwin") {
-    return join(homedir(), "Library", "Application Support", "Vibeconferencing");
+  const parent = _appDataParent();
+  for (const name of APP_DATA_NAMES) {
+    const dir = join(parent, name);
+    if (existsSync(dir)) return dir;
   }
-  if (process.platform === "win32") {
-    return join(process.env.APPDATA || join(homedir(), "AppData", "Roaming"), "Vibeconferencing");
-  }
-  return join(process.env.XDG_CONFIG_HOME || join(homedir(), ".config"), "Vibeconferencing");
+  return join(parent, APP_DATA_NAMES[0]);
 }
 
 function _sessionCookie() {
@@ -1159,14 +1168,7 @@ function getConfigPath() {
   // Where Electron puts userData per platform. The old macOS-only path meant
   // readConfig() returned {} on Windows and Linux, so the bot there believed no
   // ElevenLabs key was configured and quietly fell back to the OS voice.
-  const home = homedir();
-  if (process.platform === 'win32') {
-    return join(process.env.APPDATA || join(home, 'AppData', 'Roaming'), 'Vibeconferencing', 'config.json');
-  }
-  if (process.platform === 'darwin') {
-    return join(home, 'Library', 'Application Support', 'Vibeconferencing', 'config.json');
-  }
-  return join(process.env.XDG_CONFIG_HOME || join(home, '.config'), 'Vibeconferencing', 'config.json');
+  return join(_appUserDataDir(), 'config.json');
 }
 
 function readConfig() {

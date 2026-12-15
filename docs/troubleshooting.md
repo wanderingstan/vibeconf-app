@@ -4,7 +4,7 @@ When something's off, the fastest path to a diagnosis is usually:
 
 1. **`get_room_info`** from your agent — shows participants, speaker state, errors, screen-share status, the local server URL, the session log path.
 2. **`get_session_log`** with a `grep` filter — pulls recent lines from the Electron app's session log so you can post-mortem without needing terminal access.
-3. **Session log file directly** — `~/Library/Application Support/Vibeconferencing/logs/session-{ts}.log` (or `…/profiles/<name>/logs/…` for a profiled instance).
+3. **Session log file directly** — `~/Library/Application Support/Open Meetings/logs/session-{ts}.log` (or `…/profiles/<name>/logs/…` for a profiled instance).
 
 If you're filing an issue, include the session log path + the rough time the symptom happened. That's enough for someone to reproduce or diagnose.
 

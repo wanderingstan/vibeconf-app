@@ -4,6 +4,18 @@
 
 const { app, BrowserWindow, BrowserView, ipcMain, session, shell, nativeImage, desktopCapturer, dialog, Menu, net } = require('electron');
 
+// The product was renamed (Vibeconferencing -> Open Meetings, Dec 2026), and
+// userData follows productName. Move the old data folder over before ANYTHING
+// below reads userData. Once only: afterwards the old path is a symlink.
+// On macOS this ASKS first (data-folder-migration.js), and "Quit" means quit.
+if (require('./data-folder-migration.js').runStartupMigration({
+  appData: app.getPath('appData'),
+  userData: app.getPath('userData'),
+}) === 'quit') {
+  app.exit(0);
+  return;
+}
+
 // The local port block (port-layout.js), decided before anything else runs, the
 // supervisor included. 127.0.0.1 is shared by every macOS user on the machine,
 // so a second user (a dedicated bot account) moves their whole block with
@@ -9896,7 +9908,7 @@ app.whenReady().then(async () => {
               type: 'warning',
               title: 'Permission needed to detect Google Meet',
               message: 'Open Meetings needs Automation permission to find your active Google Meet call.',
-              detail: 'Open System Settings → Privacy & Security → Automation, then enable the checkbox under Vibeconferencing for your browser (Google Chrome / Brave / Safari).\n\nYou can also just paste the Meet link into the app to join without this permission.',
+              detail: 'Open System Settings → Privacy & Security → Automation, then enable the checkbox under Open Meetings for your browser (Google Chrome / Brave / Safari).\n\nYou can also just paste the Meet link into the app to join without this permission.',
               buttons: ['Open System Settings', 'Later'],
               defaultId: 0,
               cancelId: 1,

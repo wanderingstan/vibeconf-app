@@ -322,7 +322,7 @@ function ensureClaudeIntegration({ defaultPort, botName } = {}) {
   const mcpServerRoot = bundledMcpServerRoot();
   const mcpServerPath = bundledMcpServerPath();
   const appLaunchCmd = isPackaged
-    ? 'open -a Vibeconferencing'
+    ? 'open -b com.vibeconferencing.agent'
     : `cd ${__dirname} && npx electron .`;
 
   // ~/.claude.json is durable config; only point it at a server that can
@@ -392,7 +392,7 @@ function ensureClaudeIntegration({ defaultPort, botName } = {}) {
 
   // --- Ensure global skill in ~/.claude/skills/join-call/ ---
   // Version-tracked: updates when app version changes
-  const SKILL_VERSION = '75';  // Bump this when updating the skill content below
+  const SKILL_VERSION = '76';  // Bump this when updating the skill content below
   // What each .version file holds: SKILL_VERSION, plus the port base when the
   // block is moved (skillVersionStamp), because the installed text carries the
   // ports (localizeSkillPorts).

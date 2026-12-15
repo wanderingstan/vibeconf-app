@@ -128,7 +128,7 @@ wait_for_port 7866 samantha || exit 1
 # DevTools windows + the terminals still need System Events.)
 osascript >/dev/null 2>&1 <<'OSA'
 tell application "System Events"
-  repeat with p in (processes whose name is "Electron" or name is "Vibeconferencing")
+  repeat with p in (processes whose name is "Electron" or name is "Open Meetings" or name is "Vibeconferencing")
     repeat with w in windows of p
       try
         if (title of w) contains "Developer Tools" then set value of attribute "AXMinimized" of w to true
@@ -177,7 +177,7 @@ OSA
 ( for _ in {1..10}; do
     osascript >/dev/null 2>&1 <<'OSA'
 tell application "System Events"
-  repeat with p in (processes whose name is "Electron" or name is "Vibeconferencing")
+  repeat with p in (processes whose name is "Electron" or name is "Open Meetings" or name is "Vibeconferencing")
     repeat with w in windows of p
       try
         if (title of w) contains "Developer Tools" then set value of attribute "AXMinimized" of w to true

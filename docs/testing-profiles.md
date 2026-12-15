@@ -4,7 +4,7 @@ The canonical set of **app profiles** used by the automated test fleet, what
 backs each, and how to recreate them on a fresh machine.
 
 > Background: an *app profile* is an isolated `userData` dir under
-> `~/Library/Application Support/Vibeconferencing/profiles/<name>/`, launched
+> `~/Library/Application Support/Open Meetings/profiles/<name>/`, launched
 > with `--profile=<name>`. Since #282 each profile has exactly **one** session
 > partition (`Partitions/session`) holding its single identity — one profile =
 > one Google/Slack login. See [multi-bot.md](multi-bot.md) for the primitive and
@@ -134,7 +134,7 @@ node scripts/cleanup-orphaned-partitions.mjs --apply   # delete
 deleted wholesale:
 
 ```bash
-cd ~/Library/Application\ Support/Vibeconferencing/profiles
+cd ~/Library/Application\ Support/Open\ Meetings/profiles
 rm -rf test[0-9]* gtest[0-9]* slacktest[0-9]*   # NOT bot2 / codex / other real bots
 ```
 

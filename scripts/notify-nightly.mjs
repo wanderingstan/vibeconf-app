@@ -52,7 +52,8 @@ function sh(cmd) {
 }
 // The installed DMG's version — the artifact the DMG-meet lane tests.
 function dmgVersion() {
-  return sh('defaults read /Applications/Vibeconferencing.app/Contents/Info.plist CFBundleShortVersionString') || null;
+  return sh('defaults read "/Applications/Open Meetings.app/Contents/Info.plist" CFBundleShortVersionString')
+    || sh('defaults read /Applications/Vibeconferencing.app/Contents/Info.plist CFBundleShortVersionString') || null;
 }
 // The checked-out main commit — what every SOURCE lane (main meet, Slack, codex,
 // agent-fuzz) actually ran against. So a DMG-lane fail vs a source-lane fail points

@@ -115,8 +115,8 @@ All were additive: both sides kept, nothing dropped.
 | #999 | `electron-app/main.js` startup | both start a watcher after `startHeartbeat()` | `startMeetAccountWatch()` (#995) then `startSessionAccountWatch()` (#999) |
 | #1000 | `electron-app/main.js` startup | comment wording on the same lines | kept #1000's "Slack or Zoom" comment |
 | #997 | `electron-app/local-server.js` | both added methods at the same spot | kept `agentStopDecision` (#994) and `isLocalBoard`/`localBoardUrl` (#997) |
-| #1005 | `electron-app/renderer/panel.html` | #990 added a Cancel button beside Call now; #1005 added class `call` to Call now | kept the Cancel button and the new class. The Cancel button's styling predates the restyle; check it looks right while joining |
 | #998 | `electron-app/main.js` `setupIPC` | both added an IPC handler at the same spot | kept `meet-account-health` (#995) and `owner-alert-test` (#998) |
+| #1005 | `electron-app/renderer/panel.html` | #990 added a Cancel button beside Call now; #1005 added class `call` to Call now | kept the Cancel button and the new class. The Cancel button's styling predates the restyle; check it looks right while joining |
 
 One integration-only test fix (commit after the merges): #995 and #999 each pin their
 watch as the call right after `startHeartbeat()`, which cannot both hold. The Slack

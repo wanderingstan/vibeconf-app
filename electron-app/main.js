@@ -1841,6 +1841,20 @@ const sync = new globalThis.SyncClient({
     ackTtsPending = false;
     speakText(text, voice);
   },
+  // #976: the website refused the room (not signed in), so the app draws the
+  // board itself. Hosted again (signed in since) goes back to the website's.
+  onRoomHosted: (roomId, hosted) => {
+    if (!roomId) return;
+    const wasLocal = localServer.localBoardRoom === roomId;
+    if (hosted === wasLocal) {
+      localServer.localBoardRoom = hosted ? null : roomId;
+      console.log(`[whiteboard] room ${roomId}: ${hosted ? 'the website hosts its board' : 'the app draws its board (not signed in to the website)'}`);
+      // A share already up on the wrong page follows the board.
+      if (whiteboardWindow && !whiteboardWindow.isDestroyed() && isBoardUrl(whiteboardWindow.webContents.getURL())) {
+        whiteboardWindow.loadURL(boardCaptureUrl(roomId));
+      }
+    }
+  },
   getAuthCookie: async () => {
     try {
       // The vc_session cookie is stored against the website URL (where auth
@@ -2120,17 +2134,21 @@ const localServer = new globalThis.LocalServer({
     const roomId = localServer.roomId;
     if (roomId) {
       const baseUrl = getWebsiteUrl();
-      const roomUrl = whiteboardShareUrl(baseUrl, roomId);
+      const roomUrl = boardCaptureUrl(roomId);
 
       // If the whiteboard window was navigated to an external URL (via load-url),
       // navigate it back to the room page so it can receive SSE updates
       if (whiteboardWindow && !whiteboardWindow.isDestroyed()) {
         const currentUrl = whiteboardWindow.webContents.getURL();
-        if (!currentUrl.includes('/room/')) {
+        if (!isBoardUrl(currentUrl)) {
           console.log('[local-server] Whiteboard showing external URL, navigating back to room');
           whiteboardWindow.loadURL(roomUrl);
         }
       }
+
+      // #976: the app draws this board itself (the local server already holds
+      // the write), and the website would 404 it. Delivered.
+      if (localServer.isLocalBoard()) return { delivered: true, local: true };
 
       // Forward to remote sync server so the whiteboard window picks it up.
       // RETURNED, not fired off: the caller reports delivery to the bot, and a
@@ -2474,7 +2492,8 @@ const localServer = new globalThis.LocalServer({
         // their own browser instead of squinting at the shared tile.
         // Delayed past the share trigger because sending chat briefly
         // steals the side pane from speaker detection.
-        if (!whiteboardLinkPostedForCall) {
+        // #976: a board the app draws itself has no link anyone else can open.
+        if (!whiteboardLinkPostedForCall && !localServer.isLocalBoard()) {
           whiteboardLinkPostedForCall = true; // set now to prevent double-scheduling this call; reset below on any failure
           setTimeout(async () => {
             const base = (getWebsiteUrl() || '').replace(/\/$/, '');
@@ -5318,6 +5337,19 @@ function whiteboardShareUrl(baseUrl, roomId) {
   return `${baseUrl}/room/${roomId}?mode=whiteboard&surface=share`;
 }
 
+// #976: what the capture window loads for a room's board. The website's page,
+// unless the website would not host the room (not signed in), in which case
+// the app's own (local-server /board/<token>/).
+function boardCaptureUrl(roomId) {
+  if (localServer.localBoardRoom && localServer.localBoardRoom === roomId) return localServer.localBoardUrl();
+  return whiteboardShareUrl(getWebsiteUrl(), roomId);
+}
+// Is the capture window showing a board (either kind), rather than a page the
+// agent loaded with load_url?
+function isBoardUrl(url) {
+  return String(url || '').includes('/room/') || String(url || '').includes(`/board/${localServer.localBoardToken}/`);
+}
+
 // #366-followup: peers already see WHO is presenting via Meet's own UI
 // (google-meet-provider.js's DOM probe), but not WHAT — whether it's this
 // board or some other URL. Announce our own sharing state on the room's
@@ -5333,6 +5365,7 @@ function whiteboardShareUrl(baseUrl, roomId) {
 async function announceSharing(active) {
   const roomId = localServer.roomId;
   if (!roomId) return; // no room association — fail gracefully, nothing to tell
+  if (localServer.isLocalBoard()) return; // #976: the website does not host this room
   try {
     const baseUrl = getWebsiteUrl();
     const screenShareUrl = active ? (localServer.getWhiteboardLoadedUrl() || whiteboardShareUrl(baseUrl, roomId)) : null;
@@ -16770,8 +16803,7 @@ function setupIPC() {
 
   // --- Whiteboard + screen share ---
   ipcMain.on('start-whiteboard-share', (_event, { meetCode }) => {
-    const baseUrl = getWebsiteUrl();
-    const roomUrl = whiteboardShareUrl(baseUrl, meetCode);
+    const roomUrl = boardCaptureUrl(meetCode);
 
     // Bump shareGeneration even when REUSING the existing window: it's the
     // signal onStopSharing's deferred close (see there) uses to detect "a
@@ -16787,8 +16819,7 @@ function setupIPC() {
 
   // Combined: open whiteboard + trigger screen share in Meet
   ipcMain.handle('share-whiteboard', async (_event, { meetCode }) => {
-    const baseUrl = getWebsiteUrl();
-    const roomUrl = whiteboardShareUrl(baseUrl, meetCode);
+    const roomUrl = boardCaptureUrl(meetCode);
 
     // Same reasoning as start-whiteboard-share above.
     shareGeneration++;

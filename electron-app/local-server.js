@@ -57,6 +57,9 @@ function localTokenPath(port) { return path.join(AUTH_TOKEN_DIR, `${port}.token`
 function isOpenRoute(method, reqPath) {
   if (method === 'GET' && reqPath === '/api/sync/no-room') return true;
   if (reqPath.startsWith('/asset/')) return true;
+  // #976: the local whiteboard. Like /asset/, the path carries its own
+  // capability (localBoardToken), checked by the route; read-only.
+  if (method === 'GET' && reqPath.startsWith('/board/')) return true;
   if (method === 'GET' && (reqPath === '/docs' || reqPath === '/docs/' || reqPath === '/docs/openapi.yaml')) return true;
   if (method === 'POST' && reqPath === '/claude-ready') return true;
   return false;
@@ -82,6 +85,14 @@ const ASSET_MIME_TYPES = {
   '.svg': 'image/svg+xml',
   '.bmp': 'image/bmp',
   '.pdf': 'application/pdf',
+};
+
+// #976: the local whiteboard's files, the only ones its route serves.
+const LOCAL_BOARD_FILES = {
+  'board.html': 'text/html; charset=utf-8',
+  'board.js': 'text/javascript; charset=utf-8',
+  'vendor/marked.umd.js': 'text/javascript; charset=utf-8',
+  'vendor/purify.min.js': 'text/javascript; charset=utf-8',
 };
 
 // 7865 unless the port base moved this user's block (port-layout.js).
@@ -608,6 +619,10 @@ class LocalServer {
     // external tool). The token, not the path, is what appears in the URL,
     // so file locations don't leak into the rendered markdown.
     this._whiteboardAssets = new Map(); // token -> { path, mime }
+    // #976: the local whiteboard's capability, and the room it is standing in
+    // for (set by main when the website would not host the room).
+    this.localBoardToken = crypto.randomBytes(16).toString('hex');
+    this.localBoardRoom = null;
 
     // Barge-in / back-off (#154). When the bot is speaking and someone else
     // starts talking, wait a grace period (we want to ride out brief noise/
@@ -2604,6 +2619,15 @@ class LocalServer {
       this.loopStoppedAt = Date.now();
     }
     return { block: false };
+  }
+
+  // #976: is this room's whiteboard the app's own? Main says so when the
+  // website would not host the room (not signed in to it).
+  isLocalBoard() {
+    return !!this.roomId && this.localBoardRoom === this.roomId;
+  }
+  localBoardUrl() {
+    return `http://127.0.0.1:${this.port}/board/${this.localBoardToken}/`;
   }
 
   // Is anyone driving this bot? See agent-liveness.js for why wait_for_speech's
@@ -5738,7 +5762,10 @@ class LocalServer {
         responsePerf: this._perfStats(),
         workingMemory: this.getWorkingMemory(),
         chatUnread: this.chatUnread,
-        roomUrl: this.roomId ? `${(this.getWebsiteUrl() || '').replace(/\/$/, '')}/room/${this.roomId}` : null,
+        // #976: a room the website will not host has no website URLs; its
+        // board is the app's own (localBoardUrl), seen only through the share.
+        roomUrl: this.roomId && !this.isLocalBoard() ? `${(this.getWebsiteUrl() || '').replace(/\/$/, '')}/room/${this.roomId}` : null,
+        localBoardUrl: this.isLocalBoard() ? this.localBoardUrl() : null,
         // #102: carries surface=viewer like the auto-posted link (main.js:680).
         // This is the URL get_room_info hands the agent, and the skill tells the
         // agent to paste it into chat when someone ASKS for the whiteboard link —
@@ -5750,7 +5777,7 @@ class LocalServer {
         // AUDIENCE (surface) rather than transport. The bot's own capture window
         // uses surface=share instead (main.js:2208) and must never come through
         // here.
-        whiteboardUrl: this.roomId ? `${(this.getWebsiteUrl() || '').replace(/\/$/, '')}/room/${this.roomId}?mode=whiteboard&surface=viewer` : null,
+        whiteboardUrl: this.roomId && !this.isLocalBoard() ? `${(this.getWebsiteUrl() || '').replace(/\/$/, '')}/room/${this.roomId}?mode=whiteboard&surface=viewer` : null,
         // What's loaded in the screen-share window now — any URL, not just the
         // whiteboard (#177).
         screenShareUrl: this.getWhiteboardLoadedUrl(),
@@ -6261,6 +6288,46 @@ class LocalServer {
       } catch (err) {
         res.writeHead(500, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ success: false, error: err.message }));
+      }
+      return;
+    }
+
+    // #976: the whiteboard, drawn by the app itself, for a bot whose room the
+    // website will not host (not signed in to it). The share window loads it.
+    // Everything lives under /board/<localBoardToken>/: a random token per run,
+    // known only to this app, so no other page on the machine can read the
+    // board through this open route.
+    const boardMatch = url.pathname.match(/^\/board\/([a-f0-9]{32})\/(.*)$/);
+    if (boardMatch && req.method === 'GET') {
+      if (boardMatch[1] !== this.localBoardToken) {
+        res.writeHead(404, { 'Content-Type': 'text/plain' });
+        res.end('not found');
+        return;
+      }
+      const rest = boardMatch[2];
+      if (rest === 'state') {
+        res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+        res.end(JSON.stringify({
+          content: this.whiteboard.content || '',
+          version: Number(this.whiteboard.version) || 0,
+          lastEditor: this.whiteboard.lastEditor || null,
+          css: this.whiteboardCss || '',
+        }));
+        return;
+      }
+      const file = LOCAL_BOARD_FILES[rest === '' ? 'board.html' : rest];
+      if (!file) {
+        res.writeHead(404, { 'Content-Type': 'text/plain' });
+        res.end('not found');
+        return;
+      }
+      try {
+        const body = fs.readFileSync(path.join(__dirname, 'renderer', 'board', rest === '' ? 'board.html' : rest));
+        res.writeHead(200, { 'Content-Type': file, 'Cache-Control': 'no-store' });
+        res.end(body);
+      } catch (err) {
+        res.writeHead(500, { 'Content-Type': 'text/plain' });
+        res.end('board file unreadable: ' + err.message);
       }
       return;
     }

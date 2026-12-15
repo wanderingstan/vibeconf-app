@@ -2244,6 +2244,11 @@ class LocalServer {
   // Bind (or rebind) the agent-activity tail to a Claude session transcript.
   // Called from the /api/agent-session route, which the PostToolUse hook hits.
   setAgentSession({ sessionId, transcriptPath } = {}) {
+    // #955: this hook fires from PostToolUse on mcp__vibeconferencing__ tools,
+    // so its session is the one driving THIS bot. Recorded before any early
+    // return, the app-launched (stream) agent included, so a permission prompt
+    // can be checked against the driver.
+    if (sessionId) this._drivingSessionId = String(sessionId);
     if (!transcriptPath) return;
     // #242: an app-launched agent's own stream WINS over any transcript bind.
     //
@@ -2563,7 +2568,12 @@ class LocalServer {
   // actually in a call — out of a call there is nothing for an agent to drive,
   // so "no agent" is the normal resting condition rather than a fault.
   agentAbsentInCall() {
-    return this.callStatus === 'in-call' && agentIsAbsent(this.agentState());
+    if (this.callStatus !== 'in-call') return false;
+    // #955: blocked beats busy. Since #824 the working face holds off 'away',
+    // so without this a bot stuck on a prompt sat behind 🧑‍💻 until the stale
+    // timer ran out.
+    if (this.agentBlockedOnPermission()) return true;
+    return agentIsAbsent(this.agentState());
   }
 
   // WHY we think nobody is driving, because the two are not equally certain and
@@ -2575,6 +2585,7 @@ class LocalServer {
   //               would be a guess presented as a diagnosis.
   //   'never'   — nothing ever attached.
   agentAbsenceReason() {
+    if (this.agentBlockedOnPermission()) return 'blocked';
     if (this.agentSocketLost && this.waiters.length === 0) return 'dropped';
     return this.agentState() === 'never' ? 'never' : 'quiet';
   }
@@ -3962,10 +3973,32 @@ class LocalServer {
   // The Notification hook's report of a prompt/nudge. Best-effort and cheap
   // on purpose: this fires from a hook script with a 500ms socket timeout, so
   // nothing here should be able to slow it down or throw.
-  setAgentNotification({ sessionId, message } = {}) {
+  setAgentNotification({ sessionId, message, kind = null, tool = null, notificationType = null } = {}) {
     if (!message) return;
-    this.agentNotification = { message: String(message), sessionId: sessionId || null, at: Date.now() };
-    console.log(ts(), '🔔 [agent] notification:', this.agentNotification.message);
+    const { classifyAgentNotification } = require('./agent-liveness.js');
+    const blocking = classifyAgentNotification({ kind, notificationType, message }) === 'permission';
+    // #955: only the session driving THIS bot may say the bot is blocked. Any
+    // other Claude session on the machine (a hook defaults to the default bot's
+    // port when it has none) is someone else's prompt. We know the driver when
+    // the app launched it (its stream) or a transcript bind named it; when we
+    // know nothing, accept it, as before.
+    const driver = this._drivingSessionId || null;
+    if (blocking && driver && sessionId && sessionId !== driver) {
+      console.log(ts(), '🔔 [agent] permission prompt from another session, ignored:', String(message).slice(0, 120));
+      return;
+    }
+    this.agentNotification = {
+      message: String(message), sessionId: sessionId || null, at: Date.now(),
+      kind: blocking ? 'permission' : 'notice', tool: tool || null,
+    };
+    console.log(ts(), blocking ? '✋ [agent] blocked on a permission prompt:' : '🔔 [agent] notification:', this.agentNotification.message);
+  }
+
+  // #955: the agent is waiting for a human to approve a tool. Outranks every
+  // other absence reason: it is a fact the agent told us, and the one with a
+  // fix someone can do right now.
+  agentBlockedOnPermission() {
+    return !!(this.agentNotification && this.agentNotification.kind === 'permission');
   }
 
   // #339: new agent activity → reflect a "working" avatar state so the room can
@@ -6079,7 +6112,10 @@ class LocalServer {
       const body = await this._readBody(req);
       let parsed;
       try { parsed = JSON.parse(body || '{}'); } catch { parsed = {}; }
-      this.setAgentNotification({ sessionId: parsed.sessionId, message: parsed.message });
+      this.setAgentNotification({
+        sessionId: parsed.sessionId, message: parsed.message,
+        kind: parsed.kind || null, tool: parsed.tool || null, notificationType: parsed.notificationType || null,
+      });
       res.writeHead(200, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ success: true }));
       return;
@@ -6693,6 +6729,8 @@ class LocalServer {
       });
       this.waiters.push(waiter);
       this.lastWaitForSpeechAt = Date.now();
+      // Listening again: whatever prompt it was on has been answered (#955).
+      if (this.agentNotification) this.agentNotification = null;
       this._setBotState('listening');
       // Active-listening experiment (#245): if backgroundTickSeconds > 0, arm a
       // recurring early-surface so the slow model can think mid-conversation.

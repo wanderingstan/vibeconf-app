@@ -79,7 +79,52 @@ function agentLabel(state, { quietSecs = 0, waiters = 0 } = {}) {
   }
 }
 
+// #749: should a bot with nobody driving it leave the call? → null, or
+// { why, reason } for _triggerAutoLeave.
+//
+// Two cases, deliberately treated differently:
+//   'no-agent'   the agent never called wait_for_speech this call. Nothing to
+//                wait for: an expired token, a failed launch, an unauthenticated
+//                terminal. A short grace covers a slow start.
+//   'agent-gone' it was here, and its wait_for_speech socket closed (a fact,
+//                not an inference) and nothing has called back since. Longer
+//                grace, because a restart that reattaches clears it.
+// A merely QUIET agent never triggers it: that is as likely to be one blocked
+// on a permission prompt (#955) or deep in work, and leaving would be wrong.
+//
+// `attached` must come from wait_for_speech itself, not from any HTTP request:
+// hooks post here too, and on 2026-09-11 one of them made the detector log
+// "agent back" for an agent sitting at a 401 prompt (#749).
+//
+// `expectAgent`: the app launched an agent for this call. Test fleets and
+// harnesses drive a bot over MCP without a listening loop; they must not be
+// thrown out of their own tests.
+function noAgentLeaveDue({
+  expectAgent = false, attached = false, inCallMs = 0,
+  socketLost = false, socketLostForMs = 0, waiters = 0,
+  neverSeconds = 0, goneMinutes = 0,
+} = {}) {
+  if (!expectAgent) return null;
+  if (!attached) {
+    if (neverSeconds > 0 && inCallMs >= neverSeconds * 1000) {
+      return {
+        why: 'no-agent',
+        reason: `no agent attached within ${Math.round(inCallMs / 1000)}s of joining`,
+      };
+    }
+    return null;
+  }
+  if (socketLost && waiters === 0 && goneMinutes > 0 && socketLostForMs >= goneMinutes * 60_000) {
+    return {
+      why: 'agent-gone',
+      reason: `the agent disconnected ${Math.round(socketLostForMs / 60_000)} min ago and has not come back`,
+    };
+  }
+  return null;
+}
+
 module.exports = {
+  noAgentLeaveDue,
   AGENT_AWAY_MS,
   AGENT_SETTLING_MS,
   classifyAgent,

@@ -151,6 +151,28 @@ const PREFERENCES = {
       + 'shown in the app and the bot stops joining calls until it is signed in again, instead '
       + 'of joining and sitting there mute. Set 0 to turn the scheduled check off.',
   },
+  noAgentLeaveSeconds: {
+    type: 'number',
+    default: 180,
+    min: 0,
+    max: 3600,
+    description:
+      'If the app started an agent for a call and that agent never begins listening '
+      + '(it is signed out, its sign-in expired, or it failed to launch), the bot leaves '
+      + 'after this many seconds instead of sitting in the meeting saying nothing. It posts '
+      + 'a short line in the chat first. Set 0 to keep it in the call.',
+  },
+  agentGoneLeaveMinutes: {
+    type: 'number',
+    default: 5,
+    min: 0,
+    max: 240,
+    description:
+      'If the agent driving the bot disconnects mid-call (its process exited) and does not '
+      + 'come back, the bot leaves after this many minutes. An agent that is only quiet, '
+      + 'for example waiting on a permission prompt, never triggers this. Set 0 to keep it '
+      + 'in the call.',
+  },
   botAloneLimitMinutes: {
     type: 'number',
     default: 10,

@@ -3370,11 +3370,23 @@ async function refreshSlackIdentity() {
   // Cookie-authoritative connected check (get-slack-mode → the `d` session
   // cookie). We can't read WHICH workspace/user without the huddle DOM (#283).
   let signedIn = false;
-  try { signedIn = !!(await api.invoke('get-slack-mode'))?.signedIn; } catch { /* treat as unknown */ }
+  let problem = null;
+  try {
+    const r = await api.invoke('get-slack-mode');
+    signedIn = !!r?.signedIn;
+    problem = r?.problem || null; // #963: was connected, now signed out
+  } catch { /* treat as unknown */ }
   // One of Connect / Disconnect, and the row's status line to match.
   if (slackSignOutBtn) slackSignOutBtn.style.display = signedIn ? '' : 'none';
   if (slackSignInBtn) slackSignInBtn.style.display = signedIn ? 'none' : '';
-  setConnStatus('slackStatus', signedIn ? '✓ Signed in' : 'Not connected', signedIn, 'slackConnRow');
+  if (slackSignInBtn && slackSignInBtn.dataset.connectLabel === undefined) slackSignInBtn.dataset.connectLabel = slackSignInBtn.textContent;
+  if (slackSignInBtn) slackSignInBtn.textContent = problem ? 'Sign in again' : slackSignInBtn.dataset.connectLabel;
+  if (problem && !signedIn) {
+    setConnStatus('slackStatus', '⚠ Signed out of Slack. Sign in again to join huddles.', false, 'slackConnRow');
+    document.getElementById('slackStatus')?.classList.add('bad');
+  } else {
+    setConnStatus('slackStatus', signedIn ? '✓ Signed in' : 'Not connected', signedIn, 'slackConnRow');
+  }
   slackSignedInForLinks = signedIn;
   renderLinkProviders();
 }

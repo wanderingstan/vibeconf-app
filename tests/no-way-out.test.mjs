@@ -78,6 +78,13 @@ test('#555: the panel shows Cancel only while joining', () => {
   assert.match(panelCss, /html\.joining button\.cancel-join/);
 });
 
+test('#555/#990: Cancel moves into the app window\'s buttons, where .hero-precall is hidden', () => {
+  const fn = panelJs.slice(panelJs.indexOf('function setupHostedLayout('));
+  const body = fn.slice(0, fn.indexOf('\n}\n'));
+  assert.match(body, /getElementById\('cancelJoinBtn'\)/);
+  assert.match(body, /buttons\.append\(cancelJoin\)/);
+});
+
 test('#555: the MCP explains an aborted join', () => {
   assert.match(mcp, /"aborted":/);
 });

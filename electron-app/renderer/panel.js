@@ -4718,6 +4718,11 @@ function setupHostedLayout() {
   callNowBtn = el('button', 'hosted-call');
   callNowBtn.addEventListener('click', () => { startFreshCall(); });
   buttons.append(joinBtn, callNowBtn);
+  // #555's Cancel lives in .hero-precall, which is hidden here, so without
+  // this move a join stuck in a lobby had no way out from the app window.
+  // panel.css still shows it only while html.joining.
+  const cancelJoin = document.getElementById('cancelJoinBtn');
+  if (cancelJoin) buttons.append(cancelJoin);
   controls.append(buttons);
   // How to reach the bot (links it joins, the app it answers), under the
   // buttons: moved out of the hero, which is hidden here.

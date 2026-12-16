@@ -269,7 +269,11 @@ function showScreen(screen) {
   settingsScreen.style.display = 'none';
   troubleshootingScreen.style.display = 'none';
   screen.style.display = 'block';
-  if (screen === settingsScreen) {
+  // Not in the app window (#301): there the page itself already scrolls, at
+  // the window's height, so a capped box inside it was a second scroll area
+  // stacked beside the first (two scroll bars, and a wheel that scrolled the
+  // inner one before the page).
+  if (screen === settingsScreen && !HOSTED) {
     // Still bounded by window.screen.availHeight: main.js clamps the WINDOW
     // itself to the screen's work area (applyWindowHeight) but has no way to
     // also shrink THIS box to match, so on a display shorter than
@@ -1480,6 +1484,14 @@ function isAddToCallMode() {
 // looked live and clickable while the bot was already on its way in.
 // 'starting' (asking the website for a room) | 'joining' (bot on its way in) | null
 let joinPhase = null;
+// #555: the in-window exit from a join stuck navigating, joining or waiting to
+// be admitted. Main tears the call state down directly; it does not depend on
+// the Meet view, which is the thing that is usually broken at this point.
+document.getElementById('cancelJoinBtn')?.addEventListener('click', () => {
+  api.send('abort-call');
+  setJoinPhase(null);
+});
+
 function setJoinPhase(phase) {
   joinPhase = phase || null;
   updateJoinBtnState();
@@ -2263,8 +2275,16 @@ window.addEventListener('focus', refreshVoiceBanner);
 // because it teaches people that this banner is noise.
 const claudeAuthBanner = document.getElementById('claudeAuthBanner');
 const claudeSignInBtn = document.getElementById('claudeSignInBtn');
+const claudeAuthText = document.getElementById('claudeAuthText');
 function paintClaudeAuth(state) {
   if (claudeAuthBanner) claudeAuthBanner.style.display = state?.authed === false ? 'flex' : 'none';
+  // #966: the bot no longer joins while signed out, so the banner says that,
+  // and names an expired sign-in as such (it reads as a different fix).
+  if (claudeAuthText && state?.authed === false) {
+    claudeAuthText.textContent = state.cause === 'expired'
+      ? "Claude Code's sign-in has expired. Your bot won't join calls until you sign in again."
+      : "Claude Code isn't signed in. Your bot won't join calls until it is.";
+  }
   // #871: only where main can actually open a Terminal for it.
   if (claudeSignInBtn) claudeSignInBtn.style.display = state?.canSignIn ? '' : 'none';
 }
@@ -2681,7 +2701,20 @@ const _errorStack = [];   // [{ message, key, action }], newest last
 //
 // Keyed by id rather than shipping a function from main, because the payload
 // crosses IPC: the renderer decides what a given id is allowed to do.
+// #966: a refusal because the agent can't run carries its own sentence and a
+// way to fix it; the rest map their code to copy.
+function showCreateMeetError(r) {
+  if (r?.code && String(r.code).startsWith('agent-') && r.message) {
+    showError(r.message, 'agent-unavailable', { id: 'claude-sign-in', label: 'Sign in' });
+    return;
+  }
+  showError(CREATE_MEET_ERRORS[r?.code] || CREATE_MEET_ERRORS.unknown);
+}
+
 const ERROR_ACTIONS = {
+  // #966: Claude Code is signed out, so the bot won't join. Same Terminal as the
+  // banner's Sign in button.
+  'claude-sign-in': () => api.invoke('claude-sign-in'),
   // The bot's own browser view is already parked on Google's sign-in page (the
   // join landed there); this only puts it on screen. Deliberately NOT
   // 'meet-sign-in-as-bot', which NAVIGATES the Meet view — that would hang up
@@ -2853,6 +2886,13 @@ async function startFreshCall() {
   setJoinPhase('starting'); // asking the website for a room, not joining yet
   try {
     const r = await api.invoke('create-and-join-meet');
+    if (r?.ok && r.viaBrowser) {
+      // #976: signed out of the website, so the Meet is being made in the
+      // user's own browser; the bot joins once detection sees it.
+      showError('Opened a new Google Meet in your browser. Your bot joins it as soon as it opens.', 'instant-call-browser');
+      setJoinPhase(null);
+      return;
+    }
     if (r?.ok) {
       // Main has already pointed the bot's view at the room. Put the link in
       // the field so the in-call view can show and copy it for the human.
@@ -2861,7 +2901,7 @@ async function startFreshCall() {
       // enterCallState waits for 'call-status-changed', same as a manual join.
       return;
     }
-    showError(CREATE_MEET_ERRORS[r?.code] || CREATE_MEET_ERRORS.unknown);
+    showCreateMeetError(r);
   } catch (err) {
     showError('Could not start a call: ' + err.message);
   }
@@ -2941,7 +2981,7 @@ setupCallBtn?.addEventListener('click', async () => {
       setJoinPhase('joining');
       return;
     }
-    showError(CREATE_MEET_ERRORS[r?.code] || CREATE_MEET_ERRORS.unknown);
+    showCreateMeetError(r);
   } catch (err) {
     showError('Could not start a setup call: ' + err.message);
   }
@@ -3067,8 +3107,27 @@ function unlockCalendarIdentity() {
 const meetAccountEmail = document.getElementById('meetAccountEmail');
 // Show WHICH Google account the bot is actually signed in as — surfaces the gap
 // that hid #250 (mode said "account" while the bot was silently logged out).
+// #963: the account's needs-attention state from main (meet-account-health.js).
+// It wins over both modes: a bound account whose session went away reads as a
+// guest by cookies alone, which is exactly how #250 hid.
+let meetAccountHealth = null;
+const MEET_PROBLEM_TEXT = {
+  expired: 'Google session expired',
+  'identity-check': 'Google wants the bot to confirm its identity',
+  'signed-out': 'Signed out of Google',
+};
 function refreshAccountEmail(mode) {
   if (!meetAccountEmail) return;
+  if (meetAccountHealth) {
+    const what = MEET_PROBLEM_TEXT[meetAccountHealth.reason] || MEET_PROBLEM_TEXT['signed-out'];
+    meetAccountEmail.textContent = '⚠ ' + what
+      + (meetAccountHealth.email ? ' (' + meetAccountHealth.email + ')' : '')
+      + '. Sign in again so the bot can be let into its meetings.';
+    meetAccountEmail.className = 'conn-status bad';
+    if (meetSignInBtn) meetSignInBtn.style.display = '';
+    unlockCalendarIdentity();
+    return;
+  }
   if (mode !== 'account') {
     meetAccountEmail.textContent = '✓ Joins as a guest';
     meetAccountEmail.className = 'conn-status ok';
@@ -3149,6 +3208,8 @@ function updateBotNameBig() {
   // And the Settings screen's own heading ("Jimmy Settings") — same page,
   // same reasoning: a rename should not leave the title above it stale.
   updateSettingsHeading();
+  // And "Delete Jimmy…" at the bottom of that page (app window only).
+  updateDeleteBotLabel();
 }
 
 // The name is set in Syne, which runs wider than the Google Sans it replaced, so
@@ -3189,6 +3250,13 @@ function updateSettingsHeading() {
 // "Call Jimmy for setup" — deliberately the same shape as the main button's
 // "Call Jimmy now": verb first, then the bot. It IS a call, and it was reading
 // as a settings action because it looked like one.
+// "Delete Jimmy…". Built once by setupHostedDelete, which runs before the
+// bot's name has loaded, so without this it kept the "Unnamed bot" it saw then.
+function updateDeleteBotLabel() {
+  const btn = document.getElementById('deleteBotBtn');
+  if (btn) btn.textContent = `Delete ${currentBotName || 'this bot'}…`;
+}
+
 function updateSetupCallBtnLabel() {
   const btn = document.getElementById('setupCallBtn');
   if (!btn) return;
@@ -3371,6 +3439,14 @@ setInterval(() => {
 // (The "⚡ Fast model" health line + its 7s reachability poll lived here. The
 // panel no longer surfaces it — the on-device model still backs triage /
 // engagement in main.js, it just isn't something the user acts on.)
+
+// #963: main re-checks the Google account while idle and pushes changes.
+function applyMeetAccountHealth(problem) {
+  meetAccountHealth = problem || null;
+  refreshAccountEmail(lastMeetMode);
+}
+api.invoke('meet-account-health').then(applyMeetAccountHealth).catch(() => {});
+api.on('meet-account-health', applyMeetAccountHealth);
 
 // Initial state on panel load.
 api.invoke('get-meet-mode').then((info) => {
@@ -3604,6 +3680,17 @@ for (const btn of document.querySelectorAll('button[data-calling-app]')) {
 // Connect. Main pushes calling-app-status as the login lands.
 const CALLING_APP_NAMES = { whatsapp: 'WhatsApp', telegram: 'Telegram', twilio: 'the phone number' };
 const CALLING_APPS = ['telegram', 'whatsapp', 'twilio'];
+// The line for a connected-but-broken calling app. Twilio's are about its key
+// and number, not a sign-in (#963; twilio-account-health.js has the same text).
+function callingAppProblemText(app, account) {
+  if (app === 'twilio') {
+    return account.problem?.reason === 'number-gone'
+      ? `⚠ ${account.label} is no longer on this Twilio account. Connect again to answer calls.`
+      : `⚠ Twilio no longer accepts this API key (${account.label}). Connect again with a current key to answer calls.`;
+  }
+  return `⚠ Signed out (${account.label}). Sign in again to answer calls.`;
+}
+
 function applyCallingAppStatus(status) {
   callingAccountsForLinks = status || {};
   refreshAnswersForLinks();
@@ -3621,7 +3708,7 @@ function applyCallingAppStatus(status) {
   for (const el of document.querySelectorAll('[data-calling-app-account]')) {
     const account = status?.[el.dataset.callingAppAccount];
     el.textContent = !account ? 'Not connected'
-      : account.problem ? `⚠ Signed out (${account.label}). Sign in again to answer calls.`
+      : account.problem ? callingAppProblemText(el.dataset.callingAppAccount, account)
         : `✓ ${account.label}`;
     el.className = !account ? 'conn-status' : account.problem ? 'conn-status bad' : 'conn-status ok';
   }
@@ -3629,9 +3716,11 @@ function applyCallingAppStatus(status) {
     row.classList.toggle('unusable', !status?.[row.dataset.callingAppRow]);
   }
   for (const app of CALLING_APPS) applyCallsFold(app);
-  // Twilio connects through a form, not a sign-in window.
+  // Twilio connects through a form, not a sign-in window. A broken connection
+  // (#963) gets the form's button back, to connect again with new details.
   for (const btn of document.querySelectorAll('button[data-calling-app-form]')) {
-    btn.style.display = status?.[btn.dataset.callingAppForm] ? 'none' : '';
+    const account = status?.[btn.dataset.callingAppForm];
+    btn.style.display = account && !account.problem ? 'none' : '';
   }
   if (status?.twilio) { const f = document.getElementById('twilioConnectForm'); if (f) f.style.display = 'none'; }
 }
@@ -4576,6 +4665,11 @@ api.on('meet-status', (status) => {
   }
 });
 
+api.on('instant-call-found', ({ expired } = {}) => {
+  clearError('instant-call-browser');
+  if (expired) showError("No new Google Meet showed up in your browser, so your bot didn't join. Press Call again, or paste a Meet link.", 'instant-call-browser');
+});
+
 api.on('call-status-changed', ({ status, provider }) => {
   joiningStatus = status === 'navigating' || status === 'joining' || status === 'waiting-to-be-admitted';
   // After the call, the agent is still writing up: the status line says so
@@ -4710,6 +4804,11 @@ function setupHostedLayout() {
   callNowBtn = el('button', 'hosted-call');
   callNowBtn.addEventListener('click', () => { startFreshCall(); });
   buttons.append(joinBtn, callNowBtn);
+  // #555's Cancel lives in .hero-precall, which is hidden here, so without
+  // this move a join stuck in a lobby had no way out from the app window.
+  // panel.css still shows it only while html.joining.
+  const cancelJoin = document.getElementById('cancelJoinBtn');
+  if (cancelJoin) buttons.append(cancelJoin);
   controls.append(buttons);
   // How to reach the bot (links it joins, the app it answers), under the
   // buttons: moved out of the hero, which is hidden here.
@@ -4900,18 +4999,17 @@ async function setupHostedDelete() {
   zone.className = 'delete-bot-zone';
   const btn = document.createElement('button');
   btn.className = 'delete-bot-btn';
-  const label = () => `Delete ${currentBotName || 'this bot'}…`;
-  btn.textContent = label();
+  btn.id = 'deleteBotBtn';
   const note = document.createElement('div');
   note.className = 'delete-bot-note';
   note.textContent = 'Its folder, with its settings, notes and call recordings, moves to the Trash.';
   btn.addEventListener('click', async () => {
-    btn.textContent = label();
     const r = await api.deleteBot().catch((e) => ({ ok: false, error: e.message }));
     if (r && !r.ok && !r.cancelled) note.textContent = r.error || 'Could not delete it.';
   });
   zone.append(btn, note);
   container.append(zone);
+  updateDeleteBotLabel(); // the name may already have loaded while we waited
 }
 
 if (HOSTED) {

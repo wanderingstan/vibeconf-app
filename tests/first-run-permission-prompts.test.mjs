@@ -54,7 +54,10 @@ test('the app never probes for Screen Recording permission', () => {
 });
 
 test('Apple Events polling does not start under the wizard, and is not lost if setup is abandoned', () => {
-  assert.match(main, /if \(!onboardingPending\) startMeetDetection\(\);\s*\n\s*else deferredStarts\.push\(startMeetDetection\);/);
+  // #975: unless the Automation question was already answered, in which case
+  // a scan raises no prompt (and the wizard's Grant or an agent's
+  // get_room_info can start it early; see first-call-without-setup.test.mjs).
+  assert.match(main, /if \(!onboardingPending \|\| store\.get\('automationProbed'\)\) startMeetDetection\(\);\s*\n\s*else deferredStarts\.push\(startMeetDetection\);/);
   // Finishing the wizard is the happy path; closing it with the red X is not,
   // and must not leave the app without Meet detection until the next launch.
   const finish = main.slice(main.indexOf("ipcMain.handle('onboarding:finish'"));

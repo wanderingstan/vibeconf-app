@@ -683,6 +683,12 @@ async function listenForSpeech({ roomId, silence_seconds, timeout_seconds }) {
         + "write one up. If there is a follow-up to do, it is with whoever did not come.",
       "left-alone": "Auto-left the call: everyone else left and the bot was alone" + waited + ".",
       "call-ended": "Auto-left the call: it ended (the room emptied out or the call was closed).",
+      // #555: someone cancelled the join before the bot got in.
+      "aborted": "The join was cancelled before the bot got into the call"
+        + (data.autoLeftDetail ? ` (${data.autoLeftDetail})` : "") + ". There was no meeting, so there is nothing to write up.",
+      // #749: the app left because no agent was driving the bot.
+      "no-agent": "Left the call: no agent started listening in time, so the bot was sitting in the meeting mute.",
+      "agent-gone": "Left the call: the agent driving the bot disconnected and did not come back.",
     }[data.autoLeftReason] || "Auto-left the call: everyone else left and the bot was alone.";
     return {
       content: [{
@@ -1795,7 +1801,7 @@ server.tool(
           // Compare pages, not query strings: the share loads the board with
           // surface=share, whiteboardUrl carries surface=viewer.
           const page = (u) => { try { const x = new URL(u); return x.origin + x.pathname; } catch { return u || ""; } };
-          const onBoard = !shareUrl || [status.whiteboardUrl, status.roomUrl].some((u) => u && page(u) === page(shareUrl));
+          const onBoard = !shareUrl || [status.whiteboardUrl, status.roomUrl, status.localBoardUrl].some((u) => u && page(u) === page(shareUrl));
           if (!onBoard) {
             presenceNote = ` But you're currently presenting something else (${shareUrl}), not this board — `
               + `the room can't see this update until your share points back at the whiteboard.`;
@@ -3232,9 +3238,10 @@ server.tool(
     // reachable:false is NOT the same as "found nothing" (see detected-calls.js).
     let base = { reachable: false };
     try {
-      const resp = await vfetch(`${BASE_URL}/api/sync/no-room`);
+      const resp = await vfetch(`${BASE_URL}/api/sync/no-room?scan=1`);
       const data = await resp.json();
       base = {
+        detectionStarting: !!data.detectionStarting,
         reachable: true,
         urls: data.detectedMeetUrls || [],
         localServerUrl: data.status?.localServerUrl || null,
@@ -3248,6 +3255,11 @@ server.tool(
         }
         roomId = data.roomId;
         ROOM_ID = data.roomId;
+      } else if (!data.roomId && !room_id) {
+        // #778: the app is idle. The env default is whatever room an earlier
+        // launch was in; asking about it is how phantom calls were made. With
+        // no room given, the answer is "not in a call" plus what was detected.
+        roomId = null;
       }
     } catch {
       // Local server unreachable — fall through with whatever roomId we have
@@ -3261,13 +3273,22 @@ server.tool(
         askSupervisorForCalls(),
         base.reachable ? null : discoverInstances().catch(() => []),
       ]);
-      const text = describeNoCall({ baseUrl: BASE_URL, base, supervisor, instances });
+      let text = describeNoCall({ baseUrl: BASE_URL, base, supervisor, instances });
+      // #975: the app was still in first-run setup and only now started looking.
+      if (base.detectionStarting && !(base.urls || []).length) {
+        text += "\n\nThe app only just started looking for calls in the browser (it waits for first-run setup otherwise). macOS may ask the user to let it control the browser. Call get_room_info again in a few seconds.";
+      }
       return { content: [{ type: "text", text }] };
     }
 
     const resp = await vfetch(`${BASE_URL}/api/sync/${roomId}`);
     const data = await resp.json();
 
+    if (!data.success && data.notInCall) {
+      // #778: idle app, explicit room: same answer as no room at all.
+      const text = describeNoCall({ baseUrl: BASE_URL, base, supervisor: await askSupervisorForCalls(), instances: null });
+      return { content: [{ type: "text", text }] };
+    }
     if (!data.success) {
       return { content: [{ type: "text", text: `Error: ${data.error || "Unknown error"}` }] };
     }
@@ -3374,6 +3395,10 @@ server.tool(
 
     if (status.whiteboardUrl) {
       sections.push(`Whiteboard URL (just the board, no room UI): ${status.whiteboardUrl} (share this in chat so participants can view the whiteboard)`);
+    } else if (status.localBoardUrl) {
+      // #976: not signed in to the website, so the app draws the board itself.
+      sections.push('Whiteboard: drawn by the app on this machine (this bot is not signed in to the website), so there is no link to share. '
+        + 'People see it only through your screen share: update_whiteboard, then start_share if nothing is being presented.');
     }
     if (status.roomUrl) {
       sections.push(`Full room URL (whole room UI): ${status.roomUrl}`);

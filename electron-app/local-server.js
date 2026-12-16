@@ -19,6 +19,10 @@ const { URL } = require('url');
 // Shared so the rule has one definition. It previously existed as an inline
 // array in _onAgentActivity and as nothing at all at the transcript-delivery
 // site, which is how the two drifted apart.
+// After a lost caption anchor, re-ingested rows are checked against what each
+// speaker's delivered lines said in this window (see _alreadyDeliveredPrefix).
+const DELIVERED_DEDUPE_WINDOW_MS = 2 * 60 * 1000;
+const MIN_DEDUPE_WORDS = 4;
 const RESTING_STATES = ['idle', 'listening', 'ticking', 'thinking', 'working'];
 // Rooms that only exist while someone calls the bot (#843, #882): never
 // adopted from a request, see handleRequest.
@@ -57,6 +61,9 @@ function localTokenPath(port) { return path.join(AUTH_TOKEN_DIR, `${port}.token`
 function isOpenRoute(method, reqPath) {
   if (method === 'GET' && reqPath === '/api/sync/no-room') return true;
   if (reqPath.startsWith('/asset/')) return true;
+  // #976: the local whiteboard. Like /asset/, the path carries its own
+  // capability (localBoardToken), checked by the route; read-only.
+  if (method === 'GET' && reqPath.startsWith('/board/')) return true;
   if (method === 'GET' && (reqPath === '/docs' || reqPath === '/docs/' || reqPath === '/docs/openapi.yaml')) return true;
   if (method === 'POST' && reqPath === '/claude-ready') return true;
   return false;
@@ -82,6 +89,14 @@ const ASSET_MIME_TYPES = {
   '.svg': 'image/svg+xml',
   '.bmp': 'image/bmp',
   '.pdf': 'application/pdf',
+};
+
+// #976: the local whiteboard's files, the only ones its route serves.
+const LOCAL_BOARD_FILES = {
+  'board.html': 'text/html; charset=utf-8',
+  'board.js': 'text/javascript; charset=utf-8',
+  'vendor/marked.umd.js': 'text/javascript; charset=utf-8',
+  'vendor/purify.min.js': 'text/javascript; charset=utf-8',
 };
 
 // 7865 unless the port base moved this user's block (port-layout.js).
@@ -157,6 +172,19 @@ function namesDiffer(a, b) {
 })();
 
 const { formatFitReport, formatBudget } = require('./board-fit.js');
+
+// #778: what a read of a room answers when the app is in no call. success is
+// false so every tool that expected room state says so plainly, and notInCall
+// lets get_room_info show the detected-calls answer instead of an error.
+function notInCallResponse({ roomId = null, callStatus = 'idle' } = {}) {
+  return {
+    success: false,
+    notInCall: true,
+    requestedRoomId: roomId,
+    callStatus,
+    error: 'Not in a call. The app is idle, so there is no room to read. Use join_call to join one.',
+  };
+}
 
 class LocalServer {
   constructor({ port, appVersion, packaged, onBotSpeech, onStopTts, onResumeTts, onWhiteboardUpdate, onWhiteboardStyle, onReloadWhiteboard, onLeaveCall, onEndSession, onShareWhiteboard, onShareTab, onStopSharing, onLoadUrl, onJoinCall, onListFonts, onJoinSlack, onJoinZoom, onJoinTeams, onJoinWhatsApp, onBotStateChange, onModeChange, onCallStatusChange, onNameMentioned, onAnyoneSpeakingChange, onSilenceGateChange, onCaptionsChange, onWorkingMemoryChange, onComprehensionDue, onTriageAck, onProbeOpening, onParticipantsFirstSeen, onAvatarEmojiOverride, onSetCamera, onCaptureScreenshot, onCaptureSharedScreenshot, onReadChat, onSendChat, onScrollShare, onSetShareAudio, onSetCaptionLanguage, onSetShareSize, onSetShareTitleBar, onShareClick, onShareType, onInspectDom, onFindShareElement, onEvalShare, onMeasureBoardFit, onBoardFitVersion, onReadShareConsole, onReadShareNetwork, onPlayAudio, onFocusRequest, onStartCall, onJoinMeet, onJoinLink, onRecord, getWebsiteUrl, getWhiteboardLoadedUrl, getConfiguredBotName, getTakenBotNames, getPref, setPref, applyPref, getAgentWorkdir, getUnfinishedWrapUp, clearUnfinishedWrapUp, extraRoutes } = {}) {
@@ -423,6 +451,11 @@ class LocalServer {
     // re-inserted replay (fresh turnId, fresh firstSeen, therefore invisible to
     // every other field) still collides with its earlier self here.
     this._deliveredFps = new Map(); // fp -> { at, text }
+    // speaker -> [{ at, words }]: what each speaker's delivered lines said,
+    // word by word, for the last couple of minutes. Read only when a caption
+    // anchor is lost, to keep re-ingested rows from repeating what the agent
+    // already heard (see _alreadyDeliveredPrefix).
+    this._recentDelivered = new Map();
     this.maxDeliveredFps = 4000;
     this._replayDeliveryFired = false;
     this.replayDeliveryCount = 0;
@@ -595,6 +628,10 @@ class LocalServer {
     // external tool). The token, not the path, is what appears in the URL,
     // so file locations don't leak into the rendered markdown.
     this._whiteboardAssets = new Map(); // token -> { path, mime }
+    // #976: the local whiteboard's capability, and the room it is standing in
+    // for (set by main when the website would not host the room).
+    this.localBoardToken = crypto.randomBytes(16).toString('hex');
+    this.localBoardRoom = null;
 
     // Barge-in / back-off (#154). When the bot is speaking and someone else
     // starts talking, wait a grace period (we want to ride out brief noise/
@@ -787,6 +824,7 @@ class LocalServer {
     this._replayAlarmFired = false;
     this.replayAlarmCount = 0;
     this._deliveredFps = new Map();
+    this._recentDelivered = new Map();
     this._replayDeliveryFired = false;
     this.replayDeliveryCount = 0;
     this.whiteboard = { content: '', version: 0, lastModified: null, lastEditor: null };
@@ -848,6 +886,7 @@ class LocalServer {
     this._replayAlarmFired = false;
     this.replayAlarmCount = 0;
     this._deliveredFps = new Map();
+    this._recentDelivered = new Map();
     this._replayDeliveryFired = false;
     this.replayDeliveryCount = 0;
     this.members = [];
@@ -1167,6 +1206,21 @@ class LocalServer {
     console.log(ts(), '📝 [whiteboard] synced remote version', incomingVersion,
       'from', this.whiteboard.lastEditor || '(unknown)');
     return true;
+  }
+
+  // #555: the call was aborted before it began. Same terminal shape the
+  // auto-leave uses, so the agent's loop ends instead of waiting on a room that
+  // is being torn down.
+  abortCallWaiters(reason) {
+    for (const w of [...this.waiters]) {
+      if (w.resolved) continue;
+      w.resolved = true;
+      clearTimeout(w.timer);
+      clearTimeout(w.silenceTimer);
+      clearTimeout(w.tickTimer);
+      w.resolve({ success: true, callAborted: true, autoLeft: true, autoLeftReason: 'aborted', autoLeftDetail: reason, asOf: new Date().toISOString(), transcript: { entries: [] } });
+    }
+    this.waiters = [];
   }
 
   _resetAutoLeave() {
@@ -2183,6 +2237,11 @@ class LocalServer {
   // Bind (or rebind) the agent-activity tail to a Claude session transcript.
   // Called from the /api/agent-session route, which the PostToolUse hook hits.
   setAgentSession({ sessionId, transcriptPath } = {}) {
+    // #955: this hook fires from PostToolUse on mcp__vibeconferencing__ tools,
+    // so its session is the one driving THIS bot. Recorded before any early
+    // return, the app-launched (stream) agent included, so a permission prompt
+    // can be checked against the driver.
+    if (sessionId) this._drivingSessionId = String(sessionId);
     if (!transcriptPath) return;
     // #242: an app-launched agent's own stream WINS over any transcript bind.
     //
@@ -2476,6 +2535,15 @@ class LocalServer {
     return plan;
   }
 
+  // #976: is this room's whiteboard the app's own? Main says so when the
+  // website would not host the room (not signed in to it).
+  isLocalBoard() {
+    return !!this.roomId && this.localBoardRoom === this.roomId;
+  }
+  localBoardUrl() {
+    return `http://127.0.0.1:${this.port}/board/${this.localBoardToken}/`;
+  }
+
   // Is anyone driving this bot? See agent-liveness.js for why wait_for_speech's
   // 55s cap is what makes this trustworthy.
   agentState() {
@@ -2502,7 +2570,12 @@ class LocalServer {
   // actually in a call — out of a call there is nothing for an agent to drive,
   // so "no agent" is the normal resting condition rather than a fault.
   agentAbsentInCall() {
-    return this.callStatus === 'in-call' && agentIsAbsent(this.agentState());
+    if (this.callStatus !== 'in-call') return false;
+    // #955: blocked beats busy. Since #824 the working face holds off 'away',
+    // so without this a bot stuck on a prompt sat behind 🧑‍💻 until the stale
+    // timer ran out.
+    if (this.agentBlockedOnPermission()) return true;
+    return agentIsAbsent(this.agentState());
   }
 
   // WHY we think nobody is driving, because the two are not equally certain and
@@ -2514,6 +2587,7 @@ class LocalServer {
   //               would be a guess presented as a diagnosis.
   //   'never'   — nothing ever attached.
   agentAbsenceReason() {
+    if (this.agentBlockedOnPermission()) return 'blocked';
     if (this.agentSocketLost && this.waiters.length === 0) return 'dropped';
     return this.agentState() === 'never' ? 'never' : 'quiet';
   }
@@ -3096,6 +3170,7 @@ class LocalServer {
         mark = ` ⚠️  REPEAT (first delivered ${Math.floor(agoS / 60)}m${agoS % 60}s ago)`;
       }
       if (!prior) this._deliveredFps.set(fp, { at: now });
+      this._rememberDelivered(e.participantName, text, now);
       console.log(ts(), `📨 [delivered] ${e.participantName}: ${JSON.stringify(text)}${mark}`);
     }
     // FIFO bound — Maps iterate in insertion order.
@@ -3124,6 +3199,87 @@ class LocalServer {
     }
   }
 
+  // Words of a caption line, normalized the way _turnFp normalizes a whole
+  // line (case and punctuation ignored), paired with the raw token each came
+  // from so a match can be cut back out of the original text.
+  _captionWords(text) {
+    const out = [];
+    for (const raw of String(text || '').split(/\s+/)) {
+      const norm = raw.toLowerCase().replace(/[^a-z0-9']+/g, '');
+      if (norm) out.push({ raw, norm });
+    }
+    return out;
+  }
+
+  _rememberDelivered(speaker, text, now) {
+    if (!speaker || !this._recentDelivered) return;
+    const words = this._captionWords(text).map((w) => w.norm);
+    if (!words.length) return;
+    const list = this._recentDelivered.get(speaker) || [];
+    list.push({ at: now, words });
+    const cutoff = now - DELIVERED_DEDUPE_WINDOW_MS;
+    while (list.length && (list[0].at < cutoff || list.length > 50)) list.shift();
+    this._recentDelivered.set(speaker, list);
+  }
+
+  // How many leading words of `text` the agent was already handed for this
+  // speaker in the last DELIVERED_DEDUPE_WINDOW_MS. Used only on a lost
+  // caption anchor, where the visible rows are re-ingested as new speech:
+  // Meet often re-renders the same utterance with its start cut off, so the
+  // row no longer fingerprints to the delivered line, yet every word in it
+  // was already delivered (2026-12-16, bot2 on vibeconf-stan: "Google meet
+  // might not allow that, but we're working towards it." went out twice, a
+  // minute apart).
+  //
+  // A match counts when the row's opening words appear, in order, inside one
+  // delivered line, and the match either covers the whole row, ends on a
+  // sentence boundary in the row, or reaches the end of the delivered line
+  // (the row repeats its tail, then goes on with new words). Matches under
+  // MIN_DEDUPE_WORDS are ignored: "Yeah" recurs for real.
+  _alreadyDeliveredPrefix(speaker, text, now) {
+    const list = this._recentDelivered && this._recentDelivered.get(speaker);
+    if (!list || !list.length) return 0;
+    const words = this._captionWords(text);
+    if (words.length < MIN_DEDUPE_WORDS) return 0;
+    const row = words.map((w) => w.norm);
+    // Positions after which the row has a sentence break.
+    const sentenceEnd = new Set();
+    words.forEach((w, i) => { if (/[.!?]["')\]]*$/.test(w.raw)) sentenceEnd.add(i + 1); });
+    let best = 0;
+    for (const { at, words: d } of list) {
+      if (now - at > DELIVERED_DEDUPE_WINDOW_MS) continue;
+      for (let start = 0; start < d.length; start++) {
+        let k = 0;
+        while (k < row.length && start + k < d.length && row[k] === d[start + k]) k++;
+        if (k < MIN_DEDUPE_WORDS || k <= best) continue;
+        const reachesTail = start + k === d.length;
+        // Settle for the last sentence boundary inside the match when the
+        // match itself stops mid-sentence and is not the delivered tail.
+        let usable = k;
+        if (!(usable === row.length || reachesTail || sentenceEnd.has(usable))) {
+          usable = 0;
+          for (let j = k; j >= MIN_DEDUPE_WORDS; j--) if (sentenceEnd.has(j)) { usable = j; break; }
+        }
+        if (usable > best) best = usable;
+      }
+    }
+    return best;
+  }
+
+  // The text of a turn as the agent should get it: without the leading words
+  // that _alreadyDeliveredPrefix found were delivered before (turn.dupWords).
+  _turnDeliverText(turn) {
+    if (!turn.dupWords) return turn.text;
+    const tokens = String(turn.text).trim().split(/\s+/);
+    let seen = 0;
+    let i = 0;
+    while (i < tokens.length && seen < turn.dupWords) {
+      if (tokens[i].toLowerCase().replace(/[^a-z0-9']+/g, '')) seen++;
+      i++;
+    }
+    return tokens.slice(i).join(' ');
+  }
+
   // Fire onNameMentioned at most once per caption turn, the first time its
   // text contains the bot's own name — a purely cosmetic "I heard that" avatar
   // signal, separate from the passive/silent name-gate in _checkWaiters (#343)
@@ -3147,9 +3303,10 @@ class LocalServer {
   // turn that's provably already closed on arrival (a later occurrence of
   // the same speaker exists in this same batch); false for the newest one.
   // Returns the internal Map key (NOT turn.id, which is the display string).
-  _createTurn(speaker, text, now, settled) {
+  _createTurn(speaker, text, now, settled, dupWords = 0) {
     const id = this._nextTurnId++;
     const turn = { id: `${this.roomId}-turn-${id}`, speaker, text, firstSeen: now, lastUpdated: now, settled, source: 'caption' };
+    if (dupWords) turn.dupWords = dupWords;
     this.turns.set(id, turn);
     this._logRawCaption(id, speaker, text, !settled);
     if (!settled) this._maybeSignalNameMention(turn, text);
@@ -3211,6 +3368,7 @@ class LocalServer {
     for (const [speaker, texts] of bySpeaker) {
       let knownCount = this._speakerTurnCount.get(speaker) || 0;
       const n = texts.length;
+      let anchorLost = false;
 
       // #389: a count going backwards is NOT the anomaly the original guard
       // assumed. Meet prunes old caption rows on a long call, and a rejoin
@@ -3328,6 +3486,7 @@ class LocalServer {
             this._logHeard(open.speaker, open.text);
           }
           this._openTurnBySpeaker.delete(speaker);
+          anchorLost = true;
           if (!coveredToStart) {
             console.warn(ts(), '⚠️  [caption] lost anchor for', speaker,
               '(' + knownCount + ' -> ' + n + ') —',
@@ -3384,7 +3543,15 @@ class LocalServer {
       // batch), so only the newest opens as live/mutable.
       for (let i = knownCount; i < n; i++) {
         const isNewest = i === n - 1;
-        const id = this._createTurn(speaker, texts[i], now, !isNewest);
+        // After a lost anchor every visible row is ingested as new, but Meet
+        // may have re-rendered speech the agent already got. Hold back the
+        // words it was already given, so only genuinely new speech goes out.
+        const dupWords = anchorLost ? this._alreadyDeliveredPrefix(speaker, texts[i], now) : 0;
+        if (dupWords) {
+          console.log(ts(), 'ℹ️  [caption] after the lost anchor,', speaker + "'s row",
+            JSON.stringify(texts[i]), 'repeats', dupWords, 'already-delivered word(s); holding them back');
+        }
+        const id = this._createTurn(speaker, texts[i], now, !isNewest, dupWords);
         changed = true;
         createdThisBatch++;
         if (isNewest) this._openTurnBySpeaker.set(speaker, id);
@@ -3470,6 +3637,10 @@ class LocalServer {
       // did: the agent could read every human turn and none of its own.
       //
       // Labelling it 'bot' is not a workaround. It is what the entry is.
+      // A row re-ingested after a lost anchor can be nothing but words the
+      // agent already has; it carries no entry until it grows.
+      const deliverText = this._turnDeliverText(turn);
+      if (!String(deliverText).trim()) continue;
       const isOwnSpeech = this.realtimeVoiceActive
         && !!turn.speaker
         && turn.speaker === this.getEffectiveBotName();
@@ -3479,7 +3650,7 @@ class LocalServer {
         roomId: this.roomId,
         participantName: turn.speaker,
         role: isOwnSpeech ? 'bot' : 'member',
-        text: turn.text,
+        text: deliverText,
         isFinal: turn.settled,
         timestamp: new Date(turn.firstSeen).toISOString(),
         lastUpdated: new Date(turn.lastUpdated).toISOString(),
@@ -3901,10 +4072,32 @@ class LocalServer {
   // The Notification hook's report of a prompt/nudge. Best-effort and cheap
   // on purpose: this fires from a hook script with a 500ms socket timeout, so
   // nothing here should be able to slow it down or throw.
-  setAgentNotification({ sessionId, message } = {}) {
+  setAgentNotification({ sessionId, message, kind = null, tool = null, notificationType = null } = {}) {
     if (!message) return;
-    this.agentNotification = { message: String(message), sessionId: sessionId || null, at: Date.now() };
-    console.log(ts(), '🔔 [agent] notification:', this.agentNotification.message);
+    const { classifyAgentNotification } = require('./agent-liveness.js');
+    const blocking = classifyAgentNotification({ kind, notificationType, message }) === 'permission';
+    // #955: only the session driving THIS bot may say the bot is blocked. Any
+    // other Claude session on the machine (a hook defaults to the default bot's
+    // port when it has none) is someone else's prompt. We know the driver when
+    // the app launched it (its stream) or a transcript bind named it; when we
+    // know nothing, accept it, as before.
+    const driver = this._drivingSessionId || null;
+    if (blocking && driver && sessionId && sessionId !== driver) {
+      console.log(ts(), '🔔 [agent] permission prompt from another session, ignored:', String(message).slice(0, 120));
+      return;
+    }
+    this.agentNotification = {
+      message: String(message), sessionId: sessionId || null, at: Date.now(),
+      kind: blocking ? 'permission' : 'notice', tool: tool || null,
+    };
+    console.log(ts(), blocking ? '✋ [agent] blocked on a permission prompt:' : '🔔 [agent] notification:', this.agentNotification.message);
+  }
+
+  // #955: the agent is waiting for a human to approve a tool. Outranks every
+  // other absence reason: it is a fact the agent told us, and the one with a
+  // fix someone can do right now.
+  agentBlockedOnPermission() {
+    return !!(this.agentNotification && this.agentNotification.kind === 'permission');
   }
 
   // #339: new agent activity → reflect a "working" avatar state so the room can
@@ -5580,7 +5773,10 @@ class LocalServer {
         responsePerf: this._perfStats(),
         workingMemory: this.getWorkingMemory(),
         chatUnread: this.chatUnread,
-        roomUrl: this.roomId ? `${(this.getWebsiteUrl() || '').replace(/\/$/, '')}/room/${this.roomId}` : null,
+        // #976: a room the website will not host has no website URLs; its
+        // board is the app's own (localBoardUrl), seen only through the share.
+        roomUrl: this.roomId && !this.isLocalBoard() ? `${(this.getWebsiteUrl() || '').replace(/\/$/, '')}/room/${this.roomId}` : null,
+        localBoardUrl: this.isLocalBoard() ? this.localBoardUrl() : null,
         // #102: carries surface=viewer like the auto-posted link (main.js:680).
         // This is the URL get_room_info hands the agent, and the skill tells the
         // agent to paste it into chat when someone ASKS for the whiteboard link —
@@ -5592,7 +5788,7 @@ class LocalServer {
         // AUDIENCE (surface) rather than transport. The bot's own capture window
         // uses surface=share instead (main.js:2208) and must never come through
         // here.
-        whiteboardUrl: this.roomId ? `${(this.getWebsiteUrl() || '').replace(/\/$/, '')}/room/${this.roomId}?mode=whiteboard&surface=viewer` : null,
+        whiteboardUrl: this.roomId && !this.isLocalBoard() ? `${(this.getWebsiteUrl() || '').replace(/\/$/, '')}/room/${this.roomId}?mode=whiteboard&surface=viewer` : null,
         // What's loaded in the screen-share window now — any URL, not just the
         // whiteboard (#177).
         screenShareUrl: this.getWhiteboardLoadedUrl(),
@@ -5782,9 +5978,18 @@ class LocalServer {
 
     // Status endpoint — returns detected URLs and call state without a room ID
     if (url.pathname === '/api/sync/no-room' && req.method === 'GET') {
+      // #975: get_room_info asks with ?scan=1. Detection may not be running yet
+      // (held back while the first-run wizard is up); an agent looking for the
+      // user's call is the cue to start it. Other probes of this endpoint
+      // (instance discovery) don't carry the flag and start nothing.
+      let detectionStarting = false;
+      if (url.searchParams.get('scan') === '1' && !this.roomId && typeof this.onScanWanted === 'function') {
+        try { detectionStarting = this.onScanWanted() === 'started'; } catch { /* best effort */ }
+      }
       res.writeHead(200, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({
         success: true,
+        detectionStarting,
         roomId: this.roomId,
         callId: this.callId,
         callStartedAt: this.callStartedAt,
@@ -6018,7 +6223,10 @@ class LocalServer {
       const body = await this._readBody(req);
       let parsed;
       try { parsed = JSON.parse(body || '{}'); } catch { parsed = {}; }
-      this.setAgentNotification({ sessionId: parsed.sessionId, message: parsed.message });
+      this.setAgentNotification({
+        sessionId: parsed.sessionId, message: parsed.message,
+        kind: parsed.kind || null, tool: parsed.tool || null, notificationType: parsed.notificationType || null,
+      });
       res.writeHead(200, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ success: true }));
       return;
@@ -6077,6 +6285,46 @@ class LocalServer {
       } catch (err) {
         res.writeHead(500, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ success: false, error: err.message }));
+      }
+      return;
+    }
+
+    // #976: the whiteboard, drawn by the app itself, for a bot whose room the
+    // website will not host (not signed in to it). The share window loads it.
+    // Everything lives under /board/<localBoardToken>/: a random token per run,
+    // known only to this app, so no other page on the machine can read the
+    // board through this open route.
+    const boardMatch = url.pathname.match(/^\/board\/([a-f0-9]{32})\/(.*)$/);
+    if (boardMatch && req.method === 'GET') {
+      if (boardMatch[1] !== this.localBoardToken) {
+        res.writeHead(404, { 'Content-Type': 'text/plain' });
+        res.end('not found');
+        return;
+      }
+      const rest = boardMatch[2];
+      if (rest === 'state') {
+        res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+        res.end(JSON.stringify({
+          content: this.whiteboard.content || '',
+          version: Number(this.whiteboard.version) || 0,
+          lastEditor: this.whiteboard.lastEditor || null,
+          css: this.whiteboardCss || '',
+        }));
+        return;
+      }
+      const file = LOCAL_BOARD_FILES[rest === '' ? 'board.html' : rest];
+      if (!file) {
+        res.writeHead(404, { 'Content-Type': 'text/plain' });
+        res.end('not found');
+        return;
+      }
+      try {
+        const body = fs.readFileSync(path.join(__dirname, 'renderer', 'board', rest === '' ? 'board.html' : rest));
+        res.writeHead(200, { 'Content-Type': file, 'Cache-Control': 'no-store' });
+        res.end(body);
+      } catch (err) {
+        res.writeHead(500, { 'Content-Type': 'text/plain' });
+        res.end('board file unreadable: ' + err.message);
       }
       return;
     }
@@ -6432,6 +6680,16 @@ class LocalServer {
       res.end(JSON.stringify({ success: false, callEnded: true, error: 'That call has ended. Telegram, WhatsApp and phone calls can only be answered when someone calls, not joined or rejoined.' }));
       return;
     }
+    // #778: adopt on WRITES only. A read used to adopt too, so a bare
+    // get_room_info on an idle app (carrying the MCP's stale default room id)
+    // minted a phantom call: 'navigating', a new call id, presence registered
+    // in a room nobody was in. The question "am I in a call?" created a yes.
+    // A read on an idle app now answers "not in a call" and changes nothing.
+    if (!this.roomId && req.method === 'GET') {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify(notInCallResponse({ roomId, callStatus: this.callStatus })));
+      return;
+    }
     if (!this.roomId) {
       this.setRoom(roomId);
     }
@@ -6632,6 +6890,8 @@ class LocalServer {
       });
       this.waiters.push(waiter);
       this.lastWaitForSpeechAt = Date.now();
+      // Listening again: whatever prompt it was on has been answered (#955).
+      if (this.agentNotification) this.agentNotification = null;
       this._setBotState('listening');
       // Active-listening experiment (#245): if backgroundTickSeconds > 0, arm a
       // recurring early-surface so the slow model can think mid-conversation.
@@ -7232,3 +7492,4 @@ globalThis.LocalServer = LocalServer;
 // name matching is what the peer discovery stands or falls on (#430).
 LocalServer._namesMatch = namesMatch;
 LocalServer._isOpenRoute = isOpenRoute;
+LocalServer._notInCallResponse = notInCallResponse;

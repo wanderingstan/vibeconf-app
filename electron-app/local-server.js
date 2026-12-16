@@ -65,7 +65,7 @@ function isOpenRoute(method, reqPath) {
   return false;
 }
 const prefsSchema = require('./preferences-schema.js');
-const { classifyAgent, agentIsAbsent, AGENT_AWAY_MS, noAgentLeaveDue } = require('./agent-liveness.js');
+const { classifyAgent, agentIsAbsent, AGENT_AWAY_MS, noAgentLeaveDue, requestIsAgentActivity } = require('./agent-liveness.js');
 const { isFinished } = require('@vibeconferencing/calls/core/call-phase.js');
 const { getRecentSessionLog, getSessionLogPath, sliceCallLines } = require('./session-log.js');
 const { shouldIgnoreRejoin } = require('@vibeconferencing/calls/core/rejoin-guard.js');
@@ -5805,9 +5805,9 @@ class LocalServer {
         // rather than completion because wait_for_speech blocks for up to 55s —
         // crediting it at the end would backdate the agent's liveness by a
         // whole cycle.
-        // The supervisor's window driving this bot's panel (/api/panel/*) is not
-        // the agent, so it must not count as the agent being alive.
-        if (!String(req.url || '').startsWith('/api/panel/')) {
+        // Only the agent's own calls count: the supervisor, hooks and the board
+        // page keep calling after the agent dies (#987, agent-liveness.js).
+        if (requestIsAgentActivity(req.url)) {
           this.lastAgentActivityAt = Date.now();
           this.agentSocketLost = false;
         }

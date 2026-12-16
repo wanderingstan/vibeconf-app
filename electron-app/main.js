@@ -1648,6 +1648,7 @@ const IDLE_WATCHDOG_MS = 10000;
 let _idleWatchdog = null;
 
 function finishCall() {
+  _blockedChatPosted = false; // #955: the next call starts with nothing said
   clearTimeout(_afterCallWorkTimer);
   _afterCallWorkTimer = null;
   // #255: a shared-log grant was for THIS call. Revoking here rather than
@@ -3779,9 +3780,13 @@ function pollAgentLiveness() {
   } catch { /* not up yet */ }
   let absent = false;
   try { absent = localServer.agentAbsentInCall(); } catch { return; }
-  if (absent === _agentAbsent) return;
+  let reason = null;
+  try { reason = absent ? localServer.agentAbsenceReason() : null; } catch { reason = null; }
+  // A change of REASON counts too (#955): quiet → blocked when the permission
+  // hook lands is exactly the moment the notice should change.
+  if (absent === _agentAbsent && reason === _agentAbsentReason) return;
   _agentAbsent = absent;
-  try { _agentAbsentReason = absent ? localServer.agentAbsenceReason() : null; } catch { _agentAbsentReason = null; }
+  _agentAbsentReason = reason;
   if (meetView && !meetView.webContents.isDestroyed()) {
     meetView.webContents.send('extension-message', {
       action: 'set-agent-absent',
@@ -3791,7 +3796,7 @@ function pollAgentLiveness() {
     });
   }
   console.warn('[electron]', absent
-    ? '\u{1FAE5} no agent driving — avatar shows nobody home'
+    ? '\u{1FAE5} no agent driving — avatar shows nobody home (' + reason + ')'
     : '\u{1FAE5} agent back — avatar restored');
 
   // Raise it as a real app error on the way OUT. broadcastError already does
@@ -3810,6 +3815,12 @@ function pollAgentLiveness() {
   // even when it IS live: you cannot tell whether you are looking at now or at
   // something that fixed itself five minutes ago. The face already recovers
   // here (set-agent-absent above); the notice now recovers with it.
+  // #955: the people in the call can't see the panel. When the agent is stuck
+  // on a permission prompt, say so in the call's chat, once, and say when it's
+  // back. Only for 'blocked': the other reasons have their own handling (the
+  // no-agent leave), and a merely quiet agent may answer any second.
+  postBlockedChat(absent && reason === 'blocked');
+
   if (!absent) {
     clearBroadcastError(AGENT_ABSENT_ERROR_KEY);
     return;
@@ -3819,11 +3830,15 @@ function pollAgentLiveness() {
   // process is gone; a quiet stretch might just as easily be an agent sitting
   // on a permission prompt, and telling someone to restart a session that is
   // alive and waiting for them would be actively unhelpful.
-  const reason = _agentAbsentReason || 'quiet';
-  const message = reason === 'dropped'
+  const why = _agentAbsentReason || 'quiet';
+  const blockedOn = (() => { try { return localServer.agentNotification && localServer.agentNotification.tool; } catch { return null; } })();
+  const message = why === 'blocked'
+    ? `${resolvedBotName() || 'The bot'} is waiting for you to approve a tool`
+      + (blockedOn ? ` (${blockedOn})` : '') + '. Approve or deny it in its terminal; until then it cannot answer in the call.'
+    : why === 'dropped'
     ? "The agent driving this bot disconnected. Its terminal has exited or lost "
       + 'its connection, so nothing is answering in the call. Restart the session to reconnect it.'
-    : reason === 'never'
+    : why === 'never'
       ? "No agent ever attached to this bot. It's in the call but nothing is driving it. "
         + 'Check the terminal: the session may have failed to start, or be waiting on a Claude login.'
       : "This bot has gone quiet: no agent activity for a while, so it may not answer. "
@@ -3837,6 +3852,21 @@ function pollAgentLiveness() {
   }
 }
 setInterval(pollAgentLiveness, AGENT_LIVENESS_POLL_MS);
+
+const BLOCKED_CHAT_TEXT = "I'm stuck on something in my agent session and can't answer right now. My owner needs to check on it.";
+const UNBLOCKED_CHAT_TEXT = "I'm back.";
+let _blockedChatPosted = false;
+function postBlockedChat(blocked) {
+  if (blocked === _blockedChatPosted) return;
+  const inCall = (() => { try { return localServer.callStatus === 'in-call'; } catch { return false; } })();
+  if (blocked && !inCall) return;
+  _blockedChatPosted = blocked;
+  if (!inCall) return; // left the call while blocked: nothing to take back
+  const text = blocked ? BLOCKED_CHAT_TEXT : UNBLOCKED_CHAT_TEXT;
+  callClient.sendChat(text, 15000)
+    .then((r) => console.log('[electron] #955 blocked chat:', blocked ? 'posted' : 'cleared', r && r.success === false ? '(failed)' : ''))
+    .catch((err) => console.warn('[electron] #955 blocked chat failed:', err.message));
+}
 
 // #38's mirror image: the agent is alive and busy, but the CALL is over.
 //

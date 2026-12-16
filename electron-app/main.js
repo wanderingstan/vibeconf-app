@@ -8559,6 +8559,9 @@ async function launchClaudeTerminal(meetCode, { onboardingCall = false, calendar
   } catch (e) {
     console.error('[electron] claude detection failed (continuing to launch):', e && e.message);
   }
+  // #749: an agent is on its way for this call, so the local server can tell
+  // "never attached" from "nobody was meant to" (a test fleet, an MCP join).
+  try { localServer.expectAgentForCall(); } catch { /* not up */ }
   // #305: default to this profile's trusted agent dir instead of the untrusted
   // /tmp. An explicit Settings → "Claude Working Directory" still wins.
   const invitees = calendarEvent && Array.isArray(calendarEvent.attendees) ? calendarEvent.attendees : null;

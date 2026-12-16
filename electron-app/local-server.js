@@ -69,7 +69,7 @@ function isOpenRoute(method, reqPath) {
   return false;
 }
 const prefsSchema = require('./preferences-schema.js');
-const { classifyAgent, agentIsAbsent, AGENT_AWAY_MS } = require('./agent-liveness.js');
+const { classifyAgent, agentIsAbsent, AGENT_AWAY_MS, noAgentLeaveDue, requestIsAgentActivity } = require('./agent-liveness.js');
 const { isFinished } = require('@vibeconferencing/calls/core/call-phase.js');
 const { getRecentSessionLog, getSessionLogPath, sliceCallLines } = require('./session-log.js');
 const { shouldIgnoreRejoin } = require('@vibeconferencing/calls/core/rejoin-guard.js');
@@ -1128,6 +1128,8 @@ class LocalServer {
     // the room — see the note on _lastCompanyAt for why it cannot rely on
     // participant updates arriving.
     if (status === 'in-call') this._startAloneWatchdog();
+    // #749: and the no-agent clock.
+    if (status === 'in-call') { this._inCallSince = Date.now(); this._startNoAgentWatchdog(); }
 
     // Drop pending speech if we never made it in (call failed / cleared).
     // Pending flush itself is gated on first-participants-seen, not in-call —
@@ -1229,10 +1231,70 @@ class LocalServer {
       this._autoLeaveTimer = null;
     }
     this._stopAloneWatchdog();
+    this._stopNoAgentWatchdog();
+    this._inCallSince = 0;
+    this._expectAgent = false;
+    this._expectAgentSince = 0;
     this._lastCompanyAt = 0;
     this._aloneSince = 0;
     this._sawOtherParticipant = false;
     this._autoLeaveTriggered = false;
+  }
+
+  // #749: main says it launched an agent for this call, so one should start
+  // listening. Called from launchClaudeTerminal once the agent is really on its
+  // way (not when a launch is suppressed or refused). The arm time is what
+  // "attached" is measured against, so an earlier call's wait_for_speech never
+  // counts for this one.
+  expectAgentForCall() {
+    this._expectAgent = true;
+    this._expectAgentSince = Date.now();
+  }
+
+  _noAgentAttached() {
+    return !!(this.lastWaitForSpeechAt && this._expectAgentSince && this.lastWaitForSpeechAt >= this._expectAgentSince);
+  }
+
+  _startNoAgentWatchdog() {
+    if (this._noAgentWatchdog) return;
+    this._noAgentWatchdog = setInterval(() => {
+      if (this.callStatus !== 'in-call') return;
+      let due = null;
+      try {
+        due = noAgentLeaveDue({
+          expectAgent: !!this._expectAgent,
+          attached: this._noAgentAttached(),
+          inCallMs: Date.now() - (this._inCallSince || Date.now()),
+          socketLost: !!this.agentSocketLost,
+          socketLostForMs: this.agentSocketLostAt ? Date.now() - this.agentSocketLostAt : 0,
+          waiters: this.waiters.length,
+          // Re-read each tick so set_preference applies to the call in progress.
+          neverSeconds: Number(this._pref('noAgentLeaveSeconds')) || 0,
+          goneMinutes: Number(this._pref('agentGoneLeaveMinutes')) || 0,
+        });
+      } catch { return; }
+      if (!due) return;
+      this._stopNoAgentWatchdog();
+      console.log(ts(), '\u{1FAE5} [no-agent] leaving:', due.reason);
+      // One line in the chat, so the people in the room know why the bot went.
+      // Says it is a technical problem, so it doesn't read as the bot choosing to
+      // go, but no more: the room may be a client's, and the operational detail
+      // (sign-in, a crash) belongs to the bot's owner, not to them (#780).
+      // Not spoken, since an agent-less bot has nothing to say it with on some
+      // providers and a voice line mid-meeting is more of an interruption.
+      Promise.resolve()
+        .then(() => this.onSendChat("Sorry, I've hit a technical problem with my agent, so I have to leave the call."))
+        .catch(() => {})
+        .finally(() => this._triggerAutoLeave({ silent: true, why: due.why, reason: due.reason }));
+    }, this.noAgentTickMs || 10_000);
+    if (this._noAgentWatchdog.unref) this._noAgentWatchdog.unref();
+  }
+
+  _stopNoAgentWatchdog() {
+    if (this._noAgentWatchdog) {
+      clearInterval(this._noAgentWatchdog);
+      this._noAgentWatchdog = null;
+    }
   }
 
   _stopAloneWatchdog() {
@@ -5816,9 +5878,9 @@ class LocalServer {
         // rather than completion because wait_for_speech blocks for up to 55s —
         // crediting it at the end would backdate the agent's liveness by a
         // whole cycle.
-        // The supervisor's window driving this bot's panel (/api/panel/*) is not
-        // the agent, so it must not count as the agent being alive.
-        if (!String(req.url || '').startsWith('/api/panel/')) {
+        // Only the agent's own calls count: the supervisor, hooks and the board
+        // page keep calling after the agent dies (#987, agent-liveness.js).
+        if (requestIsAgentActivity(req.url, req.headers)) {
           this.lastAgentActivityAt = Date.now();
           this.agentSocketLost = false;
         }

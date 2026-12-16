@@ -128,6 +128,9 @@ const SESSION_BASE = (env.SESSION_BASE || PUBLIC_BASE).replace(/\/$/, "");
 // the file in next to this one; in the repo it's two folders up.
 const { TOOL_ANNOTATIONS } = await import(existsSync(new URL("./tool-annotations.mjs", import.meta.url))
   ? "./tool-annotations.mjs" : "../../mcp-server/tool-annotations.js");
+// Who is in the call, as the bot's own get_room_info reports it. Copied in the same way.
+const { callRoster, inTheCallLine } = await import(existsSync(new URL("./participants.mjs", import.meta.url))
+  ? "./participants.mjs" : "../../mcp-server/participants.js");
 const SUPERVISOR = env.VIBECONF_SUPERVISOR_URL || "http://127.0.0.1:7864";
 const CALL_MINUTES = Number(env.CALL_MINUTES || 15);
 
@@ -293,16 +296,32 @@ async function keepCallLog(s, bot, callId) {
   }
 }
 
-// Who's in the room, from the same sync endpoint. Returns null when unknown.
-async function roomPeople(bot, roomId) {
+// The bot's view of the room, from the same sync endpoint. Returns null when unknown.
+async function roomSync(bot, roomId) {
   try {
     const r = await fetch(`${bot.baseUrl}/api/sync/${roomId}`, {
       headers: { Authorization: `Bearer ${localToken(bot)}` },
       signal: AbortSignal.timeout(3000),
     });
-    const list = (await r.json())?.participants;
-    return Array.isArray(list) ? list : null;
+    return await r.json();
   } catch { return null; }
+}
+
+// Who's in the room. Returns null when unknown.
+async function roomPeople(bot, roomId) {
+  const list = (await roomSync(bot, roomId))?.participants;
+  return Array.isArray(list) ? list : null;
+}
+
+// "In the call: Ana, Nano (you, this bot)." for the agent, or "" when unknown.
+// The agent has no get_room_info here (it reaches the host), so this is how it
+// learns who it's talking to.
+async function whoIsHere(s) {
+  const bot = s.bot;
+  if (!bot || s.state !== "in-call") return "";
+  const data = await roomSync(bot, roomOf(s.meetUrl));
+  const line = data && inTheCallLine(callRoster(data, bot.name));
+  return line ? ` ${line}` : "";
 }
 
 // Leave a call nobody else is in. Only trusts a participant list that includes
@@ -488,9 +507,10 @@ function startCall(s, url) {
     // visitor's first words land before the bot can hear them.
     const hearing = await waitForCaptions(bot, roomOf(url), 10_000);
     const mins = Math.round(s.callMs / 60_000);
+    const here = await whoIsHere(s);
     return [200, (hearing
       ? "You're in the call now and can hear it."
-      : "You're in the call now, but hearing may take a few more seconds.") +
+      : "You're in the call now, but hearing may take a few more seconds.") + here +
       ` Say a short hello (${cmd(s, "say")}): it keeps listening and returns what people say next, so answer that the same way. The call lasts ${mins} minute${mins === 1 ? "" : "s"}.` + about(s)];
   })().catch(async (e) => {
     await endCall(s, `join error: ${e.message}`, { retryable: true });
@@ -958,7 +978,7 @@ async function mcpToolList() {
     {
       name: "join_call",
       description: "Send the hosted bot into a Google Meet, Zoom or Microsoft Teams call. Pass the meeting link. Returns once the bot is in the call " +
-        "(up to two minutes), or says why it couldn't get in. Then say hello with speak, which returns what's said next. " +
+        "(up to two minutes), with who is in it, or says why it couldn't get in. Then say hello with speak, which returns what's said next. " +
         "There is one shared bot, so it may be busy: try again in a few minutes.",
       inputSchema: { type: "object", properties: { url: { type: "string", description: "The meeting link: Google Meet (https://meet.google.com/abc-defg-hij), Zoom (https://zoom.us/j/...) or Teams (https://teams.microsoft.com/... or https://teams.live.com/meet/...)" } }, required: ["url"] },
     },
@@ -977,7 +997,8 @@ async function mcpToolList() {
     },
     {
       name: "call_status",
-      description: "Where the bot stands: not in a call, joining, or in the call (and how long is left).",
+      description: "Where the bot stands: not in a call, joining, or in the call (how long is left, and who is in it: each person by name, " +
+        "marking which one is you, the bot, and which are other bots).",
       inputSchema: { type: "object", properties: {} },
     },
   ];
@@ -993,7 +1014,7 @@ const mcpText = (text, isError = false) => ({ content: [{ type: "text", text }],
 async function mcpCall(s, name, args = {}) {
   if (!rateOk(s, "mcp", MCP_PER_MIN)) return mcpText("Too many requests, slow down.", true);
   s.viaMcp = true;
-  if (name === "call_status") return mcpText(statusText(s));
+  if (name === "call_status") return mcpText(statusText(s) + await whoIsHere(s));
   if (name === "join_call") {
     await agentArrived(s);
     if (s.state === "in-call") return mcpText("Already in the call." + about(s));
@@ -1091,7 +1112,7 @@ const CALL_LOOP = `
 4. Speak the way people talk: short sentences, no markdown, lists or URLs read aloud. Put detail on the whiteboard or in chat (\`send_chat\`) instead.
 5. Keep taking turns until the user says they're done or everyone has left, then say a short goodbye and call \`leave_call\`.
 
-Other tools: \`read_transcripts\` and \`read_chat\` for what you missed, \`set_avatar_emoji\` to change the bot's face, \`load_url\` with \`start_share\` to show a public web page (the bot has no logins), \`call_status\` to check where things stand.`;
+Other tools: \`read_transcripts\` and \`read_chat\` for what you missed, \`set_avatar_emoji\` to change the bot's face, \`load_url\` with \`start_share\` to show a public web page (the bot has no logins), \`call_status\` to check where things stand and who is in the call.`;
 
 const MCP_PROMPTS = {
   call: {

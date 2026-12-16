@@ -5494,6 +5494,8 @@ class LocalServer {
     // and this is the correction saying which words actually landed.
     const speechTruncated = startTime ? this.takeSpeechTruncation() : null;
 
+    // Registered bot members, to mark the other bots in participants below.
+    const syncBotNames = this._botNameSet();
     return {
       success: true,
       roomId: this.roomId,
@@ -5530,7 +5532,12 @@ class LocalServer {
       // from it and a "Merged audio" tile can be where two co-located people's
       // speech actually registers. But it is not a person, and reporting it as
       // one had the bot addressing "Merged audio" as a participant.
-      participants: (this.participants || []).filter((p) => !p.isPseudo),
+      //
+      // isBot marks the OTHER bots, cross-referenced against registered bot
+      // members by name and display name, as the panel does (#162). The bot's
+      // own tile is isSelf; status.botName covers a self tile the tracker missed.
+      participants: (this.participants || []).filter((p) => !p.isPseudo)
+        .map((p) => ({ ...p, isBot: syncBotNames.has((p.name || '').toLowerCase()) })),
       // Everyone sharing their screen right now, from the people pane (#…).
       // Unlike presenterName this can hold MORE THAN ONE, and it still works
       // while the bot itself is presenting.
@@ -5540,6 +5547,9 @@ class LocalServer {
       currentMeetUrl: this.currentUrl,
       status: {
         callStatus: this.callStatus,
+        // The name this bot goes by in the call, so a reader can pick its own
+        // tile out of participants even when isSelf was not set.
+        botName: this.getEffectiveBotName(),
         // What the bot believes about the floor RIGHT NOW, and the two halves
         // it is derived from. Exposed because the only other way to ask was to
         // grep the session log for [floor-audio] ON/OFF edges and reconstruct

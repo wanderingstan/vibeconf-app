@@ -2525,12 +2525,17 @@ const localServer = new globalThis.LocalServer({
   // Profile switcher (#282): a sibling instance asked us to come forward.
   // /call → POST /api/call/start → the same path the panel button takes.
   onStartCall: (opts) => createAndJoinMeet(opts),
-  onJoinMeet: ({ url, spawnAgent }) => { joinMeetUrl(url, { spawnAgent }); return { ok: true }; }, // #301: supervisor "Add"
+  onJoinMeet: ({ url, spawnAgent }) => {
+    // #966: only when we'd be launching the agent; an agent asking is the agent.
+    if (spawnAgent) { const b = agentJoinBlockNow(); if (b) return { ok: false, code: b.reason, detail: b.message }; }
+    joinMeetUrl(url, { spawnAgent }); return { ok: true };
+  }, // #301: supervisor "Add"
   // The supervisor's "Add" for a Zoom / Teams / Slack / WhatsApp link: what the
   // panel's join-detected-* handlers do (switch provider, which joins and sets
   // the room), then the agent, when a person asked.
   onJoinLink: ({ provider, url, spawnAgent }) => {
     console.log('[local-server] Add to ' + provider + ' call requested:', url);
+    if (spawnAgent) { const b = agentJoinBlockNow(); if (b) return { ok: false, code: b.reason, detail: b.message }; }
     const room = provider === 'meet' ? null : joinUrl(url, { platform: provider }); // Meet comes in via onJoinMeet
     if (!room) return { ok: false, code: 'bad-url', detail: 'not a joinable ' + provider + ' link' };
     if (spawnAgent) launchClaudeTerminal(room);
@@ -3761,6 +3766,17 @@ const AGENT_ABSENT_ERROR_KEY = 'agent-absent';
 // is now the only thing between the agent dying and the face showing it.
 const AGENT_LIVENESS_POLL_MS = 5_000;
 function pollAgentLiveness() {
+  // #966: an agent parked in wait_for_speech got there by a model call, so its
+  // sign-in works right now. That keeps the proof fresh through a long call,
+  // and clears a stale "signed out" the moment a fixed agent starts listening.
+  // Only an open wait counts: hooks also post here, and the SessionStart one
+  // fires for a signed-out session too.
+  try {
+    if (localServer.waiters && localServer.waiters.length > 0 && appLaunchesAgent()) {
+      claudeProvenAt = Date.now();
+      if (claudeAuthState.authed !== true) setClaudeAuthState({ authed: true, method: 'proven' });
+    }
+  } catch { /* not up yet */ }
   let absent = false;
   try { absent = localServer.agentAbsentInCall(); } catch { return; }
   if (absent === _agentAbsent) return;
@@ -5650,6 +5666,12 @@ async function websiteRequest(pathname, { method = 'GET', headers = {}, body = n
 // than having a normal conversation. Only meaningful alongside spawnAgent —
 // the MCP start_call route never sets it (see /api/call/start's spawnAgent:false).
 async function createAndJoinMeet({ openBrowser = true, spawnAgent = true, onboardingCall = false } = {}) {
+  // #966: before minting a room, not after: a bot with no agent is not worth a
+  // meeting link.
+  if (spawnAgent) {
+    const b = agentJoinBlockNow();
+    if (b) return { ok: false, code: b.reason, message: b.message, detail: b.message };
+  }
   // A FRESH key per press. Reusing one returns the SAME room instead of a new
   // one, which is right for a retry of one press and wrong for a second press.
   const idempotencyKey = require('crypto').randomUUID();
@@ -7706,6 +7728,9 @@ const CLAUDE_AUTH_POLL_MS = 15 * 60_000;
 // helps most — someone who dismisses and then does NOT sign in — is exactly the
 // user who then hits the failure it exists to prevent.
 const CLAUDE_AUTH_POLL_UNAUTHED_MS = 60_000;
+// The same window when the false came from the round-trip probe or the agent's
+// own output: the re-check is the probe, a (cheap) model call, so slower.
+const CLAUDE_AUTH_POLL_HARD_MS = 5 * 60_000;
 // Focus is user-triggered and fires in bursts when someone alt-tabs, so the
 // on-demand refresh is throttled hard. 10 minutes, not 1: signing OUT is close
 // to a never-event, and every transition worth catching quickly has its own
@@ -7725,23 +7750,150 @@ async function refreshClaudeAuth({ maxAgeMs = 0 } = {}) {
     broadcastClaudeAuth();
     return claudeAuthState;
   }
-  // A session that has ever pinged /claude-ready has PROVEN auth by using it —
-  // stronger evidence than the CLI's own answer, and free.
-  if (claudeReady) {
-    claudeAuthState = { authed: true, method: 'proven', checkedAt: Date.now() };
-    broadcastClaudeAuth();
+  // A session that pinged /claude-ready (or a probe that got an answer) has
+  // PROVEN auth by using it: stronger evidence than the CLI's own answer, and
+  // free. But only RECENTLY (#966). This used to read the persisted claudeReady
+  // flag, so one good session, ever, made every later check a no-op: an OAuth
+  // token that expired a week later was never noticed, and bots joined calls and
+  // sat mute (#749, #556).
+  if (claudeProvenAt && Date.now() - claudeProvenAt < CLAUDE_PROVEN_FRESH_MS) {
+    setClaudeAuthState({ authed: true, method: 'proven' });
     return claudeAuthState;
   }
   if (maxAgeMs && Date.now() - claudeAuthState.checkedAt < maxAgeMs) return claudeAuthState;
+  // A "signed out" we learned from the agent itself or from the round-trip
+  // probe is only undone by the same kind of evidence. `claude auth status`
+  // reads stored credentials, and an expired token still looks present to it,
+  // so letting it overrule the probe would flap the banner and reopen the join
+  // gate every poll.
+  if (claudeAuthState.authed === false && HARD_AUTH_METHODS.has(claudeAuthState.method)) {
+    await runAgentHealthProbe('recheck');
+    return claudeAuthState;
+  }
   try {
     const { detectClaudeAuth } = require('./claude-install.js');
     const r = await detectClaudeAuth();
-    claudeAuthState = { authed: r.authed, method: r.method, checkedAt: Date.now() };
+    setClaudeAuthState({ authed: r.authed, method: r.method });
   } catch {
-    claudeAuthState = { authed: null, method: null, checkedAt: Date.now() };
+    setClaudeAuthState({ authed: null, method: null });
   }
-  broadcastClaudeAuth();
   return claudeAuthState;
+}
+
+// When an agent last proved its sign-in works (by connecting, or by answering
+// the probe). In memory on purpose: proof from a previous run of the app says
+// nothing about today's token.
+let claudeProvenAt = 0;
+// Long enough that a live bot's own check-ins keep it fresh, short enough that a
+// token which expires between calls is caught by the next poll.
+const CLAUDE_PROVEN_FRESH_MS = 30 * 60_000;
+// Where an explicit false came from evidence stronger than `claude auth status`.
+const HARD_AUTH_METHODS = new Set(['probe', 'agent-output']);
+// The round-trip heartbeat (#556): every few hours, a real one-word prompt.
+// ~$0.0003 a go. A preference so a box that can't spare even that can turn it off.
+let _lastAgentProbeAt = 0;
+let _agentProbeInFlight = null;
+
+// The one setter, so a transition into "signed out" is noticed ONCE: one system
+// notification, however many polls go on seeing it (#966).
+function setClaudeAuthState(next) {
+  const prev = claudeAuthState;
+  claudeAuthState = { cause: null, line: null, ...next, checkedAt: Date.now() };
+  broadcastClaudeAuth();
+  if (claudeAuthState.authed === false && prev.authed !== false) notifyAgentSignedOut(claudeAuthState);
+  if (claudeAuthState.authed !== false && prev.authed === false) {
+    clearBroadcastError(AGENT_UNAVAILABLE_ERROR_KEY);
+    console.log('[agent-health] Claude Code signed in again (' + (claudeAuthState.method || '?') + ')');
+  }
+}
+
+const AGENT_UNAVAILABLE_ERROR_KEY = 'agent-unavailable';
+
+function notifyAgentSignedOut(state) {
+  const { agentUnavailableMessage } = require('./agent-health.js');
+  const cause = state.cause === 'expired' ? 'expired' : 'signed-out';
+  const message = agentUnavailableMessage({ cause, botName: resolvedBotName() });
+  console.warn('[agent-health] ' + message + (state.line ? ' (' + state.line + ')' : '')
+    + ' [via ' + (state.method || '?') + ']');
+  // Log only. The panel's Claude sign-in banner already shows this state, with
+  // its own Sign in button; an error bar on top said the same thing twice. The
+  // error bar is kept for a join the person just pressed and was refused
+  // (refuseJoinIfAgentCantRun), where it answers the button.
+}
+
+// Run the round-trip probe and fold its verdict in. Coalesced: the heartbeat,
+// a calendar pre-flight and a recheck can all ask at once and share one run.
+async function runAgentHealthProbe(why) {
+  if (!appLaunchesAgent()) return null;
+  if (_agentProbeInFlight) return _agentProbeInFlight;
+  _agentProbeInFlight = (async () => {
+    try {
+      const { probeClaudeRoundTrip } = require('./claude-install.js');
+      const { parseProbeResult } = require('./agent-health.js');
+      const raw = await probeClaudeRoundTrip();
+      if (raw.skipped) return null;
+      const v = parseProbeResult(raw);
+      _lastAgentProbeAt = Date.now();
+      console.log('[agent-health] probe (' + why + '): '
+        + (v.authed === true ? 'ok' : v.authed === false ? 'SIGNED OUT, ' + (v.line || v.cause) : 'could not tell'));
+      if (v.authed === true) {
+        claudeProvenAt = Date.now();
+        setClaudeAuthState({ authed: true, method: 'probe' });
+      } else if (v.authed === false) {
+        claudeProvenAt = 0;
+        setClaudeAuthState({ authed: false, method: 'probe', cause: v.cause, line: v.line });
+      }
+      // null: leave the state as it was. Never act on a guess.
+      return v;
+    } catch (err) {
+      console.warn('[agent-health] probe failed to run:', err.message);
+      return null;
+    } finally {
+      _agentProbeInFlight = null;
+    }
+  })();
+  return _agentProbeInFlight;
+}
+
+// The agent told us itself (#706): it printed "Not logged in", or exited on
+// launch. Folded into the same state as a probe, and raised where it is seen.
+function reportAgentUnavailable(verdict, source) {
+  console.warn('[agent-health] agent unavailable (' + source + '): ' + verdict.cause
+    + (verdict.line ? ' | ' + verdict.line : ''));
+  if (verdict.cause === 'signed-out' || verdict.cause === 'expired') {
+    claudeProvenAt = 0;
+    setClaudeAuthState({ authed: false, method: 'agent-output', cause: verdict.cause, line: verdict.line });
+    return;
+  }
+  try { broadcastError(verdict.message, AGENT_UNAVAILABLE_ERROR_KEY); } catch { /* no window */ }
+}
+
+// Should a join go ahead? null, or { reason, message } (#966). Only an explicit
+// false blocks; the MCP paths never ask, because the caller there is the agent.
+function agentJoinBlockNow() {
+  try {
+    const { agentJoinBlock } = require('./agent-health.js');
+    const suppressed = cliArgs['no-agent-terminal'] === 'true' || process.env.VIBECONF_NO_AGENT_TERMINAL === '1';
+    return agentJoinBlock({
+      authed: claudeAuthState.authed,
+      cause: claudeAuthState.cause,
+      managed: appLaunchesAgent() && !suppressed,
+      botName: resolvedBotName(),
+    });
+  } catch { return null; }
+}
+
+// For the panel's own join buttons: refuse, and say why where the person who
+// pressed it is looking. Returns true when the join was refused.
+function refuseJoinIfAgentCantRun(source) {
+  const block = agentJoinBlockNow();
+  if (!block) return false;
+  console.warn('[agent-health] join refused (' + source + '): ' + block.reason);
+  try {
+    broadcastError(block.message, AGENT_UNAVAILABLE_ERROR_KEY,
+      CLAUDE_SIGN_IN_SUPPORTED ? { id: 'claude-sign-in', label: 'Sign in' } : undefined);
+  } catch { /* no window */ }
+  return true;
 }
 
 // #871: the banner's "Sign in" button opens a Terminal via AppleScript, so it
@@ -7792,12 +7944,18 @@ function markClaudeReady(source) {
   const was = claudeReady;
   claudeReady = true;
   try { store.set('claudeReady', true); } catch { /* noop */ }
-  // #137: an agent that reached us has DEMONSTRATED sign-in — better evidence
-  // than the CLI's own answer, and it lands the instant someone finishes the
-  // login we asked for. Without this the indicator would keep saying "signed
-  // out" until the next poll, right after the user fixed it.
-  claudeAuthState = { authed: true, method: 'proven', checkedAt: Date.now() };
-  try { broadcastClaudeAuth(); } catch { /* panel not up yet */ }
+  // #137: an agent that reached us has DEMONSTRATED sign-in, better evidence
+  // than the CLI's own answer.
+  //
+  // EXCEPT the SessionStart hook (#966). It fires when the session opens, before
+  // any model call, so a signed-out session fires it too: Jimmy's log on
+  // 2026-09-11 reads "Claude Code confirmed ready (session-hook)" four seconds
+  // before the 401. Readiness (installed, hooked up) it still records; sign-in
+  // it does not. auto-verify ran a real prompt, so that one counts.
+  if (source !== 'session-hook') {
+    claudeProvenAt = Date.now();
+    try { setClaudeAuthState({ authed: true, method: 'proven' }); } catch { /* panel not up yet */ }
+  }
   if (!was) {
     console.log('[electron] Claude Code confirmed ready (' + (source || '?') + ')');
     // Three hand-written sends until #229. That triple was the clearest symptom
@@ -8755,12 +8913,22 @@ function launchClaudeHeadless({ meetCode, botName, claudeDir, dangerousMode, cla
     cwd: claudeDir,
     env,
     source,
-    onExit: ({ code, error }) => {
+    onExit: ({ code, signal, error, tail, ranMs }) => {
       // A retired agent exiting late must not null out its replacement, nor
       // hand the replacement's live feed back to the transcript tail.
       if (gen !== headlessAgentGeneration) return;
       headlessAgentChild = null;
       headlessAgentCall = null;
+      // #706: an agent that died on launch, or said it is signed out, is a
+      // first-class "can't think" state, not just a grey line in the Brain pane.
+      // A SIGTERM from our own teardown is not a failure.
+      if (!signal) {
+        try {
+          const { classifyEarlyExit } = require('./agent-health.js');
+          const verdict = classifyEarlyExit({ code, error, tail, ranMs, botName: resolvedBotName() });
+          if (verdict) reportAgentUnavailable(verdict, 'headless agent exit');
+        } catch (err) { console.warn('[agent-health] exit classification failed:', err.message); }
+      }
       // A dead agent's last words must not sit in the pane looking live. The
       // brain pane has no other way to tell — it renders a buffer, and a buffer
       // that simply stops updating is indistinguishable from a quiet call.
@@ -9613,13 +9781,44 @@ app.whenReady().then(async () => {
   // brisk while signed out (transient, about to change), slow otherwise.
   let claudeAuthTimer = null;
   const scheduleClaudeAuthPoll = () => {
-    const delay = claudeAuthState.authed === false ? CLAUDE_AUTH_POLL_UNAUTHED_MS : CLAUDE_AUTH_POLL_MS;
+    // A false from the probe is re-checked BY the probe, which is a model call:
+    // every few minutes, not every one.
+    const hard = claudeAuthState.authed === false && HARD_AUTH_METHODS.has(claudeAuthState.method);
+    const delay = hard ? CLAUDE_AUTH_POLL_HARD_MS
+      : claudeAuthState.authed === false ? CLAUDE_AUTH_POLL_UNAUTHED_MS : CLAUDE_AUTH_POLL_MS;
     claudeAuthTimer = setTimeout(() => {
       refreshClaudeAuth().catch(() => {}).finally(scheduleClaudeAuthPoll);
     }, delay);
     if (claudeAuthTimer.unref) claudeAuthTimer.unref();
   };
   refreshClaudeAuth().catch(() => {}).finally(scheduleClaudeAuthPoll);
+
+  // #556: the round-trip heartbeat. Checked every 10 minutes whether it is due,
+  // so a changed preference takes effect without a restart. Never during a call
+  // (the live agent is the better evidence, and a probe is one more process on a
+  // busy box), and not while a recent proof is still fresh.
+  // Once shortly after launch, too: an always-on box restarts after an update or
+  // a crash, and that is a good moment to find out, not hours later.
+  const agentProbeFirst = setTimeout(() => {
+    try {
+      if ((Number(prefValue('agentHealthCheckHours')) || 0) > 0 && appLaunchesAgent()
+        && Date.now() - claudeProvenAt > CLAUDE_PROVEN_FRESH_MS) {
+        runAgentHealthProbe('startup').catch(() => {});
+      }
+    } catch { /* never let it throw */ }
+  }, 60_000);
+  if (agentProbeFirst.unref) agentProbeFirst.unref();
+  const agentProbeTick = setInterval(() => {
+    try {
+      const hours = Number(prefValue('agentHealthCheckHours')) || 0;
+      if (hours <= 0 || !appLaunchesAgent()) return;
+      if (localServer && localServer.callStatus && localServer.callStatus !== 'idle' && localServer.callStatus !== 'call-complete') return;
+      const last = Math.max(_lastAgentProbeAt, claudeProvenAt);
+      if (Date.now() - last < hours * 3600_000) return;
+      runAgentHealthProbe('heartbeat').catch(() => {});
+    } catch { /* never let the heartbeat throw */ }
+  }, 10 * 60_000);
+  if (agentProbeTick.unref) agentProbeTick.unref();
 
   // First-run setup wizard: shown once for the default instance (guarded by the
   // per-profile onboardingComplete flag); re-runnable from the app menu. The
@@ -10080,6 +10279,18 @@ app.whenReady().then(async () => {
         + 'Rejoining would drop the screen share and wipe the whiteboard.');
       return;
     }
+    // #966: no brain, no join. A bot that walks into a client's meeting and
+    // never speaks is worse than one that never showed up. Say so instead.
+    const agentBlock = agentJoinBlockNow();
+    if (agentBlock) {
+      const msg = `Skipped "${event.summary || 'a calendar meeting'}": ` + agentBlock.message;
+      console.warn('[calendar] ' + msg);
+      try {
+        broadcastError(msg, AGENT_UNAVAILABLE_ERROR_KEY,
+          CLAUDE_SIGN_IN_SUPPORTED ? { id: 'claude-sign-in', label: 'Sign in' } : undefined);
+      } catch { /* no window */ }
+      return;
+    }
     console.log(`[calendar] Auto-joining calendar event "${event.summary || event.id}" (${link.provider})`);
     if (link.provider === 'meet') {
       activateMeetProvider({ via: 'calendar auto-join', forCall: true }); // no-op if already on a live Meet view
@@ -10111,6 +10322,13 @@ app.whenReady().then(async () => {
     if (scheduledCalendarJoins.has(key)) return;
     const delayMs = Math.max(0, msUntilStart(event, Date.now()) || 0);
     console.log(`[calendar] Scheduling auto-join for "${event.summary || event.id}" in ${Math.round(delayMs / 1000)}s`);
+    // #556 pre-flight: prove the agent can think NOW, minutes before the
+    // meeting, so a signed-out agent surfaces while there is time to fix it
+    // rather than as a mute bot in front of a client. Skipped when a live agent
+    // proved it recently.
+    if (Date.now() - Math.max(_lastAgentProbeAt, claudeProvenAt) > 30 * 60_000) {
+      runAgentHealthProbe('calendar pre-flight').catch(() => {});
+    }
     const timer = setTimeout(() => performScheduledCalendarJoin(event, link), delayMs);
     scheduledCalendarJoins.set(key, timer);
   }
@@ -10425,6 +10643,7 @@ app.whenReady().then(async () => {
   });
 
   ipcMain.on('join-detected-meet', (_event, { url, meetCode }) => {
+    if (refuseJoinIfAgentCantRun('panel join (detected Meet)')) return;
     // Runtime provider switch: if we're currently on Slack, rebuild a Meet view
     // first so loadMeetURL doesn't try to drive the Slack surface.
     activateMeetProvider({ via: 'join-detected-meet', forCall: true });
@@ -10452,6 +10671,7 @@ app.whenReady().then(async () => {
   ipcMain.on('join-detected-slack', (_event, { url }) => {
     if (!url) return;
     console.log('[electron] Join detected Slack huddle:', url);
+    if (refuseJoinIfAgentCantRun('panel join (Slack)')) return;
     const room = joinUrl(url, { platform: 'slack' });
     // Spawn the Claude terminal with the MCP wired — same as Meet — so the agent
     // can drive the conversation loop. activateSlackProvider → setupSlackRoom has
@@ -10477,6 +10697,7 @@ app.whenReady().then(async () => {
     ipcMain.on(channel, (_event, { url } = {}) => {
       if (!url) return;
       console.log('[electron] Join pasted ' + label + ' link:', url);
+      if (refuseJoinIfAgentCantRun('panel join (' + label + ')')) return;
       const room = joinUrl(url, { platform });
       if (room) launchClaudeTerminal(room);
       else console.warn('[electron] ' + channel + ': not a joinable ' + label + ' link; skipping');
@@ -11889,6 +12110,9 @@ function decideCallingAppCall(app, caller) {
   if (!key) return { answer: false, reason: 'could not read who is calling' };
   const allow = mod.parseAllowlist(store.get(app + 'AllowedCallers') || '');
   if (!mod.isCallerAllowed(allow, caller)) return { answer: false, reason: 'caller ' + key + ' is not on the allowlist' };
+  // #966: don't pick up a call the agent can't take.
+  const agentBlock = agentJoinBlockNow();
+  if (agentBlock) return { answer: false, reason: agentBlock.message };
   if (_afterCallWorkTimer) {
     console.log('[electron] ' + spec.label + ' call during after-call work — cutting the write-up short');
     clearTimeout(_afterCallWorkTimer);
@@ -14476,6 +14700,7 @@ function setupIPC() {
   // of /join-call — the guided setup, joining a call that already exists rather
   // than creating one.
   ipcMain.on('join-meet', (_event, meetUrl, opts) => {
+    if (refuseJoinIfAgentCantRun('panel join')) return;
     joinMeetUrl(meetUrl, { onboardingCall: !!(opts && opts.onboardingCall) });
   });
 

@@ -70,7 +70,8 @@ test('performScheduledCalendarJoin passes the matched event through as calendarE
   // Window widened from 600 in #588, which added the "already in this room"
   // stand-down ahead of the join. Only the slice grew — the assertion below is
   // unchanged, and it is still scoped to this one function's body.
-  const body = main.slice(start, start + 1400);
+  // Widened again for #966's "no agent, no join" gate, same function.
+  const body = main.slice(start, start + 2400);
   assert.match(body, /joinMeetUrl\(meetUrl, \{ spawnAgent: true, calendarEvent: event \}\);/);
 });
 

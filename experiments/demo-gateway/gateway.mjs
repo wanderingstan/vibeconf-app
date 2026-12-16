@@ -128,8 +128,9 @@ const SESSION_BASE = (env.SESSION_BASE || PUBLIC_BASE).replace(/\/$/, "");
 // the file in next to this one; in the repo it's two folders up.
 const { TOOL_ANNOTATIONS } = await import(existsSync(new URL("./tool-annotations.mjs", import.meta.url))
   ? "./tool-annotations.mjs" : "../../mcp-server/tool-annotations.js");
-// Who is in the call, as the bot's own get_room_info reports it. Copied in the same way.
-const { callRoster, inTheCallLine } = await import(existsSync(new URL("./participants.mjs", import.meta.url))
+// The call summary and who is in the call, as the bot's own get_room_info
+// reports them (without its local, owner-only section). Copied in the same way.
+const { callRoster, inTheCallLine, callSummary } = await import(existsSync(new URL("./participants.mjs", import.meta.url))
   ? "./participants.mjs" : "../../mcp-server/participants.js");
 const SUPERVISOR = env.VIBECONF_SUPERVISOR_URL || "http://127.0.0.1:7864";
 const CALL_MINUTES = Number(env.CALL_MINUTES || 15);
@@ -314,14 +315,23 @@ async function roomPeople(bot, roomId) {
 }
 
 // "In the call: Ana, Nano (you, this bot)." for the agent, or "" when unknown.
-// The agent has no get_room_info here (it reaches the host), so this is how it
-// learns who it's talking to.
+// For join_call / call_status replies; get_room_info has the full list.
 async function whoIsHere(s) {
   const bot = s.bot;
   if (!bot || s.state !== "in-call") return "";
   const data = await roomSync(bot, roomOf(s.meetUrl));
   const line = data && inTheCallLine(callRoster(data, bot.name));
   return line ? ` ${line}` : "";
+}
+
+// The hosted get_room_info: the call summary only, built from the bot's own
+// view of the call. Never the desktop tool's output, whose second half is
+// about the machine the bot runs on.
+async function roomInfo(s) {
+  const bot = s.bot;
+  const data = await roomSync(bot, roomOf(s.meetUrl));
+  if (!data?.success) return mcpText(`${statusText(s)}\n\nCouldn't read the call's state just now. Try again in a few seconds.`, true);
+  return mcpText(`${statusText(s)}\n\n${callSummary({ roomId: roomOf(s.meetUrl), data, selfName: bot.name })}`);
 }
 
 // Leave a call nobody else is in. Only trusts a participant list that includes
@@ -1001,6 +1011,13 @@ async function mcpToolList() {
         "marking which one is you, the bot, and which are other bots).",
       inputSchema: { type: "object", properties: {} },
     },
+    {
+      name: "get_room_info",
+      description: "The call in detail, once the bot is in: who is in it (each person by name, marking which one is you, the bot, " +
+        "which are other bots, and who is speaking now), who is screen sharing and what the bot's share shows, unread chat, " +
+        "the whiteboard (its links and the start of its text), call status and mode. For a quick check while joining, use call_status.",
+      inputSchema: { type: "object", properties: {} },
+    },
   ];
   // A bot on an older app has no annotations of its own: fill them in from the table.
   mcpTools = [...own, ...pass].map((t) => {
@@ -1054,7 +1071,7 @@ async function mcpCall(s, name, args = {}) {
     await endCall(s, "left");
     return mcpText("Left the call.");
   }
-  if (!MCP_PASSTHROUGH.has(name)) return mcpText(`Unknown tool: ${name}`, true);
+  if (name !== "get_room_info" && !MCP_PASSTHROUGH.has(name)) return mcpText(`Unknown tool: ${name}`, true);
   // Wait for the bot to be in the call, not for the whole join: that also waits
   // for captions, and the app only reports those once someone has spoken, so a
   // hello sent during the join would play as a reply to the visitor's first words.
@@ -1062,6 +1079,7 @@ async function mcpCall(s, name, args = {}) {
   if (s.state === "joining") await Promise.race([s.joinPromise, untilNotJoining(s)]);
   if (s.state !== "in-call") return mcpText("The bot isn't in a call. Call join_call first.", true);
   await agentArrived(s);
+  if (name === "get_room_info") return roomInfo(s);
   const a = { ...args };
   ROUTING_ARGS.forEach((k) => delete a[k]);
   if (name === "load_url" && !/^https:\/\//i.test(String(a.url || ""))) return mcpText("The hosted bot only loads https:// pages.", true);
@@ -1112,7 +1130,7 @@ const CALL_LOOP = `
 4. Speak the way people talk: short sentences, no markdown, lists or URLs read aloud. Put detail on the whiteboard or in chat (\`send_chat\`) instead.
 5. Keep taking turns until the user says they're done or everyone has left, then say a short goodbye and call \`leave_call\`.
 
-Other tools: \`read_transcripts\` and \`read_chat\` for what you missed, \`set_avatar_emoji\` to change the bot's face, \`load_url\` with \`start_share\` to show a public web page (the bot has no logins), \`call_status\` to check where things stand and who is in the call.`;
+Other tools: \`read_transcripts\` and \`read_chat\` for what you missed, \`set_avatar_emoji\` to change the bot's face, \`load_url\` with \`start_share\` to show a public web page (the bot has no logins), \`call_status\` to check where things stand, \`get_room_info\` for the call in detail (who is in it and speaking, screen sharing, chat, whiteboard).`;
 
 const MCP_PROMPTS = {
   call: {

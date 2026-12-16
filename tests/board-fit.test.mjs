@@ -186,6 +186,29 @@ test('a board that fits says so, and is not scolded', () => {
   assert.match(formatFitReport(m), /Fits, with about 300px to spare/);
 });
 
+// Older website builds measured content as scrollHeight, which is clamped to the
+// box height, so a board with plenty of room published contentPx === viewportPx.
+// Reproduced 2026-12-16 at 800x800 with a small Mermaid diagram plus a four-item
+// list: 556px of content, 244px free, published as 800 (0px free).
+test('a clamped reading from an older website does not claim the board is full', () => {
+  const m = { ...publishedFit(9), contentPx: 800, overflowPx: 0, screenfuls: 1, fits: true, settled: true };
+
+  assert.equal(formatFitReport(m), ' Fits.');
+  assert.doesNotMatch(formatFitReport(m), /only just|no room/);
+});
+
+test('a measured board with real room reports that room', () => {
+  const m = { ...publishedFit(9), contentPx: 556, contentMeasured: true, overflowPx: 0, screenfuls: 0.7, fits: true, settled: true };
+
+  assert.match(formatFitReport(m), /Fits, with about 244px to spare/);
+});
+
+test('a measured board that really is full still says so', () => {
+  const m = { ...publishedFit(9), contentPx: 790, contentMeasured: true, overflowPx: 0, screenfuls: 0.99, fits: true, settled: true };
+
+  assert.match(formatFitReport(m), /Fits, but only just/);
+});
+
 test('a board that overflows names the block that got cut — what the author can act on', () => {
   const report = formatFitReport({ ...publishedFit(9), settled: true });
 

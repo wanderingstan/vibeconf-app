@@ -14557,7 +14557,12 @@ function setupIPC() {
   // Leave button, then teardown) instead of skipping straight to local
   // teardown — the bug where the panel showed "left" while the bot's view
   // stayed in the live Meet.
-  ipcMain.on('leave-call-requested', () => requestCleanLeave('leave-call'));
+  // Before the bot is admitted the panel already shows Leave (the lobby counts
+  // as in-call there), so Leave must end the join the way Cancel does: no
+  // after-call work, and the lobby watcher stopped. A normal leave from the
+  // lobby revived the call 30 s later when the watcher reported "still
+  // waiting" (Call 2, 2026-12-15). abortCall does a clean leave in a call.
+  ipcMain.on('leave-call-requested', () => { if (!abortCall('leave-call')) requestCleanLeave('leave-call'); });
   // #555: the panel's Cancel, shown while a join is in progress.
   ipcMain.on('abort-call', () => abortCall('panel cancel'));
 

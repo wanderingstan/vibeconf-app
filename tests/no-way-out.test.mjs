@@ -85,6 +85,13 @@ test('#555/#990: Cancel moves into the app window\'s buttons, where .hero-precal
   assert.match(body, /buttons\.append\(cancelJoin\)/);
 });
 
+test('#555: Leave pressed in the lobby ends the join like Cancel, not a normal leave', () => {
+  // The panel shows Leave once the bot is waiting to be admitted. A normal leave
+  // there started after-call work, and the lobby watcher then revived the call.
+  assert.match(main, /ipcMain\.on\('leave-call-requested', \(\) => \{ if \(!abortCall\('leave-call'\)\) requestCleanLeave\('leave-call'\); \}\)/);
+  assert.match(main, /const PRE_CALL_PHASES = new Set\(\['navigating', 'joining', 'waiting-to-be-admitted'\]\)/);
+});
+
 test('#555: the MCP explains an aborted join', () => {
   assert.match(mcp, /"aborted":/);
 });

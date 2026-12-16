@@ -6577,14 +6577,95 @@ async function isSignedInToZoom(sess) {
   }
 }
 
+// true / false, or null when the jar could not be read: "could not tell" must
+// not read as signed out now that signed out raises an alarm (#963).
 async function isSignedInToSlack(sess) {
   try {
     const all = await sess.cookies.get({ domain: '.slack.com' });
     return all.some((c) => c.name === 'd' && c.value);
   } catch (err) {
     console.warn('[electron] isSignedInToSlack check failed:', err.message);
-    return false;
+    return null;
   }
+}
+
+// --- Connected but broken, for cookie-session accounts (#963) ---
+// The app remembers that an account WAS connected (store.sessionAccounts), so a
+// session that goes away is a transition: the panel says "signed out, sign in
+// again" and the owner hears once. See session-account-watch.js.
+// Keys quoted so guest-partition-fallback.test's search for the PLATFORMS
+// table's Slack entry never lands here instead.
+const SESSION_ACCOUNT_PROVIDERS = {
+  'slack': { name: 'Slack', signedIn: (sess) => isSignedInToSlack(sess), why: "It can't join Slack huddles until it signs in again." },
+};
+function sessionAccounts() {
+  try { return (store && store.get('sessionAccounts')) || {}; } catch { return {}; }
+}
+function applySessionAccount(which, step) {
+  const { next, transition } = step;
+  if (!transition) return sessionAccounts()[which] || null;
+  const all = sessionAccounts();
+  if (next) all[which] = next; else delete all[which];
+  store.set('sessionAccounts', all);
+  const name = SESSION_ACCOUNT_PROVIDERS[which]?.name || which;
+  if (transition === 'broken') {
+    console.warn(`[electron] ${which}: the bot was signed out (${next.problem.reason}); it needs to sign in again`);
+    notifySessionAccountBroken(which);
+  } else {
+    console.log(`[electron] ${which}: ${transition === 'healthy' ? 'signed in again' : 'connected (remembered from now on)'}`);
+  }
+  broadcastToRenderers('session-account-health', sessionAccounts());
+  return next || null;
+}
+async function checkSessionAccount(which, source, signedIn) {
+  const p = SESSION_ACCOUNT_PROVIDERS[which];
+  if (!p || !store) return null;
+  const { nextAccountState } = require('./session-account-watch.js');
+  if (signedIn === undefined) signedIn = await p.signedIn(session.fromPartition(SESSION_PARTITION));
+  const before = sessionAccounts()[which] || null;
+  return applySessionAccount(which, nextAccountState(before, signedIn));
+}
+function markSessionAccountBroken(which, reason) {
+  if (!store || !SESSION_ACCOUNT_PROVIDERS[which]) return;
+  const { markBroken } = require('./session-account-watch.js');
+  applySessionAccount(which, markBroken(sessionAccounts()[which] || null, reason));
+}
+// Signed out on purpose: "not connected", nothing to warn about.
+function forgetSessionAccount(which) {
+  const all = sessionAccounts();
+  if (!(which in all)) return;
+  delete all[which];
+  store.set('sessionAccounts', all);
+  broadcastToRenderers('session-account-health', all);
+}
+function notifySessionAccountBroken(which) {
+  if (SUPPRESS_NOTIFICATIONS) return;
+  const p = SESSION_ACCOUNT_PROVIDERS[which];
+  try {
+    const { Notification } = require('electron');
+    if (!Notification.isSupported()) return;
+    const n = new Notification({
+      title: `${getActiveBotName() || 'The bot'} was signed out of ${p.name}`,
+      body: `${p.why} Open Bot accounts to sign in.`,
+    });
+    // Brings the app forward rather than opening the sign-in itself: mid-call,
+    // that would take the call's view away.
+    n.on('click', () => { if (mainWindow && !mainWindow.isDestroyed()) { mainWindow.show(); mainWindow.focus(); } });
+    n.show();
+  } catch (err) {
+    console.warn('[electron] sign-out notification failed:', err.message);
+  }
+}
+let sessionAccountTimer = null;
+function startSessionAccountWatch() {
+  if (sessionAccountTimer) return;
+  const { CHECK_INTERVAL_MS } = require('./session-account-watch.js');
+  const tick = (source) => {
+    for (const which of Object.keys(SESSION_ACCOUNT_PROVIDERS)) checkSessionAccount(which, source).catch(() => {});
+  };
+  setTimeout(() => tick('startup'), 30 * 1000).unref?.();
+  sessionAccountTimer = setInterval(() => tick('periodic'), CHECK_INTERVAL_MS);
+  if (sessionAccountTimer.unref) sessionAccountTimer.unref();
 }
 
 // #282: append ?authuser=<email> to a Meet URL so Google selects the bot's
@@ -10248,6 +10329,8 @@ app.whenReady().then(async () => {
   startHeartbeat();
   // #963: notice a signed-out Google account between calls, not at the next join.
   startMeetAccountWatch();
+  // #963: notice a signed-out Slack account between calls.
+  startSessionAccountWatch();
 
   // A sleeping machine fires no timers, so a laptop closed overnight would
   // look offline for up to 15 minutes after waking. Ping immediately on resume
@@ -11945,6 +12028,27 @@ function setupSlackRoom(slackUrl) {
 function activateSlackProvider(slackUrl, { autojoin = true } = {}) {
   if (!activatePlatform('slack', { url: slackUrl, autojoin, via: autojoin ? 'Slack huddle join' : 'Slack sign-in', forCall: autojoin })) return;
   console.log('[electron] Slack provider on partition:', SESSION_PARTITION);
+  // #963: a huddle join that lands on Slack's sign-in page is proof the bot's
+  // Slack session is gone, even with its cookie still in the jar. Only on a
+  // join: the sign-in button's own visit to that page is the fix, not the fault.
+  if (autojoin && meetView && !meetView.webContents.isDestroyed()) {
+    const view = meetView;
+    const onNav = (_e, url) => {
+      if (isSlackSignInUrl(url)) {
+        console.warn('[electron] Slack huddle join landed on the sign-in page:', url);
+        markSessionAccountBroken('slack', 'signed-out');
+      }
+    };
+    view.webContents.on('did-navigate', onNav);
+  }
+}
+
+// Slack's sign-in pages: slack.com/signin, /workspace-signin, the desktop-style
+// /ssb/signin, and a workspace's own <team>.slack.com/signin.
+function isSlackSignInUrl(url) {
+  let u;
+  try { u = new URL(url); } catch { return false; }
+  return /(^|\.)slack\.com$/.test(u.hostname) && /^\/(signin|workspace-signin|ssb\/signin)(\/|$)/.test(u.pathname);
 }
 
 // Ensure the embedded view is a Google Meet view (switching back from Slack if
@@ -15100,7 +15204,11 @@ function setupIPC() {
   // so this is just connected-vs-not for the Slack row on the main panel.
   ipcMain.handle('get-slack-mode', async () => {
     const signedIn = await isSignedInToSlack(session.fromPartition(SESSION_PARTITION));
-    return { signedIn };
+    // #963: the panel's 7s poll doubles as the account check, so the row turns
+    // to "signed out" as soon as the cookie goes, not at the next 15-minute tick.
+    let account = null;
+    try { account = await checkSessionAccount('slack', 'panel', signedIn); } catch { /* keep null */ }
+    return { signedIn: signedIn === true, problem: account?.problem || null };
   });
 
   // Is this profile signed into Zoom (#318)? Same cookie-authoritative idea as
@@ -15425,6 +15533,7 @@ function setupIPC() {
         }
       }
       console.log('[electron] Slack sign-out — removed', removed, 'slack.com cookies (Google login preserved)');
+      forgetSessionAccount('slack'); // #963: on purpose, so "not connected", not "needs attention
     } catch (err) {
       console.warn('[electron] slack-sign-out failed:', err.message);
     }

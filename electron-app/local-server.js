@@ -158,6 +158,19 @@ function namesDiffer(a, b) {
 
 const { formatFitReport, formatBudget } = require('./board-fit.js');
 
+// #778: what a read of a room answers when the app is in no call. success is
+// false so every tool that expected room state says so plainly, and notInCall
+// lets get_room_info show the detected-calls answer instead of an error.
+function notInCallResponse({ roomId = null, callStatus = 'idle' } = {}) {
+  return {
+    success: false,
+    notInCall: true,
+    requestedRoomId: roomId,
+    callStatus,
+    error: 'Not in a call. The app is idle, so there is no room to read. Use join_call to join one.',
+  };
+}
+
 class LocalServer {
   constructor({ port, appVersion, packaged, onBotSpeech, onStopTts, onResumeTts, onWhiteboardUpdate, onWhiteboardStyle, onReloadWhiteboard, onLeaveCall, onEndSession, onShareWhiteboard, onShareTab, onStopSharing, onLoadUrl, onJoinCall, onListFonts, onJoinSlack, onJoinZoom, onJoinTeams, onJoinWhatsApp, onBotStateChange, onModeChange, onCallStatusChange, onNameMentioned, onAnyoneSpeakingChange, onSilenceGateChange, onCaptionsChange, onWorkingMemoryChange, onComprehensionDue, onTriageAck, onProbeOpening, onParticipantsFirstSeen, onAvatarEmojiOverride, onSetCamera, onCaptureScreenshot, onCaptureSharedScreenshot, onReadChat, onSendChat, onScrollShare, onSetShareAudio, onSetCaptionLanguage, onSetShareSize, onSetShareTitleBar, onShareClick, onShareType, onInspectDom, onFindShareElement, onEvalShare, onMeasureBoardFit, onBoardFitVersion, onReadShareConsole, onReadShareNetwork, onPlayAudio, onFocusRequest, onStartCall, onJoinMeet, onJoinLink, onRecord, getWebsiteUrl, getWhiteboardLoadedUrl, getConfiguredBotName, getTakenBotNames, getPref, setPref, applyPref, getAgentWorkdir, getUnfinishedWrapUp, clearUnfinishedWrapUp, extraRoutes } = {}) {
     this.port = port || DEFAULT_PORT;
@@ -1167,6 +1180,21 @@ class LocalServer {
     console.log(ts(), '📝 [whiteboard] synced remote version', incomingVersion,
       'from', this.whiteboard.lastEditor || '(unknown)');
     return true;
+  }
+
+  // #555: the call was aborted before it began. Same terminal shape the
+  // auto-leave uses, so the agent's loop ends instead of waiting on a room that
+  // is being torn down.
+  abortCallWaiters(reason) {
+    for (const w of [...this.waiters]) {
+      if (w.resolved) continue;
+      w.resolved = true;
+      clearTimeout(w.timer);
+      clearTimeout(w.silenceTimer);
+      clearTimeout(w.tickTimer);
+      w.resolve({ success: true, callAborted: true, autoLeft: true, autoLeftReason: 'aborted', autoLeftDetail: reason, asOf: new Date().toISOString(), transcript: { entries: [] } });
+    }
+    this.waiters = [];
   }
 
   _resetAutoLeave() {
@@ -6468,6 +6496,16 @@ class LocalServer {
       res.end(JSON.stringify({ success: false, callEnded: true, error: 'That call has ended. Telegram, WhatsApp and phone calls can only be answered when someone calls, not joined or rejoined.' }));
       return;
     }
+    // #778: adopt on WRITES only. A read used to adopt too, so a bare
+    // get_room_info on an idle app (carrying the MCP's stale default room id)
+    // minted a phantom call: 'navigating', a new call id, presence registered
+    // in a room nobody was in. The question "am I in a call?" created a yes.
+    // A read on an idle app now answers "not in a call" and changes nothing.
+    if (!this.roomId && req.method === 'GET') {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify(notInCallResponse({ roomId, callStatus: this.callStatus })));
+      return;
+    }
     if (!this.roomId) {
       this.setRoom(roomId);
     }
@@ -7270,3 +7308,4 @@ globalThis.LocalServer = LocalServer;
 // name matching is what the peer discovery stands or falls on (#430).
 LocalServer._namesMatch = namesMatch;
 LocalServer._isOpenRoute = isOpenRoute;
+LocalServer._notInCallResponse = notInCallResponse;

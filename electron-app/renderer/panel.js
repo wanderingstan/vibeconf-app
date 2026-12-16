@@ -1484,6 +1484,14 @@ function isAddToCallMode() {
 // looked live and clickable while the bot was already on its way in.
 // 'starting' (asking the website for a room) | 'joining' (bot on its way in) | null
 let joinPhase = null;
+// #555: the in-window exit from a join stuck navigating, joining or waiting to
+// be admitted. Main tears the call state down directly; it does not depend on
+// the Meet view, which is the thing that is usually broken at this point.
+document.getElementById('cancelJoinBtn')?.addEventListener('click', () => {
+  api.send('abort-call');
+  setJoinPhase(null);
+});
+
 function setJoinPhase(phase) {
   joinPhase = phase || null;
   updateJoinBtnState();
@@ -4744,6 +4752,11 @@ function setupHostedLayout() {
   callNowBtn = el('button', 'hosted-call');
   callNowBtn.addEventListener('click', () => { startFreshCall(); });
   buttons.append(joinBtn, callNowBtn);
+  // #555's Cancel lives in .hero-precall, which is hidden here, so without
+  // this move a join stuck in a lobby had no way out from the app window.
+  // panel.css still shows it only while html.joining.
+  const cancelJoin = document.getElementById('cancelJoinBtn');
+  if (cancelJoin) buttons.append(cancelJoin);
   controls.append(buttons);
   // How to reach the bot (links it joins, the app it answers), under the
   // buttons: moved out of the hero, which is hidden here.

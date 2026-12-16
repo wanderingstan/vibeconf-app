@@ -683,6 +683,12 @@ async function listenForSpeech({ roomId, silence_seconds, timeout_seconds }) {
         + "write one up. If there is a follow-up to do, it is with whoever did not come.",
       "left-alone": "Auto-left the call: everyone else left and the bot was alone" + waited + ".",
       "call-ended": "Auto-left the call: it ended (the room emptied out or the call was closed).",
+      // #555: someone cancelled the join before the bot got in.
+      "aborted": "The join was cancelled before the bot got into the call"
+        + (data.autoLeftDetail ? ` (${data.autoLeftDetail})` : "") + ". There was no meeting, so there is nothing to write up.",
+      // #749: the app left because no agent was driving the bot.
+      "no-agent": "Left the call: no agent started listening in time, so the bot was sitting in the meeting mute.",
+      "agent-gone": "Left the call: the agent driving the bot disconnected and did not come back.",
     }[data.autoLeftReason] || "Auto-left the call: everyone else left and the bot was alone.";
     return {
       content: [{
@@ -3248,6 +3254,11 @@ server.tool(
         }
         roomId = data.roomId;
         ROOM_ID = data.roomId;
+      } else if (!data.roomId && !room_id) {
+        // #778: the app is idle. The env default is whatever room an earlier
+        // launch was in; asking about it is how phantom calls were made. With
+        // no room given, the answer is "not in a call" plus what was detected.
+        roomId = null;
       }
     } catch {
       // Local server unreachable — fall through with whatever roomId we have
@@ -3268,6 +3279,11 @@ server.tool(
     const resp = await vfetch(`${BASE_URL}/api/sync/${roomId}`);
     const data = await resp.json();
 
+    if (!data.success && data.notInCall) {
+      // #778: idle app, explicit room: same answer as no room at all.
+      const text = describeNoCall({ baseUrl: BASE_URL, base, supervisor: await askSupervisorForCalls(), instances: null });
+      return { content: [{ type: "text", text }] };
+    }
     if (!data.success) {
       return { content: [{ type: "text", text: `Error: ${data.error || "Unknown error"}` }] };
     }

@@ -137,6 +137,9 @@
             <button class="join-more botview-toggle-btn" title="See what the bot sees"><i class="ui-icon ui-icon-eyes"></i></button>
             <!-- The helper text that used to sit under this button is now its
                  tooltip — true but not worth permanent screen space. -->
+            <!-- #555: a way out of a join that is stuck navigating, joining or
+                 knocking. Shown only while joining (html.joining, panel.css). -->
+            <button id="cancelJoinBtn" class="cancel-join" title="Stop joining this call">Cancel</button>
             <button id="joinBtn" class="primary" title="Calls open in Chrome/Safari are detected automatically. You can also type /join-call in any Claude Code session.">Call now</button>
             <!-- Manual entry. A + rather than a disclosure triangle, because what
                  it reveals is literally "Add <bot> to call" — so the control can

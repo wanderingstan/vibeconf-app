@@ -172,14 +172,28 @@ const PROMPT = 'Vibeconferencing is now Open Meetings.\n\n'
   + 'It takes a moment, and nothing is deleted.\n\n'
   + 'Start fresh leaves the old Vibeconferencing data where it is.';
 
+// The dialog gives up after 10 minutes and the app quits, touching nothing, so
+// a launch nobody is watching (a nightly lane, a bot started by /join-call)
+// fails instead of hanging. It must stay under the 15-minute lock timeout
+// below, or a waiting process would take the lock and ask a second time.
+const ASK_GIVE_UP_SECONDS = 600;
+
+// osascript prints "button returned:Move my bots, gave up:false".
+function parseAskAnswer(out) {
+  const s = String(out || '');
+  if (/gave up:\s*true/.test(s)) return 'quit';
+  if (/button returned:\s*Start fresh/.test(s)) return 'fresh';
+  if (/button returned:\s*Move my bots/.test(s)) return 'move';
+  return 'quit'; // anything unexpected: change nothing
+}
+
 function askMac() {
   const { execFileSync } = require('child_process');
   const script = `display dialog ${JSON.stringify(PROMPT)} with title "Open Meetings" `
     + 'buttons {"Quit", "Start fresh", "Move my bots"} default button "Move my bots" '
-    + 'cancel button "Quit" with icon note';
+    + `cancel button "Quit" with icon note giving up after ${ASK_GIVE_UP_SECONDS}`;
   try {
-    const out = execFileSync('osascript', ['-e', script], { encoding: 'utf8' });
-    return /Start fresh/.test(out) ? 'fresh' : 'move';
+    return parseAskAnswer(execFileSync('osascript', ['-e', script], { encoding: 'utf8' }));
   } catch {
     return 'quit'; // the Quit (cancel) button exits osascript non-zero
   }
@@ -229,4 +243,4 @@ function runStartupMigration({ appData, userData, platform = process.platform, e
   }
 }
 
-module.exports = { migrateDataFolder, runStartupMigration, migrationPending, claudeProjectName, OLD_NAME, DECLINED_MARKER };
+module.exports = { migrateDataFolder, runStartupMigration, migrationPending, parseAskAnswer, claudeProjectName, OLD_NAME, DECLINED_MARKER };

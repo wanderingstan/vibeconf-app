@@ -47,6 +47,7 @@ set -e
 # VIBECONF_REPO to point at a specific checkout.
 REPO="${VIBECONF_REPO:-${0:A:h:h}}"
 ELECTRON="$REPO/electron-app"
+source "$REPO/scripts/lib/vc-data-dir.zsh"
 NAMES=(Alice Bob Charlie Dizzy)           # display names by index (Alice=-1, Bob=-2)
 # One macOS `say` voice per bot, parallel to NAMES.
 #
@@ -398,7 +399,7 @@ for i in $(seq 1 $N); do
   # test bots would inherit the real ElevenLabs key and burn quota on every
   # scripted utterance (pre-#366 they had no key and fell back to `say`
   # implicitly). Idempotent merge — preserves whatever else is in the config.
-  PROFDIR="$HOME/Library/Application Support/Open Meetings/profiles/$profile"
+  PROFDIR="$(vc_data_dir)/profiles/$profile"   # old folder until the app moves it (#1006)
   mkdir -p "$PROFDIR"
   # Also seed onboardingComplete=true: the first-run setup wizard is a
   # focus-stealing modal, and once it can appear for ANY un-onboarded profile

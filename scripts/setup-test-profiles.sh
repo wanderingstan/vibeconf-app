@@ -91,7 +91,8 @@ SLACK_SETUP_URL="${SLACK_SETUP_URL:-https://app.slack.com/}"
 # These are per-profile electron-store prefs (config.json), login-independent,
 # so we write them directly (creating the profile dir if needed). Runs
 # regardless of the --google/--slack flags.
-PROFILE_ROOT="$HOME/Library/Application Support/Open Meetings/profiles"
+source "$REPO/scripts/lib/vc-data-dir.zsh"   # old folder until the app moves it (#1006)
+PROFILE_ROOT="$(vc_data_dir)/profiles"
 # Writes land in <profile>/agent/config.json — the store the app has loaded
 # since #305, NOT the loose <profile>/config.json this used to write. A write to
 # the loose path is silently inert once the agent config exists: it persists, it

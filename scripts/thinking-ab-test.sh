@@ -54,7 +54,8 @@ done
 STAMP=$(date +%Y%m%dT%H%M%S)
 OUT="$HOME/vibeconf-test-results/thinking-ab/$STAMP"
 mkdir -p "$OUT"
-PROFILES="$HOME/Library/Application Support/Open Meetings/profiles"
+source "$REPO/scripts/lib/vc-data-dir.zsh"
+PROFILES="$(vc_data_dir)/profiles"
 
 echo "▶ thinking A/B — arms: $ARMS, mission: $MISSION, ${DURATION}s x $RUNS run(s)/arm"
 echo "  results → $OUT"

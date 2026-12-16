@@ -28,6 +28,7 @@ if [[ "${VIBECONF_NO_SELFUPDATE:-0}" != "1" && "${VIBECONF_SELF_COPY:-0}" != "1"
 fi
 
 REPO="$VIBECONF_REPO"   # repo root, resolved pre-re-exec (see above)
+source "$REPO/scripts/lib/vc-data-dir.zsh"   # old folder until the app moves it (#1006)
 RESULTS="$HOME/vibeconf-test-results"
 
 # The machine-wide vibeconferencing.com login, read straight from the BASE
@@ -39,7 +40,7 @@ RESULTS="$HOME/vibeconf-test-results"
 # Read-only, and used only to TELL THE TRUTH in a failure message: when a lane
 # falls back, "is the session still good?" is the first thing triage asks, and
 # guessing the answer is what made the old message misleading.
-_vc_config() { echo "$HOME/Library/Application Support/Open Meetings/config.json"; }
+_vc_config() { echo "$(vc_data_dir)/config.json"; }
 _vc_session_token() {
   python3 -c 'import json,sys
 try: print(json.load(open(sys.argv[1])).get("vcSessionToken","") or "")
@@ -189,7 +190,7 @@ close_chrome_meet_tabs() {
 # test profiles to >1GB each. Delete call dirs older than N days from the TEST profiles
 # only — never Default (the real always-on body). Keeps recent runs for debugging.
 prune_profile_recordings() {
-  local base="$HOME/Library/Application Support/Open Meetings/profiles"
+  local base="$(vc_data_dir)/profiles"
   [[ -d "$base" ]] || return 0
   local days="${VIBECONF_PROFILE_REC_KEEP_DAYS:-3}"
   local before after pruned
@@ -390,7 +391,7 @@ collect_call_recordings() {  # <lane> <exit-code> <since-marker-file> : harvest 
   # prune — a direct analog of the .mov handling in rec_run.
   [[ "$REC_CALLS" == "1" ]] || return 0
   local lane="$1" code="$2" marker="$3"
-  local profroot="$HOME/Library/Application Support/Open Meetings/profiles"
+  local profroot="$(vc_data_dir)/profiles"
   [[ -d "$profroot" ]] || return 0
   # Let `find` do the globbing (literal $profroot root) so zsh's nomatch never
   # aborts the run when a profile has no calls/ dir yet. -newer keys off the marker

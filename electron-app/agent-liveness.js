@@ -79,7 +79,107 @@ function agentLabel(state, { quietSecs = 0, waiters = 0 } = {}) {
   }
 }
 
+// #749: should a bot with nobody driving it leave the call? → null, or
+// { why, reason } for _triggerAutoLeave.
+//
+// Two cases, deliberately treated differently:
+//   'no-agent'   the agent never called wait_for_speech this call. Nothing to
+//                wait for: an expired token, a failed launch, an unauthenticated
+//                terminal. A short grace covers a slow start.
+//   'agent-gone' it was here, and its wait_for_speech socket closed (a fact,
+//                not an inference) and nothing has called back since. Longer
+//                grace, because a restart that reattaches clears it.
+// A merely QUIET agent never triggers it: that is as likely to be one blocked
+// on a permission prompt (#955) or deep in work, and leaving would be wrong.
+//
+// `attached` must come from wait_for_speech itself, not from any HTTP request:
+// hooks post here too, and on 2026-09-11 one of them made the detector log
+// "agent back" for an agent sitting at a 401 prompt (#749).
+//
+// `expectAgent`: the app launched an agent for this call. Test fleets and
+// harnesses drive a bot over MCP without a listening loop; they must not be
+// thrown out of their own tests.
+function noAgentLeaveDue({
+  expectAgent = false, attached = false, inCallMs = 0,
+  socketLost = false, socketLostForMs = 0, waiters = 0,
+  neverSeconds = 0, goneMinutes = 0,
+} = {}) {
+  if (!expectAgent) return null;
+  if (!attached) {
+    if (neverSeconds > 0 && inCallMs >= neverSeconds * 1000) {
+      return {
+        why: 'no-agent',
+        reason: `no agent attached within ${Math.round(inCallMs / 1000)}s of joining`,
+      };
+    }
+    return null;
+  }
+  if (socketLost && waiters === 0 && goneMinutes > 0 && socketLostForMs >= goneMinutes * 60_000) {
+    return {
+      why: 'agent-gone',
+      reason: `the agent disconnected ${Math.round(socketLostForMs / 60_000)} min ago and has not come back`,
+    };
+  }
+  return null;
+}
+
+// #987: does a request to this bot's server show that its agent is alive?
+//
+// Only the agent's own MCP calls do. Everything else that talks to the server
+// keeps going after the agent dies, and counting it kept a dead agent "alive"
+// forever, so the agent-gone leave above never fired:
+//   /api/panel/*           the supervisor window driving this bot's panel
+//   /api/sync/*            the supervisor's 60 s probe, and room sync
+//   /api/agent-stop, /api/agent-notification, /api/agent-session
+//                          Claude Code hooks, which are global: any session
+//                          on the machine fires them, live agent or not (#749)
+//   /board/*               the local whiteboard page, polling every 700 ms
+//
+// But /api/sync/<room> is ALSO the agent's own main road: wait_for_speech is a
+// GET on it with ?wait=, speak a POST. Excluding the prefix outright meant the
+// agent only looked alive while a wait was open, so every gap between its
+// calls (thinking, drawing on the board) read as "nobody home" and the face
+// went 🫥 within seconds (hosted test call, 2026-12-16). So the MCP server
+// marks its requests with AGENT_CLIENT_HEADER, which counts on any path; an
+// unmarked request on /api/sync still counts when it is a long-poll (?wait=),
+// which only wait_for_speech makes, so an older MCP server is covered too.
+const AGENT_CLIENT_HEADER = 'x-open-meetings-client';
+const AGENT_CLIENT_VALUE = 'agent';
+const NOT_AGENT_PREFIXES = [
+  '/api/panel/', '/api/sync/', '/api/agent-stop', '/api/agent-notification',
+  '/api/agent-session', '/board/',
+];
+// /api/sync/no-room is excluded even when marked: the MCP server probes EVERY
+// bot's port there to find the one in a call (instance-routing), and that must
+// not make the other bots look driven.
+function requestIsAgentActivity(url, headers = {}) {
+  const [p, query = ''] = String(url || '').split('?');
+  if (p === '/api/sync/no-room') return false;
+  const h = headers && headers[AGENT_CLIENT_HEADER];
+  if (String(h || '').toLowerCase() === AGENT_CLIENT_VALUE) return true;
+  if (p.startsWith('/api/sync/') && /(?:^|&)wait=[1-9]/.test(query)) return true;
+  return !NOT_AGENT_PREFIXES.some((pre) => p === pre.replace(/\/$/, '') || p.startsWith(pre));
+}
+
+// #955: is a Claude Code notification a permission prompt (the agent cannot act
+// until a human approves a tool) or something milder (an idle "waiting for your
+// input" nudge)? → 'permission' | 'notice'.
+//
+// The PermissionRequest hook says so outright (kind). Newer Notification events
+// carry notification_type. Older ones carry only the message, whose wording
+// for a prompt is "Claude needs your permission to use <Tool>".
+function classifyAgentNotification({ kind = null, notificationType = null, message = '' } = {}) {
+  if (kind === 'permission') return 'permission';
+  if (notificationType) return /permission/i.test(String(notificationType)) ? 'permission' : 'notice';
+  return /needs your permission|permission to use/i.test(String(message || '')) ? 'permission' : 'notice';
+}
+
 module.exports = {
+  noAgentLeaveDue,
+  requestIsAgentActivity,
+  AGENT_CLIENT_HEADER,
+  AGENT_CLIENT_VALUE,
+  classifyAgentNotification,
   AGENT_AWAY_MS,
   AGENT_SETTLING_MS,
   classifyAgent,

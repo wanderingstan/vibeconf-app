@@ -128,15 +128,21 @@ test('the captions popup stays open while the provider is switching captions', a
   await new Promise(setImmediate);
 
   const enabling = setCaptions(true);
+  let settled = false;
+  enabling.then(() => { settled = true; });
+  // The sweeper runs between every step of the switch, and must not touch
+  // the pop-up while setCaptions is using it.
   timers[0]();
-  timeouts.shift()();
-  timers[0]();
-  assert.deepEqual(clicked, []);
-  timeouts.shift()();
+  while (!settled && timeouts.length) {
+    timeouts.shift()();
+    timers[0]();
+    await new Promise(setImmediate);
+  }
   assert.equal(await enabling, true);
+  assert.deepEqual(clicked, ['CAPTIONS AND TRANSLATION: Turn on captions']);
 
   timers[0]();
-  assert.deepEqual(clicked, ['CAPTIONS AND TRANSLATION: Dismiss dialog']);
+  assert.deepEqual(clicked, ['CAPTIONS AND TRANSLATION: Turn on captions', 'CAPTIONS AND TRANSLATION: Dismiss dialog']);
 });
 
 test('the toast is matched by its words, never by a generated attribute', () => {

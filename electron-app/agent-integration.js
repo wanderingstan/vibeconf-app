@@ -79,8 +79,10 @@ const AGENT_HOOK_CONTENT = `#!/usr/bin/env node
 // Auto-installed by Vibeconferencing — reports the Claude session's transcript
 // path to the local bot server for the debug-overlay agent-activity tail,
 // forwards Notification events (permission prompts, idle nudges), and warns
-// (once per join_call) when the joining model is Fable.
-// Never blocks or breaks the agent: swallows all errors, exits 0 fast.
+// (once per join_call) when the joining model is Fable. On Stop, asks the app
+// whether an app-started agent in a live call should go back to listening.
+// Never breaks the agent: swallows all errors, exits 0 fast, and any failure
+// lets it stop.
 const http = require('http');
 const fs = require('fs');
 // process.exit() can truncate a stdout write to a pipe that hasn't flushed yet
@@ -110,8 +112,24 @@ process.stdin.on('end', () => {
   } catch (e) { /* no token file — server may be running with auth off */ }
 
   if (d.hook_event_name === 'Notification') {
-    const body = JSON.stringify({ sessionId: d.session_id, message: d.message });
+    // notification_type (newer CLIs) tells a permission prompt from an idle
+    // nudge (#955); older ones send only the message, and the server copes.
+    const body = JSON.stringify({ sessionId: d.session_id, message: d.message, notificationType: d.notification_type || null });
     return postJson('/api/agent-notification', body, port, token);
+  }
+  // #955: the agent is about to ask a human to approve a tool. Reported, never
+  // decided: this hook prints nothing, so the prompt shows as it always did.
+  if (d.hook_event_name === 'PermissionRequest') {
+    const body = JSON.stringify({ sessionId: d.session_id, kind: 'permission', tool: d.tool_name || null, message: 'Waiting for permission to use ' + (d.tool_name || 'a tool') });
+    return postJson('/api/agent-notification', body, port, token);
+  }
+  // #780: the agent is ending its turn. In a live call the app may send it back
+  // to wait_for_speech. Only an app-started session carries VIBECONF_LOCAL_PORT,
+  // and only it may be held; the server decides the rest. Any failure lets the
+  // agent stop, as it would have without this hook.
+  if (d.hook_event_name === 'Stop') {
+    const body = JSON.stringify({ sessionId: d.session_id, appSpawned: !!process.env.VIBECONF_LOCAL_PORT });
+    return askStop(body, port, token);
   }
   const transcriptPath = d.transcript_path;
   if (!transcriptPath) return done();
@@ -127,6 +145,32 @@ function postJson(urlPath, body, port, token) {
     headers,
     timeout: 500,
   }, (res) => { res.resume(); res.on('end', done); });
+  req.on('error', done);
+  req.on('timeout', () => { req.destroy(); done(); });
+  req.write(body); req.end();
+}
+
+function askStop(body, port, token) {
+  const headers = { 'content-type': 'application/json', 'content-length': Buffer.byteLength(body) };
+  if (token) headers.authorization = 'Bearer ' + token;
+  const req = http.request({
+    host: '127.0.0.1', port, path: '/api/agent-stop', method: 'POST',
+    headers,
+    timeout: 800,
+  }, (res) => {
+    let out = '';
+    res.on('data', (c) => { out += c; });
+    res.on('end', () => {
+      let r = {};
+      try { r = JSON.parse(out); } catch (e) {}
+      if (r && r.block === true && typeof r.reason === 'string') {
+        pendingWrite = new Promise((resolve) => {
+          process.stdout.write(JSON.stringify({ decision: 'block', reason: r.reason }), resolve);
+        });
+      }
+      done();
+    });
+  });
   req.on('error', done);
   req.on('timeout', () => { req.destroy(); done(); });
   req.write(body); req.end();
@@ -301,9 +345,36 @@ function ensureAgentActivityHook({ defaultPort = layoutFromEnv().defaultBot } = 
       changed = true;
     }
 
+    // Stop (#780): an app-started agent that ends its turn mid-call is sent
+    // back to wait_for_speech. Same script; the server decides, and every
+    // session that is not driving a live call is let through untouched.
+    if (!Array.isArray(settings.hooks.Stop)) settings.hooks.Stop = [];
+    const stopCurrent = settings.hooks.Stop.find(isOurs);
+    if (!stopCurrent || stopCurrent.hooks?.[0]?.command !== desiredCmd) {
+      settings.hooks.Stop = settings.hooks.Stop.filter((e) => !isOurs(e));
+      settings.hooks.Stop.push({
+        hooks: [{ type: 'command', command: desiredCmd }],
+      });
+      changed = true;
+    }
+
+    // PermissionRequest (#955): a tool is waiting for a human's approval. The
+    // Notification hook also fires for that, but it cannot always tell a
+    // permission prompt from an idle "waiting for your input" nudge, and the
+    // two need different handling (one is a bot that cannot act).
+    if (!Array.isArray(settings.hooks.PermissionRequest)) settings.hooks.PermissionRequest = [];
+    const permCurrent = settings.hooks.PermissionRequest.find(isOurs);
+    if (!permCurrent || permCurrent.hooks?.[0]?.command !== desiredCmd) {
+      settings.hooks.PermissionRequest = settings.hooks.PermissionRequest.filter((e) => !isOurs(e));
+      settings.hooks.PermissionRequest.push({
+        hooks: [{ type: 'command', command: desiredCmd }],
+      });
+      changed = true;
+    }
+
     if (changed) {
       fs.writeFileSync(settingsPath, JSON.stringify(settings, null, 2) + '\n');
-      console.log(`[electron] Installed agent-activity PostToolUse + Notification hooks (port from session env, default ${defaultPort})`);
+      console.log(`[electron] Installed agent-activity PostToolUse + Notification + PermissionRequest + Stop hooks (port from session env, default ${defaultPort})`);
     }
   } catch (err) {
     console.warn('[electron] Failed to install agent-activity hook:', err.message);

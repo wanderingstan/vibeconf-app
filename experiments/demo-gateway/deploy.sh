@@ -16,6 +16,7 @@ done
 [ "$(busy)" = "False" ] || { echo "Still busy after 30 min: not deploying."; exit 1; }
 scp -q -i $K "$D/gateway.mjs" "$D/prompt.md" $H:demo-gateway/
 scp -q -i $K "$D/../../mcp-server/tool-annotations.js" $H:demo-gateway/tool-annotations.mjs
+scp -q -i $K "$D/../../mcp-server/participants.js" $H:demo-gateway/participants.mjs
 # The privacy page promises call logs are kept 30 days at most: a daily cron
 # job deletes older ones (see prune-logs.sh). Installed once, run now as well.
 scp -q -i $K "$D/prune-logs.sh" $H:demo-gateway/

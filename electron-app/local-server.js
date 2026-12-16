@@ -5843,9 +5843,18 @@ class LocalServer {
 
     // Status endpoint — returns detected URLs and call state without a room ID
     if (url.pathname === '/api/sync/no-room' && req.method === 'GET') {
+      // #975: get_room_info asks with ?scan=1. Detection may not be running yet
+      // (held back while the first-run wizard is up); an agent looking for the
+      // user's call is the cue to start it. Other probes of this endpoint
+      // (instance discovery) don't carry the flag and start nothing.
+      let detectionStarting = false;
+      if (url.searchParams.get('scan') === '1' && !this.roomId && typeof this.onScanWanted === 'function') {
+        try { detectionStarting = this.onScanWanted() === 'started'; } catch { /* best effort */ }
+      }
       res.writeHead(200, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({
         success: true,
+        detectionStarting,
         roomId: this.roomId,
         callId: this.callId,
         callStartedAt: this.callStartedAt,

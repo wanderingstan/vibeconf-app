@@ -8,6 +8,13 @@ shows which PR a line came from):
 then #1005 (restyle + visible "Open Meetings" copy) and #1006 (bundle and data folder
 rename, stacked on #1005), added 2026-12-15.
 
+Refreshed 2026-12-16: merged current `main` (@ 3e108f23: hosted log retention #1012,
+hidden scroll bars #1015, delete-bot label #1016, demo-gateway copy) and the latest
+heads of #986, #987, #990, #999, #1006, #1008, #1009, #1010, #1011. Most of those
+heads are the fixes made on the mini, already here; the new code is #1006's Liquid
+Glass icon on a white fill and the #999 test tweak. Every open P1 PR head is now an
+ancestor of this branch.
+
 Main already had the Meet guest-join fixes (903c425b, 9f9fa0c1); nothing cherry-picked.
 
 ## How to run it
@@ -81,6 +88,10 @@ Set them back afterwards: test profiles keep prefs between runs. Keep one meetin
 
 ## Separate checks (no call needed, or a throwaway profile)
 
+- **New in the 2026-12-16 refresh:** the Dock and Finder icon is the white-fill
+  Liquid Glass one (#1006); no scroll bars anywhere, Bot Settings scrolls as one page
+  (#1015); the delete button in Bot Settings names the bot (#1016).
+
 - **#986 signed-out agent:** throwaway profile with `CLAUDE_CONFIG_DIR` pointed at an
   empty folder. Panel shows the signed-out banner; asking it to join returns
   `agent-signed-out` and the call stays idle. MCP joins (the agent itself asking)
@@ -123,6 +134,10 @@ watch as the call right after `startHeartbeat()`, which cannot both hold. The Sl
 test now allows up to three lines between. Whichever of the two lands second on main
 needs the same change.
 
+2026-12-16 refresh: one conflict, `electron-app/agent-liveness.js` merging #987's
+head. This branch already had both `requestIsAgentActivity` (#987) and
+`classifyAgentNotification` (#989); kept ours unchanged.
+
 ## Where behaviours meet (worth watching in the calls)
 
 - #986 refuses app-started joins when the agent is known signed out; #987 leaves when
@@ -135,6 +150,10 @@ needs the same change.
   for both entries.
 
 ## Unit tests
+
+2026-12-16 refresh: 3101 tests, 3096 pass, 5 fail, the same sync-calls-to-drive five.
+
+Earlier:
 
 `node --test tests/*.test.mjs`: 3080 tests, 3075 pass, 5 fail, all
 sync-calls-to-drive, which also fail on untouched main. (Before #1005/#1006 the three

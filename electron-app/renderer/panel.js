@@ -3153,6 +3153,8 @@ function updateBotNameBig() {
   // And the Settings screen's own heading ("Jimmy Settings") — same page,
   // same reasoning: a rename should not leave the title above it stale.
   updateSettingsHeading();
+  // And "Delete Jimmy…" at the bottom of that page (app window only).
+  updateDeleteBotLabel();
 }
 
 // The name is set in Syne, which runs wider than the Google Sans it replaced, so
@@ -3193,6 +3195,13 @@ function updateSettingsHeading() {
 // "Call Jimmy for setup" — deliberately the same shape as the main button's
 // "Call Jimmy now": verb first, then the bot. It IS a call, and it was reading
 // as a settings action because it looked like one.
+// "Delete Jimmy…". Built once by setupHostedDelete, which runs before the
+// bot's name has loaded, so without this it kept the "Unnamed bot" it saw then.
+function updateDeleteBotLabel() {
+  const btn = document.getElementById('deleteBotBtn');
+  if (btn) btn.textContent = `Delete ${currentBotName || 'this bot'}…`;
+}
+
 function updateSetupCallBtnLabel() {
   const btn = document.getElementById('setupCallBtn');
   if (!btn) return;
@@ -4904,18 +4913,17 @@ async function setupHostedDelete() {
   zone.className = 'delete-bot-zone';
   const btn = document.createElement('button');
   btn.className = 'delete-bot-btn';
-  const label = () => `Delete ${currentBotName || 'this bot'}…`;
-  btn.textContent = label();
+  btn.id = 'deleteBotBtn';
   const note = document.createElement('div');
   note.className = 'delete-bot-note';
   note.textContent = 'Its folder, with its settings, notes and call recordings, moves to the Trash.';
   btn.addEventListener('click', async () => {
-    btn.textContent = label();
     const r = await api.deleteBot().catch((e) => ({ ok: false, error: e.message }));
     if (r && !r.ok && !r.cancelled) note.textContent = r.error || 'Could not delete it.';
   });
   zone.append(btn, note);
   container.append(zone);
+  updateDeleteBotLabel(); // the name may already have loaded while we waited
 }
 
 if (HOSTED) {

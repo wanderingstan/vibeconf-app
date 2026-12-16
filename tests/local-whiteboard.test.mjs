@@ -7,6 +7,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { callSummary } from '../mcp-server/participants.js';
 import { readFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -86,8 +87,11 @@ test('status drops the website links and gives the local board instead', () => {
   assert.match(src, /whiteboardUrl: this\.roomId && !this\.isLocalBoard\(\)/);
   assert.match(src, /localBoardUrl: this\.isLocalBoard\(\) \? this\.localBoardUrl\(\) : null/);
   // The agent is told there is no link, and the share is how people see it.
-  assert.match(mcp, /else if \(status\.localBoardUrl\)/);
-  assert.match(mcp, /there is no link to share/);
+  // (get_room_info's call summary, mcp-server/participants.js; the local
+  // address itself is never printed.)
+  const summary = callSummary({ roomId: 'r', data: { status: { localBoardUrl: 'http://127.0.0.1:7865/board/r' } } });
+  assert.match(summary, /there is no link to share/);
+  assert.doesNotMatch(summary, /127\.0\.0\.1/);
   // And update_whiteboard's "is the share on this board?" check knows the page.
   assert.match(mcp, /\[status\.whiteboardUrl, status\.roomUrl, status\.localBoardUrl\]/);
 });

@@ -33,7 +33,7 @@ import { resolveInstance, joinNameFromRouting } from "./instance-routing.js";
 import { formatCallClock } from './call-time.js';
 import { parseMeetRoomId } from "./meet-room.js";
 import { describeNoCall } from "./detected-calls.js";
-import { callRoster, formatRosterLines, inTheCallLine } from "./participants.js";
+import { callRoster, inTheCallLine, callSummary } from "./participants.js";
 import { resolvePortBase, portLayout } from "./port-layout.js";
 import { findLocalImages, rewriteLocalImages } from "./whiteboard-images.js";
 import { TOOL_ANNOTATIONS } from "./tool-annotations.js";
@@ -1356,27 +1356,6 @@ server.tool(
   },
 );
 
-// "Screen sharing:" line for get_room_info.
-//
-// Reads the people pane, which lists every share as its own entry, rather than
-// the toolbar's single "<name> is presenting" slot. Measured live with three
-// shares up at once: the toolbar named only the most recent, and named nobody
-// while the bot was presenting.
-function formatScreenShares(status, data) {
-  const shares = Array.isArray(data?.screenShares) ? data.screenShares : [];
-  if (!shares.length) {
-    // Fall back to the toolbar signal rather than asserting "no": on a Meet
-    // build where the people-pane markup has moved, silence is better than a
-    // confident wrong answer.
-    if (status.sharing) return 'Screen sharing: yes (by you)';
-    if (status.presenterName) return `Screen sharing: yes, by ${status.presenterName}`;
-    return 'Screen sharing: nobody';
-  }
-  const names = shares.map((s) => s.name).filter(Boolean);
-  return `Screen sharing: ${names.length} — ${names.join(', ')}`
-    + (status.sharing ? ' (one of them is you)' : '');
-}
-
 // --- list_visual_assets ---
 server.tool(
   "list_visual_assets",
@@ -1789,7 +1768,7 @@ server.tool(
       // it — caught live on the 2026-08-13 call, then named as the general
       // failure by a bot that hit it from the other side an hour earlier.
       // `status.sharing` / `status.presenterName` are the same room-wide
-      // presenting signal `get_room_info` already surfaces (formatScreenShares),
+      // presenting signal `get_room_info` already surfaces (screenSharingLine),
       // read fresh here rather than trusting stale local state.
       let presenceNote = "";
       try {
@@ -3228,7 +3207,7 @@ server.tool(
 // --- get_room_info ---
 server.tool(
   "get_room_info",
-  "Get the current state of the call: who is in it (each participant by name, marking which one is you, this bot, and which are other bots, plus who is speaking now), screen sharing status, detected Meet URLs, errors. When not in a call, shows detected Meet URLs from browser tabs. This is your primary tool for understanding what's happening in the call, and the FIRST thing to call when asked to join one: with no arguments it returns the call URLs the app found in the user's browser, ready for join_call. Don't scan the browsers yourself.",
+  "Get the current state of the call: who is in it (each participant by name, marking which one is you, this bot, and which are other bots, plus who is speaking now), screen sharing status, chat, the whiteboard and its links. After that, an 'On this machine' section: local server, profile, session log, calendar context, bot versions, errors. When not in a call, shows detected Meet URLs from browser tabs. This is your primary tool for understanding what's happening in the call, and the FIRST thing to call when asked to join one: with no arguments it returns the call URLs the app found in the user's browser, ready for join_call. Don't scan the browsers yourself.",
   {
     room_id: z.string().optional().describe("Room/Meet code. Uses VIBECONF_ROOM_ID env var if not provided."),
   },
@@ -3316,62 +3295,25 @@ server.tool(
       }
     } catch { /* best-effort — see comment above */ }
 
-    // Members from sync API (includes bots), listed under "Bot Members" below.
-    const allMembers = data.members || [];
-
-    // Who is in the call, marking this bot's own tile and the other bots
-    // (registered bot members, by name or display name: #162).
-    const roster = callRoster(data, status.botName || BOT_NAME);
-
-    const formatVersions = (versions = {}) => {
-      const parts = [];
-      if (versions.app) parts.push(`app ${versions.app}`);
-      if (versions.mcp) parts.push(`mcp ${versions.mcp}`);
-      if (versions.node) parts.push(`node ${versions.node}`);
-      return parts.length ? ` — ${parts.join(', ')}` : '';
-    };
-
-    // Registered bot members (full list, includes bots not currently visible
-    // in the Meet participant tiles — e.g. still joining)
-    const members = allMembers
-      .map((m) => `  - ${m.name} (${m.role})${formatVersions(m.versions)}`)
-      .join("\n");
-
-    const botAppVersions = new Map();
-    for (const m of allMembers) {
-      if (m.role === 'bot' && m.versions?.app) botAppVersions.set(m.name, m.versions.app);
-    }
-    const uniqueAppVersions = new Set(botAppVersions.values());
-
-    const wb = data.whiteboard?.content || "(empty)";
-    const errors = (status.errors || []).map(e => `  - ${e.message} (${e.timestamp})`).join("\n");
-
+    // The call itself: the same text the hosted gateway's get_room_info gives
+    // (mcp-server/participants.js). Everything after it is about THIS machine.
     const sections = [];
     if (noteMismatch) sections.push(noteMismatch, '');
-    sections.push(...[
-      `Room: ${roomId}`,
-      // The call id is what names this call's artifact folder (calls/<call-id>/),
-      // so the bot's CLAUDE.md can tell it where to save transcripts, summaries
-      // and recordings. It was in the payload but never printed, which made every
-      // "get_room_info for the call id" instruction quietly unfollowable.
-      // Absent between calls — the id is minted on join and cleared on leave.
-      data.callId ? `Call id: ${data.callId} (artifacts for this call belong in calls/${data.callId}/)` : null,
-      `Call status: ${status.callStatus || 'unknown'}`,
-      `Mode: ${status.mode || 'active'} (active=responds freely, passive=only when named, silent=listens but never speaks)`,
-      status.localServerUrl ? `Local server: ${status.localServerUrl} (MCP base URL for this app instance)` : null,
-      status.localProfile ? `Profile: ${status.localProfile}` : null,
-      // Everyone sharing, not just the bot. This used to read "Screen sharing:
-      // no" while somebody was mid-presentation, which is not a gap but a wrong
-      // answer. The people-pane list can hold several at once; the toolbar
-      // (presenterName) names one, latest-wins, and says nothing at all while
-      // the bot itself is presenting.
-      formatScreenShares(status, data),
-    ].filter(Boolean));
+    sections.push(callSummary({ roomId, data, selfName: status.botName || BOT_NAME, peerSharing }));
+
+    const local = [];
+    if (status.localServerUrl) local.push(`Local server: ${status.localServerUrl} (MCP base URL for this app instance)`);
+    if (status.localProfile) local.push(`Profile: ${status.localProfile}`);
+    // The call id names this call's artifact folder, so the bot's CLAUDE.md can
+    // tell it where to save transcripts, summaries and recordings.
+    if (data.callId) local.push(`Call artifacts: calls/${data.callId}/ (where this call's transcripts, summaries and recordings belong)`);
+    if (status.sessionLogPath) {
+      local.push(`Session log: ${status.sessionLogPath} (call get_session_log to read recent lines for post-mortem debugging)`);
+    }
 
     // Calendar auto-join (#299): only present when this join was matched from
-    // a Google Calendar event — gives the agent the meeting's actual title/
-    // description/start time up front, instead of walking into the call cold
-    // and having to ask what it's for.
+    // a Google Calendar event. Gives the agent the meeting's actual title,
+    // description and start time up front, instead of walking in cold.
     const cal = status.calendarEventContext;
     if (cal && (cal.summary || cal.description)) {
       const calLines = [`Calendar context: this call was auto-joined from a calendar invite.`];
@@ -3379,31 +3321,7 @@ server.tool(
       if (cal.start) calLines.push(`  Start: ${cal.start}`);
       if (cal.end) calLines.push(`  End: ${cal.end}`);
       if (cal.description) calLines.push(`  Description: ${cal.description}`);
-      sections.push(calLines.join('\n'));
-    }
-
-    if (status.whiteboardUrl) {
-      sections.push(`Whiteboard URL (just the board, no room UI): ${status.whiteboardUrl} (share this in chat so participants can view the whiteboard)`);
-    } else if (status.localBoardUrl) {
-      // #976: not signed in to the website, so the app draws the board itself.
-      sections.push('Whiteboard: drawn by the app on this machine (this bot is not signed in to the website), so there is no link to share. '
-        + 'People see it only through your screen share: update_whiteboard, then start_share if nothing is being presented.');
-    }
-    if (status.roomUrl) {
-      sections.push(`Full room URL (whole room UI): ${status.roomUrl}`);
-    }
-    const shareUrl = status.screenShareUrl || status.whiteboardLoadedUrl; // #177 rename; tolerate old field
-    if (shareUrl) {
-      sections.push(`Currently sharing: ${shareUrl} (what's rendering in the screen share now, post-load_url / scroll_share)`);
-    }
-    if (peerSharing.length > 0) {
-      // WHO is presenting is already visible via Meet's own UI (presenterName,
-      // above) — this is WHAT: content another bot announced it's sharing,
-      // which Meet's UI has no way to tell you.
-      sections.push(
-        `Peer bots sharing:\n` +
-        peerSharing.map((m) => `  - ${m.name}: ${m.screenShareUrl || '(url not announced)'}`).join('\n')
-      );
+      local.push(calLines.join('\n'));
     }
 
     // #244: surface the current avatar background so the bot can recall it
@@ -3414,53 +3332,42 @@ server.tool(
       if (ab.caption) bits.push(`"${ab.caption}"`);
       if (ab.imageRef) bits.push(`image: ${ab.imageRef}`);
       bits.push(`${ab.length} chars of SVG`);
-      sections.push(
+      local.push(
         `Avatar background: custom (${bits.join(', ')})` +
-        (ab.caption ? '' : ' — set avatarBackgroundCaption to label it for later recall')
+        (ab.caption ? '' : '; set avatarBackgroundCaption to label it for later recall')
       );
     }
 
-    if (status.someoneElsePresenting) {
-      sections.push(`Someone else presenting: ${status.presenterName || 'yes'}`);
-    }
-
-    if (status.chatUnread) {
-      sections.push('Chat: unread message(s) — use read_chat to see them');
-    }
-
-    if (status.sessionLogPath) {
-      sections.push(`Session log: ${status.sessionLogPath} (call get_session_log to read recent lines for post-mortem debugging)`);
-    }
-
-    sections.push('');
-    sections.push(`## Participants (in call): ${roster.length}`);
-    sections.push(formatRosterLines(roster));
-
-    if (members) {
-      sections.push('');
-      sections.push('## Bot Members');
-      sections.push(members || '  (none)');
-      if (uniqueAppVersions.size > 1) {
-        sections.push('');
-        sections.push(`Version mismatch: ${[...botAppVersions.entries()].map(([name, version]) => `${name} app ${version}`).join(', ')}`);
+    // Registered bot members (full list, includes bots not currently visible
+    // in the Meet participant tiles, e.g. still joining), with versions.
+    const allMembers = data.members || [];
+    const formatVersions = (versions = {}) => {
+      const parts = [];
+      if (versions.app) parts.push(`app ${versions.app}`);
+      if (versions.mcp) parts.push(`mcp ${versions.mcp}`);
+      if (versions.node) parts.push(`node ${versions.node}`);
+      return parts.length ? `: ${parts.join(', ')}` : '';
+    };
+    if (allMembers.length) {
+      local.push('', '## Bot Members');
+      local.push(allMembers.map((m) => `  - ${m.name} (${m.role})${formatVersions(m.versions)}`).join('\n'));
+      const botAppVersions = new Map();
+      for (const m of allMembers) {
+        if (m.role === 'bot' && m.versions?.app) botAppVersions.set(m.name, m.versions.app);
+      }
+      if (new Set(botAppVersions.values()).size > 1) {
+        local.push('', `Version mismatch: ${[...botAppVersions.entries()].map(([name, version]) => `${name} app ${version}`).join(', ')}`);
       }
     }
 
-    sections.push('');
-    sections.push('## Whiteboard');
-    sections.push(wb.slice(0, 500));
-
     if (detectedUrls.length > 0 && status.callStatus === 'idle') {
-      sections.push('');
-      sections.push('## Detected Meet URLs');
-      sections.push(detectedUrls.map(u => `  - ${u}`).join('\n'));
+      local.push('', '## Detected Meet URLs', detectedUrls.map((u) => `  - ${u}`).join('\n'));
     }
 
-    if (errors) {
-      sections.push('');
-      sections.push('## Recent Errors');
-      sections.push(errors);
-    }
+    const errors = (status.errors || []).map((e) => `  - ${e.message} (${e.timestamp})`).join('\n');
+    if (errors) local.push('', '## Recent Errors', errors);
+
+    if (local.length) sections.push('', '## On this machine', ...local);
 
     return { content: [{ type: "text", text: sections.join('\n') }] };
   }

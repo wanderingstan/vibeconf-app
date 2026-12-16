@@ -281,8 +281,12 @@ test('the call id actually reaches the agent, so calls/<call-id>/ is followable'
   // The payload has to carry it...
   assert.match(server, /roomId: this\.roomId,\n(\s*\/\/[^\n]*\n)*\s*callId: this\.callId,/,
     'the sync payload must include callId next to roomId');
-  // ...and get_room_info has to print it.
-  assert.match(mcp, /Call id: \$\{data\.callId\}/, 'get_room_info must surface the call id');
+  // ...and get_room_info has to print it: the call summary (shared with the
+  // hosted gateway, mcp-server/participants.js) names the id, and the desktop
+  // tool's local section names the folder.
+  const summary = readFileSync(new URL('../mcp-server/participants.js', import.meta.url), 'utf8');
+  assert.match(summary, /Call id: \$\{data\.callId\}/, 'get_room_info must surface the call id');
+  assert.match(mcp, /calls\/\$\{data\.callId\}\//, 'and the folder its artifacts belong in');
 
   // And it must be the per-join id, not the room code: callId is minted as the
   // room code plus the call start time. If that ever collapses to just the code,

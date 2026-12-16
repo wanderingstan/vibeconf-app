@@ -176,6 +176,22 @@ test('the guard only acts on positive evidence of absence', () => {
   rmSync(tmp, { recursive: true, force: true });
 });
 
+test('a cwd with no sessions at all is not resumable when the layout is recognisable', () => {
+  // Claude Code prunes old transcripts; the app's cached id outlived them and the
+  // agent exited with "No conversation found" (Call 1, 2026-12-15).
+  const tmp = mkdtempSync(join(tmpdir(), 'vc-session-'));
+  const other = join(tmp, '.claude', 'projects', '-Users-someone-elsewhere');
+  mkdirSync(other, { recursive: true });
+  writeFileSync(join(other, '22222222-2222-3333-4444-555555555555.jsonl'), '{}\n');
+  assert.equal(sessionExists('11111111-2222-3333-4444-555555555555', '/Users/someone/bots/alice', { home: tmp }), false);
+  // A projects folder with nothing recognisable in it is still "can't tell".
+  const odd = mkdtempSync(join(tmpdir(), 'vc-session-'));
+  mkdirSync(join(odd, '.claude', 'projects', 'something'), { recursive: true });
+  writeFileSync(join(odd, '.claude', 'projects', 'something', 'notes.txt'), 'x');
+  assert.equal(sessionExists('11111111-2222-3333-4444-555555555555', '/Users/someone/bots/alice', { home: odd }), true);
+  rmSync(tmp, { recursive: true, force: true });
+  rmSync(odd, { recursive: true, force: true });
+});
 
 // ── One field, two meanings ──────────────────────────────────────────────────
 // A session has both a name and an id, and people reach for whichever they

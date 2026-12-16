@@ -169,6 +169,32 @@ function namesDiffer(a, b) {
 
 const { formatFitReport, formatBudget } = require('./board-fit.js');
 
+// A write that only winds a call down: leave, end-session or stop-sharing,
+// with nothing but the sync envelope around it. On an idle app there is no
+// call to wind down, so it must not adopt the room the way other writes do.
+// Seen 2026-12-15 on Linux: end_session sent after leave_call, with after-call
+// work off, adopted the room ('navigating', a new call id, no join behind
+// it), and the next real join was answered "already in call" and did nothing.
+// end_session's own description invites exactly that call ("harmless at any
+// other time").
+const END_OF_CALL_ACTIONS = new Set(['leave', 'end-session', 'stop-sharing']);
+const SYNC_ENVELOPE_KEYS = new Set(['sender', 'role', 'ownerName', 'botName', 'versions', 'meta']);
+function isEndOfCallOnly(data) {
+  if (!data || typeof data !== 'object' || !END_OF_CALL_ACTIONS.has(data.meta?.action)) return false;
+  return Object.keys(data).every((k) => SYNC_ENVELOPE_KEYS.has(k));
+}
+// What such a write answers on an idle app: success, in the shape each tool
+// already reads (leave_call: success; end_session: results.endSession), so
+// the agent is told there was nothing to end rather than given an error.
+function endOfCallOnIdleResponse(data, callStatus = 'idle') {
+  const results = {};
+  const action = data.meta.action;
+  if (action === 'leave') results.leave = { ok: true, notInCall: true };
+  if (action === 'end-session') results.endSession = { ok: true, wasActive: false };
+  if (action === 'stop-sharing') results.stopSharing = { ok: true, notInCall: true };
+  return { success: true, notInCall: true, callStatus, results };
+}
+
 // #778: what a read of a room answers when the app is in no call. success is
 // false so every tool that expected room state says so plainly, and notInCall
 // lets get_room_info show the detected-calls answer instead of an error.
@@ -6694,6 +6720,19 @@ class LocalServer {
       res.end(JSON.stringify(notInCallResponse({ roomId, callStatus: this.callStatus })));
       return;
     }
+    // A write that only winds a call down adopts nothing either (see
+    // isEndOfCallOnly). The body is read here to tell, and handed on.
+    let preReadBody = null;
+    if (!this.roomId && req.method === 'POST') {
+      preReadBody = await this._readBody(req);
+      let parsed = null;
+      try { parsed = JSON.parse(preReadBody); } catch { /* _handlePost answers 400 */ }
+      if (parsed?.sender && isEndOfCallOnly(parsed)) {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify(endOfCallOnIdleResponse(parsed, this.callStatus)));
+        return;
+      }
+    }
     if (!this.roomId) {
       this.setRoom(roomId);
     }
@@ -6701,7 +6740,7 @@ class LocalServer {
     if (req.method === 'GET') {
       await this._handleGet(req, res, url, roomId);
     } else if (req.method === 'POST') {
-      await this._handlePost(req, res, roomId, preAdoption);
+      await this._handlePost(req, res, roomId, preAdoption, preReadBody);
     } else {
       res.writeHead(405, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ success: false, error: 'Method not allowed' }));
@@ -6914,8 +6953,8 @@ class LocalServer {
     res.end(JSON.stringify(result));
   }
 
-  async _handlePost(req, res, roomId, preAdoption = null) {
-    const body = await this._readBody(req);
+  async _handlePost(req, res, roomId, preAdoption = null, preReadBody = null) {
+    const body = preReadBody ?? await this._readBody(req);
     let data;
     try {
       data = JSON.parse(body);
@@ -7499,3 +7538,5 @@ globalThis.LocalServer = LocalServer;
 LocalServer._namesMatch = namesMatch;
 LocalServer._isOpenRoute = isOpenRoute;
 LocalServer._notInCallResponse = notInCallResponse;
+LocalServer._isEndOfCallOnly = isEndOfCallOnly;
+LocalServer._endOfCallOnIdleResponse = endOfCallOnIdleResponse;

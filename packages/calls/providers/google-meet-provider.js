@@ -118,21 +118,69 @@ function captionsState() {
 
 function captionsToggleAvailable() { return captionsState() !== 'unknown'; }
 
-// The toggle inside the new pop-up: its first button that opens nothing (the
-// translation and settings buttons both declare aria-haspopup).
-function findCaptionsPopupToggle(toolbar) {
+// The pop-up the toolbar button opens. Meet also opens it on its own right
+// after admission, with no aria-expanded on the toolbar button, so it is found
+// by what it is rather than by how it was opened: a dialog titled like the
+// toolbar button, or one holding a captions toggle.
+const CAPTIONS_TOGGLE_LABEL_RE = /^turn (on|off)( live)? captions$|^(activar|desactivar) subt[ií]tulos$/i;
+function isCaptionsToggleButton(b) {
+  return CAPTIONS_TOGGLE_LABEL_RE.test((b.getAttribute('aria-label') || '').trim());
+}
+function isCaptionsPopup(d, toolbar = findCaptionsToolbarButton()) {
+  if (!d) return false;
+  const title = (d.getAttribute('aria-label') || '').trim();
   const label = toolbar && toolbar.getAttribute('aria-label');
+  if (title && (title === label || title === MEET.captions.toolbarLabelEn)) return true;
+  return [...d.querySelectorAll('button')].some(isCaptionsToggleButton);
+}
+function findCaptionsPopup(toolbar = findCaptionsToolbarButton()) {
   for (const d of document.querySelectorAll('[role="dialog"]')) {
-    if (label && d.getAttribute('aria-label') !== label) continue;
-    const t = d.querySelector('button:not([aria-haspopup])');
-    if (t) return t;
+    // A closed pop-up can stay in the DOM, hidden; only an open one counts.
+    if (d.offsetParent === null) continue;
+    if (typeof d.getBoundingClientRect === 'function') {
+      const r = d.getBoundingClientRect();
+      if (!r.width || !r.height) continue;
+    }
+    if (isCaptionsPopup(d, toolbar)) return d;
   }
   return null;
 }
 
+// The toggle inside the pop-up: the button labelled "Turn on captions" /
+// "Turn off live captions"; failing that, its first button that opens nothing
+// (the translation and settings buttons both declare aria-haspopup).
+function findCaptionsPopupToggle(toolbar) {
+  const d = findCaptionsPopup(toolbar);
+  if (!d) return null;
+  const buttons = [...d.querySelectorAll('button')];
+  return buttons.find(isCaptionsToggleButton)
+    || buttons.find((b) => !b.hasAttribute('aria-haspopup'))
+    || null;
+}
+
+// Close the pop-up the way a person would: the toolbar button that opened it
+// when it says it is expanded, otherwise Escape (Meet's own auto-opened pop-up
+// leaves the button unexpanded, and clicking it then could open a second one).
+function closeCaptionsPopup(toolbar = findCaptionsToolbarButton()) {
+  const d = findCaptionsPopup(toolbar);
+  if (!d) return false;
+  if (toolbar && toolbar.getAttribute('aria-expanded') === 'true') { toolbar.click(); return true; }
+  try {
+    const esc = { key: 'Escape', code: 'Escape', keyCode: 27, which: 27, bubbles: true, cancelable: true };
+    d.dispatchEvent(new KeyboardEvent('keydown', esc));
+    d.dispatchEvent(new KeyboardEvent('keyup', esc));
+  } catch (e) {
+    console.warn('[electron-meet] [CC] could not send Escape to the captions pop-up: ' + e.message);
+    return false;
+  }
+  return true;
+}
+
 let captionsPopupInUse = 0;
 // Turn captions on or off. Does nothing when they already are, so it can never
-// toggle them the wrong way. Resolves to whether it acted.
+// toggle them the wrong way. Resolves to whether it acted. Uses the pop-up if
+// it is already open (Meet opens it by itself after admission), and always
+// closes it afterwards: nobody in the bot's window is reading it.
 function setCaptions(on) {
   const state = captionsState();
   if (state === (on ? 'on' : 'off')) return Promise.resolve(false);
@@ -147,21 +195,28 @@ function setCaptions(on) {
   }
   captionsPopupInUse++;
   return new Promise((resolve) => {
-    const wasOpen = toolbar.getAttribute('aria-expanded') === 'true';
-    if (!wasOpen) toolbar.click();
+    const alreadyOpen = toolbar.getAttribute('aria-expanded') === 'true' || !!findCaptionsPopup(toolbar);
+    if (!alreadyOpen) toolbar.click();
     let tries = 0;
     const step = () => {
       const toggle = findCaptionsPopupToggle(toolbar);
-      if (!toggle && ++tries < 12) { setTimeout(step, 150); return; }
+      if (!toggle && ++tries < 20) { setTimeout(step, 150); return; }
       if (toggle) toggle.click();
       else console.warn('[electron-meet] [CC] captions pop-up opened but its toggle was not found');
-      // Close the pop-up again, the way a person would: the same button.
-      setTimeout(() => {
-        if (!wasOpen && toolbar.getAttribute('aria-expanded') === 'true') toolbar.click();
-        resolve(!!toggle);
-      }, 250);
+      let closeTries = 0;
+      const close = () => {
+        if (!findCaptionsPopup(toolbar)) { resolve(!!toggle); return; }
+        if (closeTries++ >= 3) {
+          console.warn('[electron-meet] [CC] captions pop-up is still open after', closeTries - 1, 'attempt(s) to close it');
+          resolve(!!toggle);
+          return;
+        }
+        closeCaptionsPopup(toolbar);
+        setTimeout(close, 250);
+      };
+      setTimeout(close, 250);
     };
-    setTimeout(step, 150);
+    setTimeout(step, alreadyOpen ? 0 : 150);
   }).finally(() => { captionsPopupInUse--; });
 }
 
@@ -497,6 +552,18 @@ function dismissBlockingModals({ captionsMode = false } = {}) {
   // Guarding on the flag rather than on the dialog's title is deliberate — the
   // title varies ("Settings", "Video settings"), and while the flag is up ANY open
   // dialog belongs to us.
+  // The captions pop-up is ours, not an unknown dialog: setCaptions opens it,
+  // and Meet opens it by itself right after admission. While setCaptions is
+  // using it, leave it be; once captions are on, it has done its job and is
+  // closed. While they are still off, the caption waiter will use it.
+  const captionsPopup = findCaptionsPopup();
+  if (captionsPopup && captionsPopup === document.querySelector(MEET.modals.anyDialog)) {
+    if (!captionsPopupInUse && captionsState() === 'on' && closeCaptionsPopup()) {
+      console.log('[electron-meet] [CC] Closed the Captions and translation pop-up (captions are on)');
+      return true;
+    }
+    return false;
+  }
   const dlg = document.querySelector(MEET.modals.anyDialog);
   if (dlg && isVisible(dlg) && !_settingsDialogInProgress && Date.now() - _lastModalDumpAt > 15000) {
     const txt = (dlg.textContent || '').toLowerCase();

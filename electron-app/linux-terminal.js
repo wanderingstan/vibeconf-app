@@ -170,7 +170,7 @@ function buildDirectCommand({ emulator, argv }) {
 //
 // -c sets the working directory, replacing the macOS path's `cd "<dir>" &&`
 // prefix — one argv element, nothing to split.
-function buildTmuxNewSessionArgs({ session, workdir, argv }) {
+function buildTmuxNewSessionArgs({ session, workdir, argv, loginShell = null }) {
   if (!session) throw new Error('buildTmuxNewSessionArgs: session is required');
   if (!Array.isArray(argv) || argv.length === 0) {
     throw new Error('buildTmuxNewSessionArgs: argv must be a non-empty array');
@@ -178,7 +178,70 @@ function buildTmuxNewSessionArgs({ session, workdir, argv }) {
   const args = ['new-session', '-d', '-s', session];
   if (workdir) args.push('-c', workdir);
   // Spread, never join. See the header note on multi-arg exec.
-  return args.concat(argv);
+  return args.concat(loginShell ? buildLoginShellArgv({ argv, shell: loginShell }) : argv);
+}
+
+// #772: run the agent under a LOGIN shell, so it sees what the user's profile
+// sets. The tmux shape exec'd claude directly, inheriting the tmux server's
+// environment (here a systemd user service), so ~/.profile never ran and a box
+// that keeps ANTHROPIC_API_KEY there got "Not logged in" after a perfect
+// calendar join. The xterm shape worked because it went through `bash -`.
+//
+// Still no quoting: the script is a CONSTANT, and the argv rides along as the
+// shell's own positional parameters ($0, $1, ...), which `exec "$0" "$@"`
+// hands to exec untouched. A bot name with quotes or a dollar sign is still
+// just another element. `exec` replaces the shell, so the pane's process IS the
+// agent: when it exits the pane ends, which is what tmuxReuseDecision reads.
+const LOGIN_SHELLS = new Set(['bash', 'zsh', 'sh', 'dash', 'ksh']);
+function loginShellFor(shellEnv) {
+  const base = String(shellEnv || '').split('/').pop();
+  // A shell that doesn't take `-lc 'exec "$0" "$@"'` the POSIX way (fish,
+  // nushell) falls back to bash, which every box we target has.
+  return LOGIN_SHELLS.has(base) ? shellEnv : 'bash';
+}
+function buildLoginShellArgv({ argv, shell = 'bash' }) {
+  if (!Array.isArray(argv) || argv.length === 0) {
+    throw new Error('buildLoginShellArgv: argv must be a non-empty array');
+  }
+  return [shell, '-lc', 'exec "$0" "$@"', ...argv];
+}
+
+// #696, #766: may a running agent session be reused for this join?
+//
+// The guard used to trust the session NAME: if one was remembered, reuse it.
+// Two ways that put a mute bot in a call:
+//   #696 the agent exited and the session (or our handle to it) outlived it;
+//   #766 the agent was alive and well, but launched for ANOTHER call, in
+//        another meeting's workdir (per-invitee sessions, #570), still pinned
+//        to a room that ended forty minutes ago.
+// The predicate is "the right agent, alive".
+//
+// current:    { room, workdir } the session was launched for, or null
+// paneStatus: `tmux list-panes -F '#{pane_dead}'` output; null when the session
+//             is gone; 'alive' for the no-tmux shape (its exit handler clears
+//             the handle, so a live handle is a live process).
+// → { action: 'reuse' | 'replace' | 'fresh', why }
+function tmuxReuseDecision({ current = null, paneStatus = null, room = null, workdir = null } = {}) {
+  if (!current) return { action: 'fresh', why: 'no agent session' };
+  if (paneStatus === null || paneStatus === undefined) return { action: 'fresh', why: 'the agent session has ended' };
+  if (paneStatus !== 'alive') {
+    const panes = String(paneStatus).trim().split('\n').filter(Boolean);
+    if (panes.length === 0 || panes.some((l) => l.trim().split(/\s+/)[0] === '1')) {
+      return { action: 'replace', why: 'the agent in that session has exited' };
+    }
+  }
+  if ((current.room || null) !== (room || null)) {
+    return { action: 'replace', why: `that agent was launched for another call (${current.room || 'none'})` };
+  }
+  if ((current.workdir || null) !== (workdir || null)) {
+    return { action: 'replace', why: "that agent runs in another meeting's folder" };
+  }
+  return { action: 'reuse', why: 'same call, agent alive' };
+}
+
+function buildPaneStatusArgs({ session }) {
+  if (!session) throw new Error('buildPaneStatusArgs: session is required');
+  return ['list-panes', '-t', session, '-F', '#{pane_dead}'];
 }
 
 // The tmux viewport: an emulator whose only job is to run `tmux attach`.
@@ -257,6 +320,10 @@ function chooseAgentTerminalPlan({ emulator, hasTmux, allowTmux = false }) {
 
 module.exports = {
   TERMINAL_EMULATORS,
+  buildLoginShellArgv,
+  loginShellFor,
+  tmuxReuseDecision,
+  buildPaneStatusArgs,
   sanitizeSessionName,
   tmuxSessionName,
   buildDirectCommand,

@@ -19,6 +19,10 @@ const { URL } = require('url');
 // Shared so the rule has one definition. It previously existed as an inline
 // array in _onAgentActivity and as nothing at all at the transcript-delivery
 // site, which is how the two drifted apart.
+// After a lost caption anchor, re-ingested rows are checked against what each
+// speaker's delivered lines said in this window (see _alreadyDeliveredPrefix).
+const DELIVERED_DEDUPE_WINDOW_MS = 2 * 60 * 1000;
+const MIN_DEDUPE_WORDS = 4;
 const RESTING_STATES = ['idle', 'listening', 'ticking', 'thinking', 'working'];
 // Rooms that only exist while someone calls the bot (#843, #882): never
 // adopted from a request, see handleRequest.
@@ -423,6 +427,11 @@ class LocalServer {
     // re-inserted replay (fresh turnId, fresh firstSeen, therefore invisible to
     // every other field) still collides with its earlier self here.
     this._deliveredFps = new Map(); // fp -> { at, text }
+    // speaker -> [{ at, words }]: what each speaker's delivered lines said,
+    // word by word, for the last couple of minutes. Read only when a caption
+    // anchor is lost, to keep re-ingested rows from repeating what the agent
+    // already heard (see _alreadyDeliveredPrefix).
+    this._recentDelivered = new Map();
     this.maxDeliveredFps = 4000;
     this._replayDeliveryFired = false;
     this.replayDeliveryCount = 0;
@@ -787,6 +796,7 @@ class LocalServer {
     this._replayAlarmFired = false;
     this.replayAlarmCount = 0;
     this._deliveredFps = new Map();
+    this._recentDelivered = new Map();
     this._replayDeliveryFired = false;
     this.replayDeliveryCount = 0;
     this.whiteboard = { content: '', version: 0, lastModified: null, lastEditor: null };
@@ -848,6 +858,7 @@ class LocalServer {
     this._replayAlarmFired = false;
     this.replayAlarmCount = 0;
     this._deliveredFps = new Map();
+    this._recentDelivered = new Map();
     this._replayDeliveryFired = false;
     this.replayDeliveryCount = 0;
     this.members = [];
@@ -3096,6 +3107,7 @@ class LocalServer {
         mark = ` ⚠️  REPEAT (first delivered ${Math.floor(agoS / 60)}m${agoS % 60}s ago)`;
       }
       if (!prior) this._deliveredFps.set(fp, { at: now });
+      this._rememberDelivered(e.participantName, text, now);
       console.log(ts(), `📨 [delivered] ${e.participantName}: ${JSON.stringify(text)}${mark}`);
     }
     // FIFO bound — Maps iterate in insertion order.
@@ -3124,6 +3136,87 @@ class LocalServer {
     }
   }
 
+  // Words of a caption line, normalized the way _turnFp normalizes a whole
+  // line (case and punctuation ignored), paired with the raw token each came
+  // from so a match can be cut back out of the original text.
+  _captionWords(text) {
+    const out = [];
+    for (const raw of String(text || '').split(/\s+/)) {
+      const norm = raw.toLowerCase().replace(/[^a-z0-9']+/g, '');
+      if (norm) out.push({ raw, norm });
+    }
+    return out;
+  }
+
+  _rememberDelivered(speaker, text, now) {
+    if (!speaker || !this._recentDelivered) return;
+    const words = this._captionWords(text).map((w) => w.norm);
+    if (!words.length) return;
+    const list = this._recentDelivered.get(speaker) || [];
+    list.push({ at: now, words });
+    const cutoff = now - DELIVERED_DEDUPE_WINDOW_MS;
+    while (list.length && (list[0].at < cutoff || list.length > 50)) list.shift();
+    this._recentDelivered.set(speaker, list);
+  }
+
+  // How many leading words of `text` the agent was already handed for this
+  // speaker in the last DELIVERED_DEDUPE_WINDOW_MS. Used only on a lost
+  // caption anchor, where the visible rows are re-ingested as new speech:
+  // Meet often re-renders the same utterance with its start cut off, so the
+  // row no longer fingerprints to the delivered line, yet every word in it
+  // was already delivered (2026-12-16, bot2 on vibeconf-stan: "Google meet
+  // might not allow that, but we're working towards it." went out twice, a
+  // minute apart).
+  //
+  // A match counts when the row's opening words appear, in order, inside one
+  // delivered line, and the match either covers the whole row, ends on a
+  // sentence boundary in the row, or reaches the end of the delivered line
+  // (the row repeats its tail, then goes on with new words). Matches under
+  // MIN_DEDUPE_WORDS are ignored: "Yeah" recurs for real.
+  _alreadyDeliveredPrefix(speaker, text, now) {
+    const list = this._recentDelivered && this._recentDelivered.get(speaker);
+    if (!list || !list.length) return 0;
+    const words = this._captionWords(text);
+    if (words.length < MIN_DEDUPE_WORDS) return 0;
+    const row = words.map((w) => w.norm);
+    // Positions after which the row has a sentence break.
+    const sentenceEnd = new Set();
+    words.forEach((w, i) => { if (/[.!?]["')\]]*$/.test(w.raw)) sentenceEnd.add(i + 1); });
+    let best = 0;
+    for (const { at, words: d } of list) {
+      if (now - at > DELIVERED_DEDUPE_WINDOW_MS) continue;
+      for (let start = 0; start < d.length; start++) {
+        let k = 0;
+        while (k < row.length && start + k < d.length && row[k] === d[start + k]) k++;
+        if (k < MIN_DEDUPE_WORDS || k <= best) continue;
+        const reachesTail = start + k === d.length;
+        // Settle for the last sentence boundary inside the match when the
+        // match itself stops mid-sentence and is not the delivered tail.
+        let usable = k;
+        if (!(usable === row.length || reachesTail || sentenceEnd.has(usable))) {
+          usable = 0;
+          for (let j = k; j >= MIN_DEDUPE_WORDS; j--) if (sentenceEnd.has(j)) { usable = j; break; }
+        }
+        if (usable > best) best = usable;
+      }
+    }
+    return best;
+  }
+
+  // The text of a turn as the agent should get it: without the leading words
+  // that _alreadyDeliveredPrefix found were delivered before (turn.dupWords).
+  _turnDeliverText(turn) {
+    if (!turn.dupWords) return turn.text;
+    const tokens = String(turn.text).trim().split(/\s+/);
+    let seen = 0;
+    let i = 0;
+    while (i < tokens.length && seen < turn.dupWords) {
+      if (tokens[i].toLowerCase().replace(/[^a-z0-9']+/g, '')) seen++;
+      i++;
+    }
+    return tokens.slice(i).join(' ');
+  }
+
   // Fire onNameMentioned at most once per caption turn, the first time its
   // text contains the bot's own name — a purely cosmetic "I heard that" avatar
   // signal, separate from the passive/silent name-gate in _checkWaiters (#343)
@@ -3147,9 +3240,10 @@ class LocalServer {
   // turn that's provably already closed on arrival (a later occurrence of
   // the same speaker exists in this same batch); false for the newest one.
   // Returns the internal Map key (NOT turn.id, which is the display string).
-  _createTurn(speaker, text, now, settled) {
+  _createTurn(speaker, text, now, settled, dupWords = 0) {
     const id = this._nextTurnId++;
     const turn = { id: `${this.roomId}-turn-${id}`, speaker, text, firstSeen: now, lastUpdated: now, settled, source: 'caption' };
+    if (dupWords) turn.dupWords = dupWords;
     this.turns.set(id, turn);
     this._logRawCaption(id, speaker, text, !settled);
     if (!settled) this._maybeSignalNameMention(turn, text);
@@ -3211,6 +3305,7 @@ class LocalServer {
     for (const [speaker, texts] of bySpeaker) {
       let knownCount = this._speakerTurnCount.get(speaker) || 0;
       const n = texts.length;
+      let anchorLost = false;
 
       // #389: a count going backwards is NOT the anomaly the original guard
       // assumed. Meet prunes old caption rows on a long call, and a rejoin
@@ -3328,6 +3423,7 @@ class LocalServer {
             this._logHeard(open.speaker, open.text);
           }
           this._openTurnBySpeaker.delete(speaker);
+          anchorLost = true;
           if (!coveredToStart) {
             console.warn(ts(), '⚠️  [caption] lost anchor for', speaker,
               '(' + knownCount + ' -> ' + n + ') —',
@@ -3384,7 +3480,15 @@ class LocalServer {
       // batch), so only the newest opens as live/mutable.
       for (let i = knownCount; i < n; i++) {
         const isNewest = i === n - 1;
-        const id = this._createTurn(speaker, texts[i], now, !isNewest);
+        // After a lost anchor every visible row is ingested as new, but Meet
+        // may have re-rendered speech the agent already got. Hold back the
+        // words it was already given, so only genuinely new speech goes out.
+        const dupWords = anchorLost ? this._alreadyDeliveredPrefix(speaker, texts[i], now) : 0;
+        if (dupWords) {
+          console.log(ts(), 'ℹ️  [caption] after the lost anchor,', speaker + "'s row",
+            JSON.stringify(texts[i]), 'repeats', dupWords, 'already-delivered word(s); holding them back');
+        }
+        const id = this._createTurn(speaker, texts[i], now, !isNewest, dupWords);
         changed = true;
         createdThisBatch++;
         if (isNewest) this._openTurnBySpeaker.set(speaker, id);
@@ -3470,6 +3574,10 @@ class LocalServer {
       // did: the agent could read every human turn and none of its own.
       //
       // Labelling it 'bot' is not a workaround. It is what the entry is.
+      // A row re-ingested after a lost anchor can be nothing but words the
+      // agent already has; it carries no entry until it grows.
+      const deliverText = this._turnDeliverText(turn);
+      if (!String(deliverText).trim()) continue;
       const isOwnSpeech = this.realtimeVoiceActive
         && !!turn.speaker
         && turn.speaker === this.getEffectiveBotName();
@@ -3479,7 +3587,7 @@ class LocalServer {
         roomId: this.roomId,
         participantName: turn.speaker,
         role: isOwnSpeech ? 'bot' : 'member',
-        text: turn.text,
+        text: deliverText,
         isFinal: turn.settled,
         timestamp: new Date(turn.firstSeen).toISOString(),
         lastUpdated: new Date(turn.lastUpdated).toISOString(),

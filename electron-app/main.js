@@ -6437,6 +6437,88 @@ function notifyMeetSignInNeeded(email) {
   }).catch(() => { /* dismissed */ });
 }
 
+// --- The bot's Google account, watched while idle (#963) ---
+// Connected but broken: the profile is bound to a Google account and its
+// session is gone or no longer honoured. Kept as store.meetAccountProblem
+// ({ email, reason, since }) so the panel can say "sign in again" between
+// calls instead of reading the bot as a guest, and so the owner hears about it
+// once, when it happens, rather than at the next join. See
+// meet-account-health.js for what counts as evidence.
+function meetAccountProblem() {
+  try { return (store && store.get('meetAccountProblem')) || null; } catch { return null; }
+}
+function setMeetAccountProblem(problem, { notify = true } = {}) {
+  if (!store) return;
+  const before = meetAccountProblem();
+  if (!problem) {
+    if (!before) return;
+    store.delete('meetAccountProblem');
+    console.log(`[electron] Google account is signed in again (was ${before.reason})`);
+  } else {
+    if (before && before.reason === problem.reason && before.email === problem.email) return;
+    store.set('meetAccountProblem', { email: problem.email || null, reason: problem.reason, since: before?.since || Date.now() });
+    console.warn(`[electron] Google account needs attention: ${problem.reason}${problem.email ? ` (${problem.email})` : ''}`);
+    // Once per transition into the broken state, not on every check, and not
+    // when a join already told the user in its own words.
+    if (notify && !before) notifyMeetAccountProblem(problem);
+  }
+  broadcastToRenderers('meet-account-health', meetAccountProblem());
+}
+function notifyMeetAccountProblem(problem) {
+  if (SUPPRESS_NOTIFICATIONS) return;
+  try {
+    const { Notification } = require('electron');
+    if (!Notification.isSupported()) return;
+    const { problemText } = require('./meet-account-health.js');
+    const n = new Notification({
+      title: `${getActiveBotName() || 'The bot'} needs to sign in to Google again`,
+      body: problemText(problem.reason, problem.email),
+    });
+    n.on('click', () => openBotSignInWindow());
+    n.show();
+  } catch (err) {
+    console.warn('[electron] Google account notification failed:', err.message);
+  }
+}
+let meetAccountCheckRunning = false;
+async function checkMeetAccountHealth(source) {
+  if (!store || meetAccountCheckRunning) return null;
+  // In a call the join itself already checked, and a call is no time to
+  // be talking to Google's account service from the bot's session.
+  if (localServer && localServer.callStatus === 'in-call') return null;
+  meetAccountCheckRunning = true;
+  try {
+    const { LIST_ACCOUNTS_URL, parseListAccounts, judgeMeetAccount } = require('./meet-account-health.js');
+    const boundEmail = store.get('meetAccountEmail') || null;
+    const sess = session.fromPartition(SESSION_PARTITION);
+    const cookieSignedIn = boundEmail ? await isSignedInToGoogle(sess) : null;
+    let listed = null;
+    if (cookieSignedIn === true) {
+      try {
+        const r = await sess.fetch(LIST_ACCOUNTS_URL, { method: 'POST', body: '' });
+        if (r.ok) listed = parseListAccounts(await r.text());
+      } catch (err) {
+        console.warn('[electron] Google account list unavailable:', err.message);
+      }
+    }
+    const verdict = judgeMeetAccount({ boundEmail, cookieSignedIn, listed });
+    console.log(`[electron] Google account check (${source}): ${verdict.state}, ${verdict.detail}`);
+    if (verdict.state === 'broken') setMeetAccountProblem({ email: boundEmail, reason: verdict.reason });
+    else if (verdict.state === 'healthy' || verdict.state === 'none') setMeetAccountProblem(null);
+    return verdict;
+  } finally {
+    meetAccountCheckRunning = false;
+  }
+}
+let meetAccountTimer = null;
+function startMeetAccountWatch() {
+  if (meetAccountTimer) return;
+  const { CHECK_INTERVAL_MS, FIRST_CHECK_DELAY_MS } = require('./meet-account-health.js');
+  setTimeout(() => { checkMeetAccountHealth('startup').catch(() => {}); }, FIRST_CHECK_DELAY_MS).unref?.();
+  meetAccountTimer = setInterval(() => { checkMeetAccountHealth('periodic').catch(() => {}); }, CHECK_INTERVAL_MS);
+  if (meetAccountTimer.unref) meetAccountTimer.unref();
+}
+
 // True iff the partition holds a live Slack session cookie — i.e. some Slack
 // workspace is signed in on this profile. Slack's auth token lives in the `d`
 // cookie (value starts `xoxd-`) on domain=.slack.com; its presence is the
@@ -7553,6 +7635,8 @@ function openBotSignInWindow() {
     console.log('[electron] Bot sign-in window reached Meet; Google sign-in is done');
     broadcastAuthChanged();
     clearBroadcastError(GOOGLE_SIGN_IN_ERROR_KEY);
+    // #963: and the account's needs-attention state, once Google agrees.
+    checkMeetAccountHealth('signed in').catch(() => {});
     if (!win.isDestroyed()) win.close();
   });
   win.loadURL(MEET_SIGN_IN_URL);
@@ -10126,6 +10210,8 @@ app.whenReady().then(async () => {
   // logged out, so an app that gets logged in later starts reporting on its
   // next tick without needing to be told.
   startHeartbeat();
+  // #963: notice a signed-out Google account between calls, not at the next join.
+  startMeetAccountWatch();
 
   // A sleeping machine fires no timers, so a laptop closed overnight would
   // look offline for up to 15 minutes after waking. Ping immediately on resume
@@ -13458,6 +13544,8 @@ async function _openMeetInFreshView(meetUrl, { guestFallback = false } = {}) {
   if (!guestFallback && signedIn === false && rememberedAccount) {
     console.error(`[electron] #250: signed OUT of Google, but this profile is bound to ${rememberedAccount} — the session expired. Joining as an unauthenticated guest.`);
     notifyMeetSignInNeeded(rememberedAccount);
+    // #963: the same fact, kept, so the panel still says so after this join.
+    setMeetAccountProblem({ email: rememberedAccount, reason: 'signed-out' }, { notify: false });
   }
   if (!mainWindow || mainWindow.isDestroyed()) return;
 
@@ -14960,6 +15048,9 @@ function setupIPC() {
   // identity. Single partition now (#282): "guest vs signed-in" is decided by
   // whether the partition holds Google cookies, not by which partition is active.
 
+  // #963: the account's needs-attention state, for the panel's Google row.
+  ipcMain.handle('meet-account-health', () => meetAccountProblem());
+
   ipcMain.handle('get-meet-mode', async () => {
     // Tri-state collapses to a boolean here on purpose: this only REPORTS, so an
     // unknown read showing "guest" is a cosmetic under-claim, not a destructive
@@ -15244,6 +15335,8 @@ function setupIPC() {
       // Meet's own origin-scoped caches too (the guest "Your name" etc.).
       await sess.clearStorageData({ origin: 'https://meet.google.com', storages: ['localstorage', 'indexdb', 'cachestorage'] });
       if (store && !meetAccountEmailPinned) store.delete('meetAccountEmail');
+      // #963: signed out on purpose is "not connected", not "needs attention".
+      setMeetAccountProblem(null);
       console.log('[electron] Signed bot out — removed', removed, 'google.com cookies (Slack login preserved)');
     } catch (err) {
       console.warn('[electron] meet-sign-out-bot clear failed:', err.message);
@@ -16134,6 +16227,9 @@ function setupIPC() {
     console.error(`[meet-landing] join blocked: landed on ${landing} at ${url}`);
 
     if (landing === 'sign-in') {
+      // #963: Google stopped honouring the bot's account. Kept as the account's
+      // state; the errors below are what tell the user this time.
+      setMeetAccountProblem({ email: store.get('meetAccountEmail') || null, reason: 'identity-check' }, { notify: false });
       // Deliberately NOT torn down. A human can type the password and Google's
       // own `continue=` redirect carries this very view into the meeting, which
       // is exactly how the 2026-08-12 call was rescued. That recovery works

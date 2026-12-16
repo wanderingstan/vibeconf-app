@@ -94,7 +94,10 @@ test('every push to the panel still reaches it, and is copied to relay subscribe
 
 test('relay traffic does not count as the agent being alive', () => {
   const src = readFileSync(new URL('../electron-app/local-server.js', import.meta.url), 'utf8');
-  assert.match(src, /if \(!String\(req\.url \|\| ''\)\.startsWith\('\/api\/panel\/'\)\) \{\s*\n\s*this\.lastAgentActivityAt = Date\.now\(\);/);
+  // #987 moved the rule into agent-liveness.js, which excludes more routes.
+  assert.match(src, /if \(requestIsAgentActivity\(req\.url\)\) \{\s*\n\s*this\.lastAgentActivityAt = Date\.now\(\);/);
+  const { requestIsAgentActivity } = createRequire(import.meta.url)('../electron-app/agent-liveness.js');
+  assert.equal(requestIsAgentActivity('/api/panel/events'), false);
 });
 
 test('the relay routes sit behind the bot\'s auth check', () => {

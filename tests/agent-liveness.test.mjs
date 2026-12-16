@@ -15,7 +15,7 @@ import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
 
 const require = createRequire(import.meta.url);
-const { classifyAgent, agentIsAbsent, AGENT_AWAY_MS } = require('../electron-app/agent-liveness.js');
+const { classifyAgent, agentIsAbsent, AGENT_AWAY_MS, requestIsAgentActivity } = require('../electron-app/agent-liveness.js');
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const server = readFileSync(join(root, 'electron-app/local-server.js'), 'utf8');
 const main = readFileSync(join(root, 'electron-app/main.js'), 'utf8');
@@ -223,4 +223,23 @@ test('a departing agent does not play the arrival animation', () => {
   const guard = rise.slice(0, rise.indexOf('const peeking'));
   assert.match(guard, /emoji === '\\u\{1FAE5\}' && !this\.agentAbsent/,
     'the rise must be skipped when the face means the agent is gone');
+});
+
+// #987: a dead agent stayed "alive" because the supervisor's 60 s probe, the
+// global hooks and the board page all count as activity, so the agent-gone
+// leave never fired.
+test('only the agent\'s own calls count as agent activity (#987)', () => {
+  for (const url of ['/api/sync/no-room', '/api/sync/abc123', '/api/panel/state',
+    '/api/agent-stop', '/api/agent-notification', '/api/agent-session?x=1',
+    '/board/tok/state', '/board/tok/']) {
+    assert.equal(requestIsAgentActivity(url), false, url);
+  }
+  for (const url of ['/api/wait-for-speech', '/api/speak', '/api/chat', '/api/call/join',
+    '/api/transcripts?since=1', '/api/working-memory']) {
+    assert.equal(requestIsAgentActivity(url), true, url);
+  }
+});
+
+test('the request stamp goes through requestIsAgentActivity (#987)', () => {
+  assert.match(server, /if \(requestIsAgentActivity\(req\.url\)\) \{\s*this\.lastAgentActivityAt = Date\.now\(\);\s*this\.agentSocketLost = false;/);
 });

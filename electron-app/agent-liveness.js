@@ -123,8 +123,29 @@ function noAgentLeaveDue({
   return null;
 }
 
+// #987: does a request to this bot's server show that its agent is alive?
+//
+// Only the agent's own MCP calls do. Everything else that talks to the server
+// keeps going after the agent dies, and counting it kept a dead agent "alive"
+// forever, so the agent-gone leave above never fired:
+//   /api/panel/*           the supervisor window driving this bot's panel
+//   /api/sync/*            the supervisor's 60 s probe, and room sync
+//   /api/agent-stop, /api/agent-notification, /api/agent-session
+//                          Claude Code hooks, which are global: any session
+//                          on the machine fires them, live agent or not (#749)
+//   /board/*               the local whiteboard page, polling every 700 ms
+const NOT_AGENT_PREFIXES = [
+  '/api/panel/', '/api/sync/', '/api/agent-stop', '/api/agent-notification',
+  '/api/agent-session', '/board/',
+];
+function requestIsAgentActivity(url) {
+  const p = String(url || '').split('?')[0];
+  return !NOT_AGENT_PREFIXES.some((pre) => p === pre.replace(/\/$/, '') || p.startsWith(pre));
+}
+
 module.exports = {
   noAgentLeaveDue,
+  requestIsAgentActivity,
   AGENT_AWAY_MS,
   AGENT_SETTLING_MS,
   classifyAgent,

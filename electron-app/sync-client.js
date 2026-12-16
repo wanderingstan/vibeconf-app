@@ -36,6 +36,15 @@ class SyncClient {
     this.lastWhiteboardVersion = null;
     this.spokenEntryIds = new Set(); // track entries we've already spoken
     this.getAuthCookie = config.getAuthCookie || null; // async () => "cookie_value" or null
+    // #976: told whether the website will host this room. false means it
+    // refused (not signed in), and the app draws the board itself.
+    // callback(roomId, hosted)
+    this.onRoomHosted = config.onRoomHosted || null;
+  }
+
+  _reportHosted(hosted) {
+    if (!this.onRoomHosted) return;
+    try { this.onRoomHosted(this.roomId, hosted); } catch (err) { console.warn('[sync] onRoomHosted failed:', err.message); }
   }
 
   updateConfig(config) {
@@ -79,6 +88,7 @@ class SyncClient {
 
       if (resp.ok) {
         console.log('[sync] Room created:', this.roomId);
+        this._reportHosted(true);
         return true;
       }
 
@@ -87,12 +97,15 @@ class SyncClient {
       // Room already exists — that's fine
       if (resp.status === 409 || data.error?.includes('already exists')) {
         console.log('[sync] Room already exists:', this.roomId);
+        this._reportHosted(true);
         return true;
       }
 
       // Auth required
       if (resp.status === 401) {
-        console.warn('[sync] Not authenticated. User needs to log in to', this.baseUrl);
+        console.warn('[sync] Not authenticated. User needs to log in to', this.baseUrl,
+          '(the app draws this room\'s whiteboard itself)');
+        this._reportHosted(false);
         return false;
       }
 

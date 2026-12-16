@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<!-- The whiteboard, drawn by the app itself (#976): for a bot that is not
+     signed in to the website, whose rooms the website will not host. Loaded
+     by the share window from the local server, under a path only this app
+     knows. Scripts: ours, the vendored renderers, and mermaid from jsDelivr
+     (pinned by hash in board.js). Images and embeds come from anywhere, as
+     on the website's board. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline'; img-src * data: blob:; media-src * data: blob:; frame-src *; font-src * data:; connect-src 'self'">
+<title>Whiteboard</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #202124; color: #e8eaed; }
+  body { font: 18px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; }
+  #board { height: 100%; overflow-y: auto; box-sizing: border-box; }
+  .whiteboard-content { padding: 28px 36px 48px; min-height: 100%; box-sizing: border-box; }
+  .whiteboard-content h1, .whiteboard-content h2, .whiteboard-content h3 { line-height: 1.2; margin: 0.8em 0 0.4em; }
+  .whiteboard-content h1:first-child, .whiteboard-content h2:first-child { margin-top: 0; }
+  .whiteboard-content a { color: #8ab4f8; }
+  .whiteboard-content code { background: rgba(255,255,255,0.08); padding: 0.1em 0.35em; border-radius: 4px; font-size: 0.9em; }
+  .whiteboard-content pre { background: rgba(255,255,255,0.06); padding: 12px 14px; border-radius: 8px; overflow-x: auto; }
+  .whiteboard-content pre code { background: none; padding: 0; }
+  .whiteboard-content img, .whiteboard-content video, .whiteboard-content iframe { max-width: 100%; }
+  .whiteboard-content table { border-collapse: collapse; }
+  .whiteboard-content th, .whiteboard-content td { border: 1px solid rgba(255,255,255,0.2); padding: 4px 10px; }
+  .whiteboard-content blockquote { border-left: 3px solid rgba(255,255,255,0.3); margin-left: 0; padding-left: 14px; color: #bdc1c6; }
+  .mermaid-block { text-align: center; margin: 12px 0; }
+  .mermaid-block svg { max-width: 100%; height: auto; }
+  .empty { color: #9aa0a6; font-style: italic; }
+</style>
+</head>
+<body>
+<div id="board"><div class="whiteboard-content" id="content"><p class="empty">The whiteboard is empty.</p></div></div>
+<script src="vendor/marked.umd.js"></script>
+<script src="vendor/purify.min.js"></script>
+<script src="board.js"></script>
+</body>
+</html>

@@ -40,7 +40,8 @@
 // Mermaid diagram resolves and changes the height) and publishes:
 //
 //     window.__vcBoardFit = { version, measuredAt, viewportPx, contentPx,
-//                             overflowPx, screenfuls, fits, lastFullyVisible,
+//                             contentMeasured, overflowPx, screenfuls, fits,
+//                             lastFullyVisible,
 //                             firstCutOff, blocks, constants }
 //
 // `version` is the board version the measurement describes. That stamp is the
@@ -143,10 +144,19 @@ function formatFitReport(m) {
     : '';
 
   if (m.fits) {
+    // Website builds before vibeconferencing's fix measured content as the
+    // scroll box's scrollHeight, which never drops below the box's own height.
+    // So every board that fit came back as contentPx === viewportPx, and this
+    // said "only just" about a board with a third of the screen empty (hosted
+    // test, 2026-12-16: a small diagram plus four list items, 244px actually
+    // free at 800x800). The fixed renderer stamps contentMeasured: true. Without
+    // that stamp a full-height reading tells us nothing about the room left, so
+    // say it fits and stop there rather than invent a number.
+    if (!m.contentMeasured && m.contentPx >= m.viewportPx) return ` Fits.${caveat}`;
     const room = m.viewportPx - m.contentPx;
     return room >= 80
       ? ` Fits, with about ${room}px to spare.${caveat}`
-      : ` Fits, but only just — no room for another line.${caveat}`;
+      : ` Fits, but only just: no room for another line.${caveat}`;
   }
 
   const parts = [

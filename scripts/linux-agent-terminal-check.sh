@@ -94,8 +94,8 @@ holder=$(port_holder)
 if [ -n "$holder" ] && ! holder_is_ours "$holder"; then
   echo "FAIL: port $PORT is already held by an app this lane did not start"
   describe_holder "$holder"
-  echo "  the lane needs $PORT for its own instance (launched with VIBECONF_REQUIRE_TOKEN=0);"
-  echo "  a foreign app enforces the #356 bearer token, so every authenticated call would 401."
+  echo "  the lane needs $PORT for its own instance: a foreign app has its own bearer token (#356),"
+  echo "  so the token file this lane reads would not match and every authenticated call would 401."
   exit 3
 fi
 
@@ -113,7 +113,9 @@ fi
 echo "=== shape under test: $WANT_PLAN ==="
 
 rm -f /tmp/nightly-linux.log
-VIBECONF_REQUIRE_TOKEN=0 nohup "$ELECTRON" "$SRC/electron-app" --no-sandbox \
+# Auth on, as shipped (#212): the calls below send the token the app writes for
+# $PORT. VIBECONF_REQUIRE_TOKEN=0 in the caller's env still turns it off.
+nohup "$ELECTRON" "$SRC/electron-app" --no-sandbox \
   --profile="$PROFILE" --local-port="$PORT" >/tmp/nightly-linux.log 2>&1 &
 
 # POLL for the local server, don't sleep a guessed amount.
@@ -146,18 +148,24 @@ if [ -n "$holder" ] && ! holder_is_ours "$holder"; then
 fi
 ok "app started and serving"
 
+# The token the app wrote for this port, for every call past the open discovery
+# ping. Missing means auth is off (VIBECONF_REQUIRE_TOKEN=0), so send nothing.
+TOKF="$HOME/.vibeconferencing/local-tokens/$PORT.token"
+AUTH=()
+[ -f "$TOKF" ] && AUTH=(-H "Authorization: Bearer $(cat "$TOKF")")
+
 # afterCallWorkSeconds=0 through the app's OWN preferences API. A hand-edited
 # config.json is NOT picked up by the running store (learned the hard way), and
 # at the 300s default a leave deliberately does not tear down, which would read
 # as an orphaned agent.
-curl -s -m 15 -X POST "$BASE/api/preferences" -H 'Content-Type: application/json' \
+curl -s -m 15 -X POST "$BASE/api/preferences" ${AUTH[@]+"${AUTH[@]}"} -H 'Content-Type: application/json' \
   -d '{"key":"afterCallWorkSeconds","value":0}' -o /tmp/pref.json
 grep -q '"success":true' /tmp/pref.json || fail "could not set afterCallWorkSeconds (digest teardown check will be unreliable)"
 
 # spawnAgent:true — the sync join path deliberately does NOT spawn an agent
 # (it assumes an agent is already driving), so /api/call/start is the route that
 # exercises launchClaudeTerminal.
-curl -s -m 60 -X POST "$BASE/api/call/start" -H 'Content-Type: application/json' \
+curl -s -m 60 -X POST "$BASE/api/call/start" ${AUTH[@]+"${AUTH[@]}"} -H 'Content-Type: application/json' \
   -d '{"spawnAgent":true,"openBrowser":false}' -o /tmp/start.json
 ROOM=$(node -e 'try{console.log(JSON.parse(require("fs").readFileSync("/tmp/start.json","utf8")).roomId||"")}catch{console.log("")}')
 [ -n "$ROOM" ] || { fail "call/start returned no room: $(cat /tmp/start.json 2>/dev/null | head -c 200)"; echo "fails=$fails"; exit 5; }
@@ -188,7 +196,7 @@ fi
 
 # Teardown must reap it. An agent that outlives its call keeps holding an MCP
 # connection and keeps acting.
-curl -s -m 20 -X POST "$BASE/api/sync/$ROOM" -H 'Content-Type: application/json' \
+curl -s -m 20 -X POST "$BASE/api/sync/$ROOM" ${AUTH[@]+"${AUTH[@]}"} -H 'Content-Type: application/json' \
   -d '{"sender":"nightly","meta":{"action":"leave"}}' -o /dev/null
 sleep 12
 if pgrep -f "bin/claude .*join-call" >/dev/null; then

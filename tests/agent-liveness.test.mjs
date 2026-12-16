@@ -111,16 +111,17 @@ test('the absent face only applies during a call', () => {
   // normal resting condition rather than a fault worth a face.
   const fn = server.slice(server.indexOf('agentAbsentInCall()'));
   const body = fn.slice(0, fn.indexOf('\n  }'));
-  assert.match(body, /this\.callStatus === 'in-call'/);
+  assert.match(body, /this\.callStatus !== 'in-call'\) return false/);
   assert.match(body, /agentIsAbsent\(this\.agentState\(\)\)/);
 });
 
 test('main polls, because an absence fires no event', () => {
   assert.match(main, /setInterval\(pollAgentLiveness/);
   assert.match(main, /action: 'set-agent-absent'/);
-  // Only on change — not a message every tick.
+  // Only on change, not a message every tick. A change of reason counts
+  // (#955: quiet -> blocked when the permission hook lands).
   const fn = main.slice(main.indexOf('function pollAgentLiveness'));
-  assert.match(fn.slice(0, fn.indexOf('\n}')), /if \(absent === _agentAbsent\) return;/);
+  assert.match(fn.slice(0, fn.indexOf('\n}')), /if \(absent === _agentAbsent && reason === _agentAbsentReason\) return;/);
 });
 
 test('losing the agent raises a real app error, not just a face', () => {
@@ -143,7 +144,8 @@ test('losing the agent raises a real app error, not just a face', () => {
 
 test('the avatar shows 🫥, ranked above deaf', () => {
   assert.match(inject, /case 'set-agent-absent':/);
-  assert.match(inject, /agentAbsentEmoji = this\.agentAbsent \? '\\u\{1FAE5\}' : null/);
+  // 🫥, or 🙅 when it is blocked on a permission prompt (#955).
+  assert.match(inject, /agentAbsentEmoji = this\.agentAbsent\n\s+\? \(this\.agentAbsentReason === 'blocked' \? '\\u\{1F645\}' : '\\u\{1FAE5\}'\)/);
   // "Can't hear you" presumes someone is home to hear. If nothing is driving,
   // that is the more basic truth.
   const chain = inject.slice(inject.indexOf('const emoji =\n        notOnLine'));
@@ -170,9 +172,9 @@ test('the warning claims only as much as we actually know', () => {
   const fn = main.slice(main.indexOf('function pollAgentLiveness'));
   const body = fn.slice(0, fn.indexOf('\n}\n'));
   assert.match(body, /agentAbsenceReason\(\)/);
-  assert.match(body, /reason === 'dropped'/);
+  assert.match(body, /why === 'dropped'/);
   // Only the dropped case is allowed to assert the terminal exited.
-  const dropped = body.slice(body.indexOf("reason === 'dropped'"), body.indexOf("reason === 'never'"));
+  const dropped = body.slice(body.indexOf("why === 'dropped'"), body.indexOf("why === 'never'"));
   assert.match(dropped, /disconnected/);
   // The ambiguous case must name the innocent explanations too.
   // Anchored on the MESSAGE, not the first mention of the phrase: the comments

@@ -161,11 +161,25 @@ function requestIsAgentActivity(url, headers = {}) {
   return !NOT_AGENT_PREFIXES.some((pre) => p === pre.replace(/\/$/, '') || p.startsWith(pre));
 }
 
+// #955: is a Claude Code notification a permission prompt (the agent cannot act
+// until a human approves a tool) or something milder (an idle "waiting for your
+// input" nudge)? → 'permission' | 'notice'.
+//
+// The PermissionRequest hook says so outright (kind). Newer Notification events
+// carry notification_type. Older ones carry only the message, whose wording
+// for a prompt is "Claude needs your permission to use <Tool>".
+function classifyAgentNotification({ kind = null, notificationType = null, message = '' } = {}) {
+  if (kind === 'permission') return 'permission';
+  if (notificationType) return /permission/i.test(String(notificationType)) ? 'permission' : 'notice';
+  return /needs your permission|permission to use/i.test(String(message || '')) ? 'permission' : 'notice';
+}
+
 module.exports = {
   noAgentLeaveDue,
   requestIsAgentActivity,
   AGENT_CLIENT_HEADER,
   AGENT_CLIENT_VALUE,
+  classifyAgentNotification,
   AGENT_AWAY_MS,
   AGENT_SETTLING_MS,
   classifyAgent,

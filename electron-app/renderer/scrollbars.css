@@ -1,0 +1,8 @@
+/* No scroll bars anywhere in the app (Stan, 2026-12-16). Everything still
+   scrolls with the wheel, the trackpad and the keyboard; only the bars go.
+   With a mouse plugged in, macOS shows bars all the time, and the panel
+   inside the app window stacked two of them beside Bot Settings. Linked from
+   every window's page. scrollbar-width covers Chromium 121+ (Electron 33);
+   the ::-webkit-scrollbar rule covers anything older. */
+* { scrollbar-width: none; }
+*::-webkit-scrollbar { display: none; width: 0; height: 0; }

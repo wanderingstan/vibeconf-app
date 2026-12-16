@@ -43,6 +43,8 @@
 // Both spellings: meet-test.mjs takes `--bots A:1,B:2` and join-route-test.mjs
 // takes `--base-url=...`, and getting the wrong one silently falls back to the
 // defaults, which is a confusing way to test the wrong ports.
+import { localAuthHeaders } from './meet-test-lib.mjs';
+
 const args = {};
 for (let i = 0, argv = process.argv.slice(2); i < argv.length; i++) {
   if (!argv[i].startsWith('--')) continue;
@@ -83,7 +85,7 @@ function poll(bot, asName, { targetBase = null } = {}) {
   const q = new URLSearchParams({ wait: String(WAIT_S), silence: '1.4' });
   if (asName !== null) q.set('bot', asName);
   const h = { settled: false, status: null, body: null, error: null, abort: () => ac.abort() };
-  h.done = fetch(`${base}/api/sync/${ROOM}?${q}`, { signal: ac.signal })
+  h.done = fetch(`${base}/api/sync/${ROOM}?${q}`, { signal: ac.signal, headers: localAuthHeaders(new URL(base).port) })
     .then(async (r) => { h.status = r.status; h.body = await r.json().catch(() => null); h.settled = true; })
     .catch((e) => { if (e.name !== 'AbortError') { h.error = e; h.settled = true; } });
   return h;

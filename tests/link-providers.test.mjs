@@ -32,7 +32,7 @@ test('the answering app shows only when it is connected AND switched on to answe
 test('in the one-window app the row moves with the call controls (the hero is hidden there)', () => {
   assert.match(html, /<div class="link-providers" id="linkProviders"/);
   const hosted = panel.slice(panel.indexOf("controls.id = 'hostedControls';"));
-  assert.match(hosted.slice(0, 800), /const reach = document\.getElementById\('linkProviders'\);\n  if \(reach\) controls\.append\(reach\);/);
+  assert.match(hosted.slice(0, 1400), /const reach = document\.getElementById\('linkProviders'\);\n  if \(reach\) controls\.append\(reach\);/);
 });
 
 test('the shared logo file has every logo the row can show, with no raw # in a url()', () => {

@@ -8162,10 +8162,10 @@ function notifyAgentSignedOut(state) {
   const message = agentUnavailableMessage({ cause, botName: resolvedBotName() });
   console.warn('[agent-health] ' + message + (state.line ? ' (' + state.line + ')' : '')
     + ' [via ' + (state.method || '?') + ']');
-  try {
-    broadcastError(message, AGENT_UNAVAILABLE_ERROR_KEY,
-      CLAUDE_SIGN_IN_SUPPORTED ? { id: 'claude-sign-in', label: 'Sign in' } : undefined);
-  } catch { /* no window yet */ }
+  // Log only. The panel's Claude sign-in banner already shows this state, with
+  // its own Sign in button; an error bar on top said the same thing twice. The
+  // error bar is kept for a join the person just pressed and was refused
+  // (refuseJoinIfAgentCantRun), where it answers the button.
 }
 
 // Run the round-trip probe and fold its verdict in. Coalesced: the heartbeat,

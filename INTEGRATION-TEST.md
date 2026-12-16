@@ -174,9 +174,10 @@ as `*.bak-202612161044`):
   until it was repointed.
 - `~/demo-gateway/run.sh`: MCP_DIR, NODE_BIN and exec pointed at `/opt/Vibeconferencing`.
 
-**Before #1006 ships in a release:** `scripts/vibeconf-box-update.sh` rewrites only the
-main unit, so on any box with a `hosted.conf` drop-in or a gateway `run.sh` it would
-leave the app or the gateway on the deleted path.
+`scripts/vibeconf-box-update.sh` used to rewrite only the main unit, which would have
+left the app or gateway on the deleted path. #1019 (merged here) fixes that: it reads
+the folder from `dpkg -L` and repoints drop-ins and the gateway's `run.sh`. Only one
+conflict: the pkill line, which both PRs changed the same way.
 
 The data folder moved on first launch (`~/.config/Vibeconferencing` is now a symlink);
 the Google account check came back healthy. To roll back: restore the three backups and

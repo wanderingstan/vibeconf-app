@@ -269,7 +269,11 @@ function showScreen(screen) {
   settingsScreen.style.display = 'none';
   troubleshootingScreen.style.display = 'none';
   screen.style.display = 'block';
-  if (screen === settingsScreen) {
+  // Not in the app window (#301): there the page itself already scrolls, at
+  // the window's height, so a capped box inside it was a second scroll area
+  // stacked beside the first (two scroll bars, and a wheel that scrolled the
+  // inner one before the page).
+  if (screen === settingsScreen && !HOSTED) {
     // Still bounded by window.screen.availHeight: main.js clamps the WINDOW
     // itself to the screen's work area (applyWindowHeight) but has no way to
     // also shrink THIS box to match, so on a display shorter than

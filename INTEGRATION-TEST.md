@@ -196,3 +196,16 @@ or draws, and go 🫥 only after 90 s with no calls, or at once if the agent is 
 The other findings from that call are their own PRs, not merged here: #1022 (captions:
 repeated line after a lost anchor, and the "Captions and translation" pop-up), #1021
 (participants list), #1020 plus vibeconferencing#606 (whiteboard fit report).
+
+## 2026-12-16 noon: #1020, #1021, #1022 added
+
+Merged (no conflicts) and deployed: integration `ab0df793`, Linux .deb from CI run
+49878315885 on vibeconf-stan, gateway files via `deploy.sh` (participants.mjs included).
+One integration-only commit: skill v77, since two merged PRs each bumped it to v76.
+Unit suite: 3121 tests, 3116 pass, the usual 5 sync-calls-to-drive failures.
+
+Checked on the box with a solo call (a Meet made the way start_call makes one, bound via
+/admin/sessions): `call_status` returned "In the call: Bob Test (you, this bot). Nobody
+else is here yet." Not checked: the roster with a second person in the call, the
+caption fixes (#1022), and the board fit numbers, which stay at the #1020 fallback
+("Fits.") until vibeconferencing#606 is deployed on the website.

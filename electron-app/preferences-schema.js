@@ -139,6 +139,18 @@ const PREFERENCES = {
       + 'is driving the bot, since there would be nobody to do the work. Set 0 to turn the phase '
       + 'off and tear down the moment the bot leaves.',
   },
+  agentHealthCheckHours: {
+    type: 'number',
+    default: 4,
+    min: 0,
+    max: 48,
+    description:
+      'How often, in hours, the app checks that the agent driving this bot can really answer: '
+      + 'a one-word prompt to Claude Code (about $0.0003 each). It also runs a few minutes '
+      + 'before a calendar meeting the bot will auto-join. A signed-out or expired agent is '
+      + 'shown in the app and the bot stops joining calls until it is signed in again, instead '
+      + 'of joining and sitting there mute. Set 0 to turn the scheduled check off.',
+  },
   botAloneLimitMinutes: {
     type: 'number',
     default: 10,

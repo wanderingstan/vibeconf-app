@@ -99,6 +99,8 @@ test('the panel shows the warning and brings sign-in back as "Sign in again"', (
   const panel = read('electron-app/renderer/panel.js');
   assert.match(panel, /btn\.style\.display = account && !account\.problem \? 'none' : '';/);
   assert.match(panel, /btn\.textContent = account\?\.problem \? 'Sign in again' : btn\.dataset\.connectLabel;/);
-  assert.match(panel, /account\.problem \? `⚠ Signed out \(\$\{account\.label\}\)\. Sign in again to answer calls\.`/);
+  // The text moved into callingAppProblemText when Twilio got its own (#963).
+  assert.match(panel, /account\.problem \? callingAppProblemText\(el\.dataset\.callingAppAccount, account\)/);
+  assert.match(panel, /return `⚠ Signed out \(\$\{account\.label\}\)\. Sign in again to answer calls\.`;/);
   assert.match(panel, /chip\.className = 'link-provider answers' \+ \(a\.problem \? ' broken' : ''\);/);
 });

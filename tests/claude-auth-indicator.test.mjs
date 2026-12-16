@@ -73,10 +73,13 @@ test('a connected agent counts as proof, and clears the indicator at once', () =
   // asked for, so the banner clears then rather than up to 15 minutes later.
   const mark = main.slice(main.indexOf('function markClaudeReady'));
   const body = mark.slice(0, mark.indexOf('\n}'));
-  assert.match(body, /claudeAuthState = \{ authed: true, method: 'proven'/);
-  assert.match(body, /broadcastClaudeAuth\(\)/);
-  // And the refresh short-circuits rather than spending a shell to re-learn it.
-  assert.match(main, /if \(claudeReady\) \{[\s\S]{0,200}authed: true, method: 'proven'/);
+  // Through setClaudeAuthState, which broadcasts. Not for the SessionStart
+  // hook, which a signed-out session fires too (#966).
+  assert.match(body, /setClaudeAuthState\(\{ authed: true, method: 'proven' \}\)/);
+  assert.match(body, /source !== 'session-hook'/);
+  // And the refresh short-circuits on RECENT proof rather than spending a shell
+  // to re-learn it. Not on the persisted flag: proof from last week is not proof.
+  assert.match(main, /if \(claudeProvenAt && Date\.now\(\) - claudeProvenAt < CLAUDE_PROVEN_FRESH_MS\) \{[\s\S]{0,200}authed: true, method: 'proven'/);
 });
 
 test('the panel carries the state persistently, not as a one-shot dialog', () => {
@@ -105,7 +108,7 @@ test('the poll keeps rescheduling even when a check throws', () => {
   // In `finally`. Otherwise one failed check ends the chain and the indicator
   // silently stops updating for the rest of the session.
   const sched = main.slice(main.indexOf('const scheduleClaudeAuthPoll'));
-  assert.match(sched.slice(0, 500), /\.finally\(scheduleClaudeAuthPoll\)/);
+  assert.match(sched.slice(0, 800), /\.finally\(scheduleClaudeAuthPoll\)/);
 });
 
 // #871: the banner offers the fix, not just the news.

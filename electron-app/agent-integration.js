@@ -112,7 +112,15 @@ process.stdin.on('end', () => {
   } catch (e) { /* no token file — server may be running with auth off */ }
 
   if (d.hook_event_name === 'Notification') {
-    const body = JSON.stringify({ sessionId: d.session_id, message: d.message });
+    // notification_type (newer CLIs) tells a permission prompt from an idle
+    // nudge (#955); older ones send only the message, and the server copes.
+    const body = JSON.stringify({ sessionId: d.session_id, message: d.message, notificationType: d.notification_type || null });
+    return postJson('/api/agent-notification', body, port, token);
+  }
+  // #955: the agent is about to ask a human to approve a tool. Reported, never
+  // decided: this hook prints nothing, so the prompt shows as it always did.
+  if (d.hook_event_name === 'PermissionRequest') {
+    const body = JSON.stringify({ sessionId: d.session_id, kind: 'permission', tool: d.tool_name || null, message: 'Waiting for permission to use ' + (d.tool_name || 'a tool') });
     return postJson('/api/agent-notification', body, port, token);
   }
   // #780: the agent is ending its turn. In a live call the app may send it back
@@ -350,9 +358,23 @@ function ensureAgentActivityHook({ defaultPort = layoutFromEnv().defaultBot } = 
       changed = true;
     }
 
+    // PermissionRequest (#955): a tool is waiting for a human's approval. The
+    // Notification hook also fires for that, but it cannot always tell a
+    // permission prompt from an idle "waiting for your input" nudge, and the
+    // two need different handling (one is a bot that cannot act).
+    if (!Array.isArray(settings.hooks.PermissionRequest)) settings.hooks.PermissionRequest = [];
+    const permCurrent = settings.hooks.PermissionRequest.find(isOurs);
+    if (!permCurrent || permCurrent.hooks?.[0]?.command !== desiredCmd) {
+      settings.hooks.PermissionRequest = settings.hooks.PermissionRequest.filter((e) => !isOurs(e));
+      settings.hooks.PermissionRequest.push({
+        hooks: [{ type: 'command', command: desiredCmd }],
+      });
+      changed = true;
+    }
+
     if (changed) {
       fs.writeFileSync(settingsPath, JSON.stringify(settings, null, 2) + '\n');
-      console.log(`[electron] Installed agent-activity PostToolUse + Notification + Stop hooks (port from session env, default ${defaultPort})`);
+      console.log(`[electron] Installed agent-activity PostToolUse + Notification + PermissionRequest + Stop hooks (port from session env, default ${defaultPort})`);
     }
   } catch (err) {
     console.warn('[electron] Failed to install agent-activity hook:', err.message);

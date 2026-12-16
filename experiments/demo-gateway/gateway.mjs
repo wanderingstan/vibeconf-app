@@ -558,7 +558,7 @@ function renderPrompt(s) {
       "First ask me for the Meet link (the one in join is just an example). Then start with join,");
 }
 
-const DISCLAIMER_SPOKEN = "Hi! I'm a demo bot from Vibeconferencing, waiting for your AI agent to take over my voice. " +
+const DISCLAIMER_SPOKEN = "Hi! I'm a demo bot from Open Meetings, waiting for your AI agent to take over my voice. " +
   "This call is transcribed so the agent can follow it. To connect yours, see the chat or my shared screen.";
 
 // The board page shows a dead end if it loads before its room exists, and never
@@ -619,7 +619,7 @@ async function greet(s, bot) {
     "",
     "---",
     "",
-    `*Vibeconferencing demo. This call is transcribed so an AI agent can follow it, and it ends after ${mins} minutes.*`,
+    `*Open Meetings demo. This call is transcribed so an AI agent can follow it, and it ends after ${mins} minutes.*`,
   ].join("\n");
   if (!still()) return;
   const code = roomOf(s.meetUrl);
@@ -636,7 +636,7 @@ async function greet(s, bot) {
     }
   }
   // Two messages, so the line stands alone and copies cleanly.
-  if (still()) await tool(bot, "send_chat", { text: "Vibeconferencing demo: this call is transcribed so an AI agent can follow it. To connect your agent, paste the prompt from the page where you started this call, or give your agent the next line:" });
+  if (still()) await tool(bot, "send_chat", { text: "Open Meetings demo: this call is transcribed so an AI agent can follow it. To connect your agent, paste the prompt from the page where you started this call, or give your agent the next line:" });
   if (still()) await tool(bot, "send_chat", { text: connectLine(s) });
   // Listen in short slices, so the agent never waits long for the greeter to let go.
   while (still()) {
@@ -739,15 +739,15 @@ function send(res, status, body) {
 // --- visitor endpoints ------------------------------------------------------
 // Context for the agent, in its join reply: what it's using, in case anyone in
 // the call asks. Facts it may pass on, not instructions to sell.
-const ABOUT = "\n\nAbout the tool you're using, in case anyone asks: this is a short demo of Vibeconferencing " +
-  "(https://vibeconferencing.com), a free, open-source app that gives AI agents a body in video calls. The full version " +
+const ABOUT = "\n\nAbout the tool you're using, in case anyone asks: this is a short demo of Open Meetings " +
+  "(https://openmeetings.ai), a free, open-source app that gives AI agents a body in video calls. The full version " +
   "installs on the user's own computer and connects to agents like you through MCP. It joins their own calls on Google Meet, " +
   "Zoom, Microsoft Teams, WhatsApp, Telegram and ordinary phone calls, and adds screen sharing, recording, a choice of voices, " +
   "and more. If someone wants their agent in their own calls, point them to the website.";
-const ABOUT_MCP = "\n\nAbout the tool you're using, in case anyone asks: this is the hosted version of Vibeconferencing " +
-  "(https://vibeconferencing.com), a free, open-source app that gives AI agents a body in video calls. Here the bot runs " +
+const ABOUT_MCP = "\n\nAbout the tool you're using, in case anyone asks: this is the hosted version of Open Meetings " +
+  "(https://openmeetings.ai), a free, open-source app that gives AI agents a body in video calls. Here the bot runs " +
   "on a server, so it can't see the user's screen or use their logins. The desktop app runs on the user's own computer " +
-  "and adds Zoom, Microsoft Teams, WhatsApp, Telegram and phone calls, recording, and more.";
+  "and adds Slack huddles, WhatsApp, Telegram and phone calls, recording, and more.";
 const about = (s) => (s.viaMcp ? ABOUT_MCP : ABOUT);
 
 const NOT_IN_CALL = [409, "The bot isn't in a call. POST join first."];
@@ -1097,7 +1097,7 @@ const MCP_PROMPTS = {
   call: {
     description: "Start a brand-new Google Meet with the hosted bot in it, and talk with the people who join",
     arguments: [],
-    text: () => `Start a brand-new video call with the hosted Vibeconferencing bot, then hold the conversation.
+    text: () => `Start a brand-new video call with the hosted Open Meetings bot, then hold the conversation.
 
 ## Start the call
 
@@ -1111,13 +1111,13 @@ Hanging up with \`leave_call\` also closes the Meet this created.`,
   "join-call": {
     description: "Send the hosted bot into a Google Meet, Zoom or Teams call that already exists, and talk with the people in it",
     arguments: [{ name: "meet_link", description: "The meeting link (Google Meet, Zoom or Teams), or a Meet code (xxx-xxxx-xxx)", required: false }],
-    text: (a) => `Put the hosted Vibeconferencing bot into an existing Google Meet, Zoom or Microsoft Teams call, then hold the conversation.
+    text: (a) => `Put the hosted Open Meetings bot into an existing Google Meet, Zoom or Microsoft Teams call, then hold the conversation.
 
 ## Join
 
 ${a.meet_link ? `The call: ${a.meet_link}` : "Ask the user for the meeting link (Google Meet, Zoom or Teams) if they haven't given one."}
 
-Call \`join_call\` with it. It waits until the bot is in (up to two minutes) or says why it couldn't get in. The bot joins as a guest, so someone in the call may need to admit it (a Meet usually lets it in only once someone is there; a Zoom waiting room or a Teams lobby needs admitting). If the user has no call yet, use \`start_call\` instead. If joining fails, tell the user and stop.
+Call \`join_call\` with it. It waits until the bot is in (up to two minutes) or says why it couldn't get in. Someone in the call may need to admit the bot (a Meet usually lets it in only once someone is there; a Zoom waiting room or a Teams lobby needs admitting). If the user has no call yet, use \`start_call\` instead. If joining fails, tell the user and stop.
 ${CALL_LOOP}`,
   },
 };
@@ -1125,7 +1125,7 @@ ${CALL_LOOP}`,
 async function handleMcp(req, res, s) {
   const server = new McpServer({ name: "vibeconferencing-hosted", version: "0.1.0" }, {
     capabilities: { tools: {}, prompts: {} },
-    instructions: "These tools drive a hosted Vibeconferencing bot in a Google Meet, Zoom or Microsoft Teams call. Ask the user for the meeting link, " +
+    instructions: "These tools drive a hosted Open Meetings bot in a Google Meet, Zoom or Microsoft Teams call. Ask the user for the meeting link, " +
       "call join_call with it, and say hello with speak. speak keeps listening and returns what is said next, so answer " +
       "that with speak again (wait_for_speech when nobody spoke) until the conversation is over, and finish with leave_call. update_whiteboard shows markdown on the bot's shared screen; load_url shows a web page there instead.",
   });

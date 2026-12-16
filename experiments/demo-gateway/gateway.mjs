@@ -80,6 +80,8 @@
 //   BOTS                       pool, "Bob=http://127.0.0.1:7870,Carl=http://127.0.0.1:7871"
 //                              (or VIBECONF_BASE_URL + VIBECONF_BOT_NAME for one bot)
 //   PUBLIC_BASE                e.g. https://3-17-181-198.sslip.io: the remote MCP's URL and OAuth issuer
+//   KEEP_LOGS_FOR              whose call logs outlive the 30-day cleanup: emails, @domains, MCP_TOKENS labels
+//   KEPT_LOGS_DIR              where those are saved (default ~/demo-gateway/kept-logs)
 //   SESSION_BASE               e.g. https://gw.openmeetings.ai: session URLs in prompts (default PUBLIC_BASE)
 //   CALL_MINUTES               default per-call cap, default 15
 //   MCP_DIR                    folder holding server.js and its node_modules
@@ -95,7 +97,7 @@ import path from "node:path";
 import crypto from "node:crypto";
 import { pathToFileURL } from "node:url";
 import os from "node:os";
-import { readFileSync, writeFileSync, renameSync, existsSync } from "node:fs";
+import { readFileSync, writeFileSync, renameSync, existsSync, mkdirSync } from "node:fs";
 import dns from "node:dns/promises";
 import net from "node:net";
 import { fileURLToPath } from "node:url";
@@ -241,6 +243,56 @@ function localToken(bot) {
     return readFileSync(path.join(os.homedir(), ".vibeconferencing", "local-tokens", `${bot.port}.token`), "utf8").trim();
   } catch { return ""; }
 }
+// Logs kept past the 30-day cleanup (#1012). The privacy page promises call
+// logs are deleted after 30 days; prune-logs.sh does that. The team's own
+// calls are the exception: KEEP_LOGS_FOR lists who they are, each entry a
+// Google email (alice@example.com), a whole domain (@example.com) or an
+// MCP_TOKENS label (Stan). The bot's session log is one file per app launch,
+// shared by every call the bot took, so it can't be kept whole for one
+// person: when a matching session's call ends, the gateway asks the bot for
+// that call's slice and saves it under KEPT_LOGS_DIR, which the cleanup never
+// touches.
+const KEEP_LOGS_FOR = (env.KEEP_LOGS_FOR || "").split(",").map((e) => e.trim().toLowerCase()).filter(Boolean);
+const KEPT_LOGS_DIR = env.KEPT_LOGS_DIR || path.join(os.homedir(), "demo-gateway", "kept-logs");
+// Who a session belongs to: the signed-in Google email, else the MCP_TOKENS label.
+function sessionOwner(s) {
+  if (s.userEmail) return String(s.userEmail).toLowerCase();
+  const m = /^mcp (.+)$/.exec(s.label || "");
+  return m ? m[1].toLowerCase() : null;
+}
+function keepsLogs(who, list = KEEP_LOGS_FOR) {
+  if (!who) return false;
+  return list.some((e) => (e.startsWith("@") ? who.endsWith(e) : who === e));
+}
+async function botCallId(bot) {
+  try {
+    const r = await fetch(`${bot.baseUrl}/api/sync/no-room`, {
+      headers: { Authorization: `Bearer ${localToken(bot)}` },
+      signal: AbortSignal.timeout(3000),
+    });
+    return (await r.json())?.callId || null;
+  } catch { return null; }
+}
+// Save one call's slice of the bot's log, for a session keepsLogs() matched.
+async function keepCallLog(s, bot, callId) {
+  const who = sessionOwner(s);
+  try {
+    const r = await fetch(`${bot.baseUrl}/api/call-log?callId=${encodeURIComponent(callId)}`, {
+      headers: { Authorization: `Bearer ${localToken(bot)}` },
+      signal: AbortSignal.timeout(10_000),
+    });
+    const j = await r.json();
+    if (!j?.success || !j.lineCount) throw new Error(j?.error || "empty slice");
+    const dir = path.join(KEPT_LOGS_DIR, who.replace(/[^a-z0-9@._-]/g, "_"));
+    mkdirSync(dir, { recursive: true });
+    const file = path.join(dir, `${callId.replace(/[^A-Za-z0-9._-]/g, "_")}.log`);
+    writeFileSync(file, j.content + "\n");
+    console.log(`[gateway] session ${tokenId(s.token)} call log kept (${j.lineCount} lines)`);
+  } catch (e) {
+    console.log(`[gateway] session ${tokenId(s.token)} couldn't keep its call log (${e.message})`);
+  }
+}
+
 // Who's in the room, from the same sync endpoint. Returns null when unknown.
 async function roomPeople(bot, roomId) {
   try {
@@ -463,6 +515,8 @@ async function endCall(s, reason, { retryable = false } = {}) {
   // retry it. A bound call with no agent yet (the website's /try) would sit
   // "on its way" forever, while the empty Meet can't even be restarted.
   const final = s.bound && !(retryable && s.agentConnected);
+  // The call id has to be read while the bot is still in the call.
+  const keptCallId = keepsLogs(sessionOwner(s)) ? await botCallId(bot) : null;
   s.bot = null; s.callEndsAt = null; s.shared = false; s.showingPage = false; s.agentConnected = false;
   s.state = final ? "ended" : "idle";
   if (final) { s.endedReason = reason; retire(s); }
@@ -476,6 +530,7 @@ async function endCall(s, reason, { retryable = false } = {}) {
     const st = await callStatus(bot);
     if (!["in-call", "joining", "in-lobby"].includes(st)) break;
   }
+  if (keptCallId) await keepCallLog(s, bot, keptCallId);
   bot.session = null;
 }
 

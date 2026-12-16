@@ -12,6 +12,10 @@
 #   - the gateway's log: gateway.log is one growing file, so it is rotated
 #     daily and rotated copies older than KEEP_DAYS are deleted.
 #
+# Never touched: ~/demo-gateway/kept-logs/. The gateway saves there the
+# call-log slices of the people KEEP_LOGS_FOR names (the team's own
+# accounts), which are kept indefinitely. See KEEP_LOGS_FOR in gateway.mjs.
+#
 # Usage: prune-logs.sh [--dry-run]     (HOME and KEEP_DAYS can be overridden, for testing)
 set -euo pipefail
 KEEP_DAYS="${KEEP_DAYS:-30}"

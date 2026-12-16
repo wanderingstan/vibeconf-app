@@ -769,9 +769,15 @@ function visiblePeopleTileCount() {
 // admission; the People / Chat toolbar buttons exist only once we're really in
 // the room. Everything that must not run in the lobby — captions above all
 // (#497) — gates on this.
+// Proof of admission. People appears only in the call. Chat used to as well,
+// but the waiting room now has its own "Chat with everyone" button, and
+// trusting it marked a bot in the lobby as admitted two seconds after it
+// knocked (Call 2, 2026-12-15): the panel swapped Cancel for Leave, and Leave
+// ran a normal leave from the lobby. Chat still counts beside a control that
+// only the call has (MEET.chat.inCallOnly), for layouts without People.
 function inCallToolbarPresent() {
-  return !!document.querySelector(MEET.people.buttonFallback) ||
-    !!document.querySelector(MEET.chat.toggle);
+  if (document.querySelector(MEET.people.buttonFallback)) return true;
+  return !!document.querySelector(MEET.chat.toggle) && !!document.querySelector(MEET.chat.inCallOnly);
 }
 
 // Diagnostic dump for the captions-button race (#247). When the "Turn on

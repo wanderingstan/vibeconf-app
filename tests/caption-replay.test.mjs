@@ -556,3 +556,68 @@ test('#389: rebasing mid-pane still raises the alarm when the top was pruned unh
   assert.ok(errs.some((m) => m.includes('#389')),
     'a gap above the rebase point must still surface through addError, not vanish quietly');
 });
+
+// ── lost anchor: a row Meet re-rendered with its start cut off ───────────────
+//
+// Found live on bot2 (vibeconf-stan), 2026-12-16:
+//
+//   11:02:07 📨 [delivered] Stan James: "Um, yeah, but we know there's a catch
+//            with setting the display name. Google meet might not allow that,
+//            but we're working towards it"
+//   11:03:01 ⚠️  [caption] lost anchor for Stan James (3 -> 1), ingesting the
+//            visible rows as new speech
+//   11:03:02 📨 [delivered] Stan James: "Google meet might not allow that, but
+//            we're working towards it."
+//
+// The one row left on screen was the delivered line minus its first sentence,
+// so it fingerprinted as new and went to the agent a second time. Rows
+// re-ingested after a lost anchor now hold back words the agent was already
+// given for that speaker in the last two minutes.
+test('lost anchor: a re-rendered tail of a delivered line is not delivered again', async () => {
+  const s = makeServer();
+  const feed = makeFeed(s);
+  const stan = 'Stan James';
+  const earlier = [
+    'So can you put the list of open items on the whiteboard for us',
+    'And the second one is about the display name the bots show in the call',
+  ];
+  const full = "Um, yeah, but we know there's a catch with setting the display name. "
+    + "Google meet might not allow that, but we're working towards it";
+  for (const text of [...earlier, full]) { feed.say(stan, text, 1); await tick(); }
+  s._auditDelivery([...earlier, full].map((text) => ({ participantName: stan, text })), 'silence');
+
+  const cursor = new Date().toISOString();
+  await tick();
+
+  // 3 -> 1: only the tail of the open turn is left on screen.
+  const tail = "Google meet might not allow that, but we're working towards it.";
+  s.updateTurns([{ turnId: 900, speaker: stan, text: tail }]);
+  let texts = s._entriesSince(cursor).map((e) => e.text);
+  assert.deepEqual(texts, [], `already-delivered words went out again: ${JSON.stringify(texts)}`);
+
+  // When Stan keeps talking in that row, only the new words go out.
+  await tick();
+  s.updateTurns([{ turnId: 900, speaker: stan, text: tail + ' And then we can test it on Zoom.' }]);
+  texts = s._entriesSince(cursor).map((e) => e.text);
+  assert.deepEqual(texts, ['And then we can test it on Zoom.']);
+});
+
+test('lost anchor: a new row that only shares a few words with delivered speech goes through whole', async () => {
+  const s = makeServer();
+  const feed = makeFeed(s);
+  const said = [
+    'Can you resolve issue seventy three on the app for me please',
+    'Yeah, but we are working towards it and it should land this week',
+  ];
+  for (const text of said) { feed.say('Stan', text, 1); await tick(); }
+  s._auditDelivery(said.map((text) => ({ participantName: 'Stan', text })), 'silence');
+  const cursor = new Date().toISOString();
+  await tick();
+
+  // 2 -> 1, anchor lost. The row starts with words from a delivered line but
+  // stops matching mid-sentence: it is new speech and must not be trimmed.
+  const fresh = 'Yeah, but we are going to need a different plan for Teams';
+  s.updateTurns([{ turnId: 900, speaker: 'Stan', text: fresh }]);
+  const texts = s._entriesSince(cursor).map((e) => e.text);
+  assert.deepEqual(texts, [fresh]);
+});

@@ -158,7 +158,7 @@ $('runSetupCallBtn')?.addEventListener('click', async () => {
   let r;
   try { r = await api.invoke('create-and-join-meet', { onboardingCall: true }); } catch (e) { r = { ok: false, code: 'unknown', detail: e?.message }; }
   if (!r?.ok) {
-    err.textContent = CREATE_MEET_ERRORS[r?.code] || CREATE_MEET_ERRORS.unknown;
+    err.textContent = (r?.code && String(r.code).startsWith('agent-') && r.message) ? r.message : (CREATE_MEET_ERRORS[r?.code] || CREATE_MEET_ERRORS.unknown);
     err.style.display = '';
     btn.textContent = label;
     btn.disabled = false;
@@ -214,7 +214,7 @@ async function loadAuth() {
   const who = auth?.user?.email || auth?.user?.name || '';
   $('authStatus').textContent = signedIn
     ? `Signed in${who ? ' as ' + who : ''}. ✓`
-    : 'Not signed in. The whiteboard is disabled until you sign in.';
+    : 'Not signed in. The bot still shows a whiteboard in its calls; sign in to keep boards and share links to them.';
   $('signInBtn').style.display = signedIn ? 'none' : '';
   $('signOutBtn').style.display = signedIn ? '' : 'none';
   // #754: only meaningful alongside the sign-in button — the scope is chosen

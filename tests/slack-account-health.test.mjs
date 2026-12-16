@@ -54,7 +54,8 @@ test('the cookie read is tri-state, so "could not tell" is not an alarm', () => 
 
 test('checked every 15 minutes, on the panel poll, and at a join that lands on sign-in', () => {
   assert.equal(CHECK_INTERVAL_MS, 15 * 60 * 1000);
-  assert.match(main, /startHeartbeat\(\);\n[^\n]*\n\s*startSessionAccountWatch\(\);/);
+  // Integration: the Meet watch (#995) may sit between the two.
+  assert.match(main, /startHeartbeat\(\);\n(?:[^\n]*\n){1,3}\s*startSessionAccountWatch\(\);/);
   assert.match(main, /checkSessionAccount\('slack', 'panel', signedIn\)/);
   const act = main.slice(main.indexOf('function activateSlackProvider('));
   assert.match(act.slice(0, 1200), /if \(autojoin && meetView/);

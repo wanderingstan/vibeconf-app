@@ -158,3 +158,26 @@ Earlier:
 `node --test tests/*.test.mjs`: 3080 tests, 3075 pass, 5 fail, all
 sync-calls-to-drive, which also fail on untouched main. (Before #1005/#1006 the three
 speak-listen-after tests also failed, as on main; they pass in this run.)
+
+## Hosted box (vibeconf-stan), 2026-12-16
+
+The Linux .deb from CI run 49862010562 (build.yml on this branch, 3371ebc6) is
+installed on vibeconf-stan, serving `https://3-17-181-198.sslip.io/mcp` (Bob, port 7870).
+Test from `~/Developer/vibeconf-hosted-test` with `CLAUDE_CONFIG_DIR=~/.claude-hosted claude`.
+
+The #1006 rename needed three edits on the box beyond the .deb (backups saved beside each
+as `*.bak-202612161044`):
+
+- `/etc/systemd/system/vibeconf-app.service`: the branch's unit (`/opt/Open Meetings/...`).
+- `/etc/systemd/system/vibeconf-app.service.d/hosted.conf`: a drop-in that overrides
+  ExecStart with the old `/opt/Vibeconferencing` path; the app crash-looped on 203/EXEC
+  until it was repointed.
+- `~/demo-gateway/run.sh`: MCP_DIR, NODE_BIN and exec pointed at `/opt/Vibeconferencing`.
+
+**Before #1006 ships in a release:** `scripts/vibeconf-box-update.sh` rewrites only the
+main unit, so on any box with a `hosted.conf` drop-in or a gateway `run.sh` it would
+leave the app or the gateway on the deleted path.
+
+The data folder moved on first launch (`~/.config/Vibeconferencing` is now a symlink);
+the Google account check came back healthy. To roll back: restore the three backups and
+`apt install` the v0.8.71 release .deb.

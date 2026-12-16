@@ -3680,6 +3680,17 @@ for (const btn of document.querySelectorAll('button[data-calling-app]')) {
 // Connect. Main pushes calling-app-status as the login lands.
 const CALLING_APP_NAMES = { whatsapp: 'WhatsApp', telegram: 'Telegram', twilio: 'the phone number' };
 const CALLING_APPS = ['telegram', 'whatsapp', 'twilio'];
+// The line for a connected-but-broken calling app. Twilio's are about its key
+// and number, not a sign-in (#963; twilio-account-health.js has the same text).
+function callingAppProblemText(app, account) {
+  if (app === 'twilio') {
+    return account.problem?.reason === 'number-gone'
+      ? `⚠ ${account.label} is no longer on this Twilio account. Connect again to answer calls.`
+      : `⚠ Twilio no longer accepts this API key (${account.label}). Connect again with a current key to answer calls.`;
+  }
+  return `⚠ Signed out (${account.label}). Sign in again to answer calls.`;
+}
+
 function applyCallingAppStatus(status) {
   callingAccountsForLinks = status || {};
   refreshAnswersForLinks();
@@ -3697,7 +3708,7 @@ function applyCallingAppStatus(status) {
   for (const el of document.querySelectorAll('[data-calling-app-account]')) {
     const account = status?.[el.dataset.callingAppAccount];
     el.textContent = !account ? 'Not connected'
-      : account.problem ? `⚠ Signed out (${account.label}). Sign in again to answer calls.`
+      : account.problem ? callingAppProblemText(el.dataset.callingAppAccount, account)
         : `✓ ${account.label}`;
     el.className = !account ? 'conn-status' : account.problem ? 'conn-status bad' : 'conn-status ok';
   }
@@ -3705,9 +3716,11 @@ function applyCallingAppStatus(status) {
     row.classList.toggle('unusable', !status?.[row.dataset.callingAppRow]);
   }
   for (const app of CALLING_APPS) applyCallsFold(app);
-  // Twilio connects through a form, not a sign-in window.
+  // Twilio connects through a form, not a sign-in window. A broken connection
+  // (#963) gets the form's button back, to connect again with new details.
   for (const btn of document.querySelectorAll('button[data-calling-app-form]')) {
-    btn.style.display = status?.[btn.dataset.callingAppForm] ? 'none' : '';
+    const account = status?.[btn.dataset.callingAppForm];
+    btn.style.display = account && !account.problem ? 'none' : '';
   }
   if (status?.twilio) { const f = document.getElementById('twilioConnectForm'); if (f) f.style.display = 'none'; }
 }

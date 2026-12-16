@@ -86,7 +86,7 @@ test('Jimmy, 2026-09-11: launched an agent, it never listened, the bot leaves an
   await settle(600);
   assert.equal(s._leaves, 1);
   assert.equal(s._chat.length, 1);
-  assert.match(s._chat[0], /can't take part/);
+  assert.match(s._chat[0], /technical problem with my agent/);
   assert.ok(!/sign|login|token|crash/i.test(s._chat[0]), 'no operational detail in front of the room (#780)');
 });
 

@@ -1223,12 +1223,13 @@ class LocalServer {
       this._stopNoAgentWatchdog();
       console.log(ts(), '\u{1FAE5} [no-agent] leaving:', due.reason);
       // One line in the chat, so the people in the room know why the bot went.
-      // Deliberately neutral: the room may be a client's, and the operational
-      // detail (sign-in, a crash) belongs to the bot's owner, not to them (#780).
+      // Says it is a technical problem, so it doesn't read as the bot choosing to
+      // go, but no more: the room may be a client's, and the operational detail
+      // (sign-in, a crash) belongs to the bot's owner, not to them (#780).
       // Not spoken, since an agent-less bot has nothing to say it with on some
       // providers and a voice line mid-meeting is more of an interruption.
       Promise.resolve()
-        .then(() => this.onSendChat("Sorry, I can't take part in this call right now, so I'm leaving."))
+        .then(() => this.onSendChat("Sorry, I've hit a technical problem with my agent, so I have to leave the call."))
         .catch(() => {})
         .finally(() => this._triggerAutoLeave({ silent: true, why: due.why, reason: due.reason }));
     }, this.noAgentTickMs || 10_000);

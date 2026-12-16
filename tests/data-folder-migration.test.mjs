@@ -10,6 +10,7 @@ import { createRequire } from 'node:module';
 const require = createRequire(import.meta.url);
 const {
   migrateDataFolder, runStartupMigration, migrationPending, claudeProjectName, DECLINED_MARKER,
+  parseAskAnswer,
 } = require('../electron-app/data-folder-migration.js');
 
 const quiet = () => {};
@@ -148,4 +149,23 @@ test('an empty new folder (Electron makes one at startup) is simply replaced', (
   const r = migrateDataFolder({ appData: f.appData, userData: f.newDir, home: f.home, log: quiet });
   assert.equal(r.migrated, true);
   assert.deepEqual(fs.readdirSync(f.appData).filter((n) => n.includes('pre-migration')), []);
+});
+
+test('the macOS dialog answer: a timed-out or unreadable dialog quits, changing nothing', () => {
+  assert.equal(parseAskAnswer('button returned:Move my bots, gave up:false\n'), 'move');
+  assert.equal(parseAskAnswer('button returned:Start fresh, gave up:false\n'), 'fresh');
+  assert.equal(parseAskAnswer('button returned:, gave up:true\n'), 'quit');
+  assert.equal(parseAskAnswer(''), 'quit');
+});
+
+test('a test script seeding the OLD folder before the first launch still gets moved (#1006)', () => {
+  // scripts/lib/vc-data-dir.zsh points the test scripts at the old folder until
+  // the app has moved it; the move must carry what they wrote.
+  const f = fixture();
+  const seeded = path.join(f.appData, 'Vibeconferencing', 'profiles', 'test-meet-guest-1', 'agent');
+  fs.mkdirSync(seeded, { recursive: true });
+  fs.writeFileSync(path.join(seeded, 'config.json'), '{"botName":"Alice"}');
+  assert.equal(runStartupMigration({ appData: f.appData, userData: f.newDir, platform: 'darwin',
+    env: {}, ask: () => 'move', log: quiet }), 'moved');
+  assert.ok(fs.existsSync(path.join(f.newDir, 'profiles', 'test-meet-guest-1', 'agent', 'config.json')));
 });

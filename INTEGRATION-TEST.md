@@ -182,3 +182,17 @@ conflict: the pkill line, which both PRs changed the same way.
 The data folder moved on first launch (`~/.config/Vibeconferencing` is now a symlink);
 the Google account check came back healthy. To roll back: restore the three backups and
 `apt install` the v0.8.71 release .deb.
+
+## 11:00 hosted test call: the 🫥 fix (2026-12-16)
+
+The avatar showed 🫥 two seconds into each of the agent's thinking gaps. Cause: #987
+stopped counting `/api/sync/*` as agent activity, but the agent's own `wait_for_speech`
+(GET `/api/sync/<room>?wait=`) and `speak` (POST) live there. Fixed on #987 (2f7c5c26):
+the MCP server marks its calls with `X-Open-Meetings-Client: agent`, and an unmarked
+`?wait=` long-poll still counts. Merged here; the Mac DMG and vibeconf-stan (CI run
+49874713428) carry it. Retest: in a call, the face should stay up while the agent thinks
+or draws, and go 🫥 only after 90 s with no calls, or at once if the agent is killed.
+
+The other findings from that call are their own PRs, not merged here: #1022 (captions:
+repeated line after a lost anchor, and the "Captions and translation" pop-up), #1021
+(participants list), #1020 plus vibeconferencing#606 (whiteboard fit report).

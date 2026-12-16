@@ -134,18 +134,38 @@ function noAgentLeaveDue({
 //                          Claude Code hooks, which are global: any session
 //                          on the machine fires them, live agent or not (#749)
 //   /board/*               the local whiteboard page, polling every 700 ms
+//
+// But /api/sync/<room> is ALSO the agent's own main road: wait_for_speech is a
+// GET on it with ?wait=, speak a POST. Excluding the prefix outright meant the
+// agent only looked alive while a wait was open, so every gap between its
+// calls (thinking, drawing on the board) read as "nobody home" and the face
+// went 🫥 within seconds (hosted test call, 2026-12-16). So the MCP server
+// marks its requests with AGENT_CLIENT_HEADER, which counts on any path; an
+// unmarked request on /api/sync still counts when it is a long-poll (?wait=),
+// which only wait_for_speech makes, so an older MCP server is covered too.
+const AGENT_CLIENT_HEADER = 'x-open-meetings-client';
+const AGENT_CLIENT_VALUE = 'agent';
 const NOT_AGENT_PREFIXES = [
   '/api/panel/', '/api/sync/', '/api/agent-stop', '/api/agent-notification',
   '/api/agent-session', '/board/',
 ];
-function requestIsAgentActivity(url) {
-  const p = String(url || '').split('?')[0];
+// /api/sync/no-room is excluded even when marked: the MCP server probes EVERY
+// bot's port there to find the one in a call (instance-routing), and that must
+// not make the other bots look driven.
+function requestIsAgentActivity(url, headers = {}) {
+  const [p, query = ''] = String(url || '').split('?');
+  if (p === '/api/sync/no-room') return false;
+  const h = headers && headers[AGENT_CLIENT_HEADER];
+  if (String(h || '').toLowerCase() === AGENT_CLIENT_VALUE) return true;
+  if (p.startsWith('/api/sync/') && /(?:^|&)wait=[1-9]/.test(query)) return true;
   return !NOT_AGENT_PREFIXES.some((pre) => p === pre.replace(/\/$/, '') || p.startsWith(pre));
 }
 
 module.exports = {
   noAgentLeaveDue,
   requestIsAgentActivity,
+  AGENT_CLIENT_HEADER,
+  AGENT_CLIENT_VALUE,
   AGENT_AWAY_MS,
   AGENT_SETTLING_MS,
   classifyAgent,

@@ -33,6 +33,7 @@ import { resolveInstance, joinNameFromRouting } from "./instance-routing.js";
 import { formatCallClock } from './call-time.js';
 import { parseMeetRoomId } from "./meet-room.js";
 import { describeNoCall } from "./detected-calls.js";
+import { callRoster, formatRosterLines, inTheCallLine } from "./participants.js";
 import { resolvePortBase, portLayout } from "./port-layout.js";
 import { findLocalImages, rewriteLocalImages } from "./whiteboard-images.js";
 import { TOOL_ANNOTATIONS } from "./tool-annotations.js";
@@ -3227,7 +3228,7 @@ server.tool(
 // --- get_room_info ---
 server.tool(
   "get_room_info",
-  "Get the current state of the Google Meet call: participants, who is speaking, screen sharing status, detected Meet URLs, errors. When not in a call, shows detected Meet URLs from browser tabs. This is your primary tool for understanding what's happening in the call, and the FIRST thing to call when asked to join one: with no arguments it returns the call URLs the app found in the user's browser, ready for join_call. Don't scan the browsers yourself.",
+  "Get the current state of the call: who is in it (each participant by name, marking which one is you, this bot, and which are other bots, plus who is speaking now), screen sharing status, detected Meet URLs, errors. When not in a call, shows detected Meet URLs from browser tabs. This is your primary tool for understanding what's happening in the call, and the FIRST thing to call when asked to join one: with no arguments it returns the call URLs the app found in the user's browser, ready for join_call. Don't scan the browsers yourself.",
   {
     room_id: z.string().optional().describe("Room/Meet code. Uses VIBECONF_ROOM_ID env var if not provided."),
   },
@@ -3297,7 +3298,6 @@ server.tool(
     }
 
     const status = data.status || {};
-    const participants = data.participants || [];
     const detectedUrls = data.detectedMeetUrls || [];
 
     // #366-followup: peers' sharing state lives on the REMOTE presence hash
@@ -3316,26 +3316,12 @@ server.tool(
       }
     } catch { /* best-effort — see comment above */ }
 
-    // Members from sync API (includes bots). Build a set of registered bot
-    // names (case-insensitive) so we can annotate the Meet participant list
-    // with (bot) for cross-instance bots like Coltrane (#162).
+    // Members from sync API (includes bots), listed under "Bot Members" below.
     const allMembers = data.members || [];
-    const botNames = new Set(
-      allMembers
-        .filter((m) => m.role === 'bot' && m.name)
-        .map((m) => m.name.toLowerCase())
-    );
 
-    // Build participant list with speaking + bot indicators
-    const participantLines = participants.length > 0
-      ? participants.map(p => {
-          const tags = [];
-          if (botNames.has((p.name || '').toLowerCase())) tags.push('bot');
-          if (p.speaking) tags.push('speaking');
-          const suffix = tags.length ? ` (${tags.join(', ')})` : '';
-          return `  - ${p.name}${suffix}`;
-        }).join('\n')
-      : '  (none detected)';
+    // Who is in the call, marking this bot's own tile and the other bots
+    // (registered bot members, by name or display name: #162).
+    const roster = callRoster(data, status.botName || BOT_NAME);
 
     const formatVersions = (versions = {}) => {
       const parts = [];
@@ -3447,8 +3433,8 @@ server.tool(
     }
 
     sections.push('');
-    sections.push('## Participants (in call)');
-    sections.push(participantLines);
+    sections.push(`## Participants (in call): ${roster.length}`);
+    sections.push(formatRosterLines(roster));
 
     if (members) {
       sections.push('');
@@ -3725,8 +3711,14 @@ server.tool(
           }
           const st = (data.results.join.status === 'joining' || data.results.join.status === 'navigating')
             ? 'still joining' : 'already in';
+          let here = null;
+          try {
+            const now = await (await vfetch(`${BASE_URL}/api/sync/${room_id}`)).json();
+            here = inTheCallLine(callRoster(now, BOT_NAME));
+          } catch { /* the roster is a courtesy; the join answer stands without it */ }
           return { content: [{ type: "text", text: [
             `The bot is ${st} call ${room_id} as "${BOT_NAME}"${routedNote} — nothing to do, and nothing was disturbed.`,
+            ...(here ? [here] : []),
             ``,
             `Do NOT greet again if you already have. Go straight back to the loop: \`wait_for_speech\`, answer with \`speak\` (which keeps listening and returns what is said next), and repeat.`,
             ``,
@@ -3746,6 +3738,8 @@ server.tool(
               `Joining Meet call ${room_id} as "${joinedBotName}"${routedNote}. The app is navigating to the call and will admit itself shortly.`,
               ``,
               `**Joining is not complete until you have started the conversation loop.**`,
+              ``,
+              `Once the bot is in, \`get_room_info\` lists who is in the call (marking you and any other bots).`,
               ``,
               `1. Once admitted (the bot can speak), call \`speak\` with a brief greeting so participants hear that you're on the line — e.g. "Hi, I'm ${joinedBotName}. I've joined the call and I'm listening." Keep it to one sentence.`,
               `2. Then loop. \`speak\` (the greeting included) keeps listening by default and returns what is said next, so answer THAT with \`speak\` again; if it needs no answer, or nobody spoke, call \`wait_for_speech\`. Before going off to do work, acknowledge with \`speak({ listen_after: false })\` and call \`wait_for_speech\` when the work is done. Repeat until asked to leave or the call ends.`,

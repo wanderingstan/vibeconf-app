@@ -3408,11 +3408,25 @@ refreshSlackIdentity();
 // Zoom identity (#318): same shape as Slack's. Cookie check via get-zoom-mode.
 async function refreshZoomIdentity() {
   let signedIn = false;
-  try { signedIn = !!(await api.invoke('get-zoom-mode'))?.signedIn; } catch { /* treat as unknown */ }
+  let problem = null;
+  try {
+    const r = await api.invoke('get-zoom-mode');
+    signedIn = !!r?.signedIn;
+    problem = r?.problem || null; // #963: was signed in, now isn't
+  } catch { /* treat as unknown */ }
   if (zoomSignOutBtn) zoomSignOutBtn.style.display = signedIn ? '' : 'none';
   if (zoomSignInBtn) zoomSignInBtn.style.display = signedIn ? 'none' : '';
-  // Zoom works as a guest, so "not signed in" is still a usable state.
-  setConnStatus('zoomStatus', signedIn ? '✓ Signed in' : '✓ Joins as a guest', true);
+  if (zoomSignInBtn && zoomSignInBtn.dataset.connectLabel === undefined) zoomSignInBtn.dataset.connectLabel = zoomSignInBtn.textContent;
+  if (zoomSignInBtn) zoomSignInBtn.textContent = problem ? 'Sign in again' : zoomSignInBtn.dataset.connectLabel;
+  // Zoom works as a guest, so "not signed in" is still a usable state; a
+  // signed-in bot that lost its session is worth flagging all the same.
+  if (problem && !signedIn) {
+    // ok=false only for the colour: no row id, so the row stays usable.
+    setConnStatus('zoomStatus', '⚠ Signed out of Zoom. It joins as a guest until you sign in again.', false);
+    document.getElementById('zoomStatus')?.classList.add('bad');
+  } else {
+    setConnStatus('zoomStatus', signedIn ? '✓ Signed in' : '✓ Joins as a guest', true);
+  }
 }
 refreshZoomIdentity();
 

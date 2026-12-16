@@ -157,6 +157,9 @@ function vfetch(url, opts = {}) {
     if (u.hostname === "127.0.0.1" || u.hostname === "localhost") {
       const tok = _localToken(u.port || "80");
       if (tok) opts = { ...opts, headers: { ...(opts.headers || {}), Authorization: `Bearer ${tok}` } };
+      // Marks this as the agent's own call, which is what the app counts as
+      // proof the agent is alive (agent-liveness.js requestIsAgentActivity).
+      opts = { ...opts, headers: { ...(opts.headers || {}), "X-Open-Meetings-Client": "agent" } };
     }
   } catch { /* non-URL input — pass through untouched */ }
   return _nativeFetch(url, opts);

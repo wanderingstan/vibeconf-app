@@ -5834,7 +5834,7 @@ class LocalServer {
         // whole cycle.
         // Only the agent's own calls count: the supervisor, hooks and the board
         // page keep calling after the agent dies (#987, agent-liveness.js).
-        if (requestIsAgentActivity(req.url)) {
+        if (requestIsAgentActivity(req.url, req.headers)) {
           this.lastAgentActivityAt = Date.now();
           this.agentSocketLost = false;
         }

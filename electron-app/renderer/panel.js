@@ -4878,6 +4878,8 @@ function setupHostedLayout() {
     // link is nowhere to hand.
     const openCall = el('button', 'hosted-open-call', 'Open call');
     openCall.title = 'Open this call in your browser (a Zoom or Teams link offers its app)';
+    // The box-and-arrow says it opens elsewhere rather than acting in this window.
+    openCall.append(el('i', 'ui-icon ui-icon-external ui-icon--trail'));
     openCall.addEventListener('click', async () => {
       const r = await api.invoke('open-current-call').catch(() => null);
       if (!r?.ok) showError("Couldn't find this call's link.");

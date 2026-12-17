@@ -1478,6 +1478,64 @@ function stopRealtimeVoice(why) {
   try { sendExtMsg({ action: 'stop-realtime' }); } catch { /* view already gone */ }
 }
 
+// #555: "A user should always be able to hang up." In the phases before the
+// bot is in the call (navigating, joining, waiting to be admitted) a leave is
+// the wrong tool: it clicked a Meet button that may not exist, then entered
+// after-call work, which with afterCallWorkSeconds at 1800 left a stuck join
+// looking untouched for half an hour. A call that never started has nothing to
+// write up. So an abort ends it straight away, and shares nothing with the
+// view that is usually what broke: the leave click is best effort and guarded,
+// and finishCall needs no view.
+const PRE_CALL_PHASES = new Set(['navigating', 'joining', 'waiting-to-be-admitted']);
+function abortCall(source) {
+  const st = localServer && localServer.callStatus;
+  if (!st || st === 'idle' || st === 'call-complete') return false;
+  if (!PRE_CALL_PHASES.has(st)) { requestCleanLeave(source); return true; }
+  console.log('[electron] Abort (' + source + ') while ' + st + ': ending the join, no after-call work');
+  shareIntended = false;
+  shareGeneration++;
+  try {
+    if (meetView && !meetView.webContents.isDestroyed()) meetView.webContents.send('trigger-leave-call');
+  } catch { /* the view is the usual suspect; nothing below needs it */ }
+  // The agent's wait_for_speech ends with a terminal answer rather than polling
+  // a room that is going away.
+  try { localServer.abortCallWaiters('aborted before the bot got in (' + source + ')'); } catch { /* best effort */ }
+  finishCall();
+  return true;
+}
+
+// #730: the leave click is a hope, not a confirmation. Watch for the bot to be
+// gone from the Meet; if it is not, dismiss whatever dialog swallowed the click
+// and click again; if it is STILL there, take the view off the Meet, which
+// drops participation unconditionally. Only Meet is checked: the probe reads
+// Meet's own toolbar. Resolves once the bot is out or every lever is pulled.
+async function confirmLeftMeet(reason) {
+  const { stillInCallProbe, isMeetCallUrl, waitUntilLeft } = require('./leave-verify.js');
+  const view = () => (meetView && !meetView.webContents.isDestroyed()) ? meetView : null;
+  if (!view() || !isMeetCallUrl(view().webContents.getURL())) return;
+  const probe = () => {
+    const v = view();
+    if (!v || !isMeetCallUrl(v.webContents.getURL())) return Promise.resolve(false);
+    return v.webContents.executeJavaScript(stillInCallProbe(), true);
+  };
+  let outcome = await waitUntilLeft({ probe, timeoutMs: 4000 });
+  if (outcome === 'left') return;
+  if (outcome === 'stayed') {
+    console.warn('[electron] #730: still in the Meet after Leave (' + reason + '): clicking again (leave() clears known dialogs first)');
+    try { view() && view().webContents.send('trigger-leave-call'); } catch { /* best effort */ }
+    outcome = await waitUntilLeft({ probe, timeoutMs: 3000 });
+    if (outcome === 'left') { console.log('[electron] #730: left on the second click'); return; }
+  }
+  // Still there, or the page can't say. Navigating the view away ends the
+  // participation for certain; the call's room, transcript and tools live in
+  // the local server, so after-call work does not need the Meet page.
+  console.warn('[electron] #730: could not confirm the bot left the Meet (' + outcome + '); taking the view off the call');
+  try { loadIdlePage('leave not confirmed (#730)'); } catch (err) {
+    console.error('[electron] #730: could not navigate the view away:', err.message);
+    try { broadcastError("The bot may still be in the Meet: leaving didn't take. Close its window or quit the app to drop it."); } catch { /* no window */ }
+  }
+}
+
 function requestCleanLeave(reason) {
   // #209: finalize any call audio(+video) recording before teardown. Async
   // now (video stop + merge are real work) — fire-and-forget, teardown must
@@ -1504,14 +1562,19 @@ function requestCleanLeave(reason) {
     if (meetView && !meetView.webContents.isDestroyed()) {
       meetView.webContents.send('trigger-leave-call');
     }
-    // Let the click register with Google's servers, then END THE BOT'S
-    // PARTICIPATION — which is not the same as tearing the app down.
+    // Let the click register with Google's servers, then CHECK it did (#730),
+    // then END THE BOT'S PARTICIPATION, which is not the same as tearing the
+    // app down.
     //
     // If after-call work is enabled, the bot enters that phase here and the
     // teardown waits for it: the room, the transcript and every tool stay live
     // while the agent wraps up. Otherwise this is the old behaviour, teardown
     // immediately. See call-phase.js.
-    setTimeout(() => beginAfterCallWorkOrTeardown(reason), LEAVE_CLICK_SETTLE_MS);
+    setTimeout(() => {
+      confirmLeftMeet(reason)
+        .catch((err) => console.warn('[electron] leave check failed:', err.message))
+        .finally(() => beginAfterCallWorkOrTeardown(reason));
+    }, LEAVE_CLICK_SETTLE_MS);
   };
 
   const checkAndLeave = () => {
@@ -1660,6 +1723,7 @@ const IDLE_WATCHDOG_MS = 10000;
 let _idleWatchdog = null;
 
 function finishCall() {
+  _blockedChatPosted = false; // #955: the next call starts with nothing said
   clearTimeout(_afterCallWorkTimer);
   _afterCallWorkTimer = null;
   // #255: a shared-log grant was for THIS call. Revoking here rather than
@@ -1788,6 +1852,20 @@ const sync = new globalThis.SyncClient({
     console.log('[electron] Bot speech from sync:', text.slice(0, 80), voice ? `(voice: ${voice})` : '');
     ackTtsPending = false;
     speakText(text, voice);
+  },
+  // #976: the website refused the room (not signed in), so the app draws the
+  // board itself. Hosted again (signed in since) goes back to the website's.
+  onRoomHosted: (roomId, hosted) => {
+    if (!roomId) return;
+    const wasLocal = localServer.localBoardRoom === roomId;
+    if (hosted === wasLocal) {
+      localServer.localBoardRoom = hosted ? null : roomId;
+      console.log(`[whiteboard] room ${roomId}: ${hosted ? 'the website hosts its board' : 'the app draws its board (not signed in to the website)'}`);
+      // A share already up on the wrong page follows the board.
+      if (whiteboardWindow && !whiteboardWindow.isDestroyed() && isBoardUrl(whiteboardWindow.webContents.getURL())) {
+        whiteboardWindow.loadURL(boardCaptureUrl(roomId));
+      }
+    }
   },
   getAuthCookie: async () => {
     try {
@@ -2068,17 +2146,21 @@ const localServer = new globalThis.LocalServer({
     const roomId = localServer.roomId;
     if (roomId) {
       const baseUrl = getWebsiteUrl();
-      const roomUrl = whiteboardShareUrl(baseUrl, roomId);
+      const roomUrl = boardCaptureUrl(roomId);
 
       // If the whiteboard window was navigated to an external URL (via load-url),
       // navigate it back to the room page so it can receive SSE updates
       if (whiteboardWindow && !whiteboardWindow.isDestroyed()) {
         const currentUrl = whiteboardWindow.webContents.getURL();
-        if (!currentUrl.includes('/room/')) {
+        if (!isBoardUrl(currentUrl)) {
           console.log('[local-server] Whiteboard showing external URL, navigating back to room');
           whiteboardWindow.loadURL(roomUrl);
         }
       }
+
+      // #976: the app draws this board itself (the local server already holds
+      // the write), and the website would 404 it. Delivered.
+      if (localServer.isLocalBoard()) return { delivered: true, local: true };
 
       // Forward to remote sync server so the whiteboard window picks it up.
       // RETURNED, not fired off: the caller reports delivery to the bot, and a
@@ -2159,6 +2241,7 @@ const localServer = new globalThis.LocalServer({
     return reloadWhiteboardWindow('explicit reload');
   },
   onListFonts: () => listLocalFonts(),
+  onListPollyVoices: () => listPollyVoicesNow(),
 
   onJoinCall: (meetCode, botName) => {
     console.log('[local-server] Join call requested by agent:', meetCode, botName);
@@ -2422,7 +2505,8 @@ const localServer = new globalThis.LocalServer({
         // their own browser instead of squinting at the shared tile.
         // Delayed past the share trigger because sending chat briefly
         // steals the side pane from speaker detection.
-        if (!whiteboardLinkPostedForCall) {
+        // #976: a board the app draws itself has no link anyone else can open.
+        if (!whiteboardLinkPostedForCall && !localServer.isLocalBoard()) {
           whiteboardLinkPostedForCall = true; // set now to prevent double-scheduling this call; reset below on any failure
           setTimeout(async () => {
             const base = (getWebsiteUrl() || '').replace(/\/$/, '');
@@ -2537,12 +2621,17 @@ const localServer = new globalThis.LocalServer({
   // Profile switcher (#282): a sibling instance asked us to come forward.
   // /call → POST /api/call/start → the same path the panel button takes.
   onStartCall: (opts) => createAndJoinMeet(opts),
-  onJoinMeet: ({ url, spawnAgent }) => { joinMeetUrl(url, { spawnAgent }); return { ok: true }; }, // #301: supervisor "Add"
+  onJoinMeet: ({ url, spawnAgent }) => {
+    // #966: only when we'd be launching the agent; an agent asking is the agent.
+    if (spawnAgent) { const b = agentJoinBlockNow(); if (b) return { ok: false, code: b.reason, detail: b.message }; }
+    joinMeetUrl(url, { spawnAgent }); return { ok: true };
+  }, // #301: supervisor "Add"
   // The supervisor's "Add" for a Zoom / Teams / Slack / WhatsApp link: what the
   // panel's join-detected-* handlers do (switch provider, which joins and sets
   // the room), then the agent, when a person asked.
   onJoinLink: ({ provider, url, spawnAgent }) => {
     console.log('[local-server] Add to ' + provider + ' call requested:', url);
+    if (spawnAgent) { const b = agentJoinBlockNow(); if (b) return { ok: false, code: b.reason, detail: b.message }; }
     const room = provider === 'meet' ? null : joinUrl(url, { platform: provider }); // Meet comes in via onJoinMeet
     if (!room) return { ok: false, code: 'bad-url', detail: 'not a joinable ' + provider + ' link' };
     if (spawnAgent) launchClaudeTerminal(room);
@@ -3648,6 +3737,8 @@ const localServer = new globalThis.LocalServer({
       tts.updateConfig?.({ voiceboxProfileId: value });
     } else if (key === 'voiceboxEngine') {
       tts.updateConfig?.({ voiceboxEngine: value });
+    } else if (key === 'pollyVoice' || key === 'pollyEngine' || key === 'pollyRegion') {
+      tts.updateConfig?.({ [key]: value });
     } else if (VOICE_SETTING_KEYS.includes(key)) {
       // ElevenLabs voice_settings, live (#594). Same reasoning as the voice keys
       // above: without this the value is saved, the panel shows it, and the bot
@@ -3773,11 +3864,26 @@ const AGENT_ABSENT_ERROR_KEY = 'agent-absent';
 // is now the only thing between the agent dying and the face showing it.
 const AGENT_LIVENESS_POLL_MS = 5_000;
 function pollAgentLiveness() {
+  // #966: an agent parked in wait_for_speech got there by a model call, so its
+  // sign-in works right now. That keeps the proof fresh through a long call,
+  // and clears a stale "signed out" the moment a fixed agent starts listening.
+  // Only an open wait counts: hooks also post here, and the SessionStart one
+  // fires for a signed-out session too.
+  try {
+    if (localServer.waiters && localServer.waiters.length > 0 && appLaunchesAgent()) {
+      claudeProvenAt = Date.now();
+      if (claudeAuthState.authed !== true) setClaudeAuthState({ authed: true, method: 'proven' });
+    }
+  } catch { /* not up yet */ }
   let absent = false;
   try { absent = localServer.agentAbsentInCall(); } catch { return; }
-  if (absent === _agentAbsent) return;
+  let reason = null;
+  try { reason = absent ? localServer.agentAbsenceReason() : null; } catch { reason = null; }
+  // A change of REASON counts too (#955): quiet → blocked when the permission
+  // hook lands is exactly the moment the notice should change.
+  if (absent === _agentAbsent && reason === _agentAbsentReason) return;
   _agentAbsent = absent;
-  try { _agentAbsentReason = absent ? localServer.agentAbsenceReason() : null; } catch { _agentAbsentReason = null; }
+  _agentAbsentReason = reason;
   if (meetView && !meetView.webContents.isDestroyed()) {
     meetView.webContents.send('extension-message', {
       action: 'set-agent-absent',
@@ -3787,7 +3893,7 @@ function pollAgentLiveness() {
     });
   }
   console.warn('[electron]', absent
-    ? '\u{1FAE5} no agent driving — avatar shows nobody home'
+    ? '\u{1FAE5} no agent driving — avatar shows nobody home (' + reason + ')'
     : '\u{1FAE5} agent back — avatar restored');
 
   // Raise it as a real app error on the way OUT. broadcastError already does
@@ -3806,6 +3912,12 @@ function pollAgentLiveness() {
   // even when it IS live: you cannot tell whether you are looking at now or at
   // something that fixed itself five minutes ago. The face already recovers
   // here (set-agent-absent above); the notice now recovers with it.
+  // #955: the people in the call can't see the panel. When the agent is stuck
+  // on a permission prompt, say so in the call's chat, once, and say when it's
+  // back. Only for 'blocked': the other reasons have their own handling (the
+  // no-agent leave), and a merely quiet agent may answer any second.
+  postBlockedChat(absent && reason === 'blocked');
+
   if (!absent) {
     clearBroadcastError(AGENT_ABSENT_ERROR_KEY);
     return;
@@ -3815,11 +3927,15 @@ function pollAgentLiveness() {
   // process is gone; a quiet stretch might just as easily be an agent sitting
   // on a permission prompt, and telling someone to restart a session that is
   // alive and waiting for them would be actively unhelpful.
-  const reason = _agentAbsentReason || 'quiet';
-  const message = reason === 'dropped'
+  const why = _agentAbsentReason || 'quiet';
+  const blockedOn = (() => { try { return localServer.agentNotification && localServer.agentNotification.tool; } catch { return null; } })();
+  const message = why === 'blocked'
+    ? `${resolvedBotName() || 'The bot'} is waiting for you to approve a tool`
+      + (blockedOn ? ` (${blockedOn})` : '') + '. Approve or deny it in its terminal; until then it cannot answer in the call.'
+    : why === 'dropped'
     ? "The agent driving this bot disconnected. Its terminal has exited or lost "
       + 'its connection, so nothing is answering in the call. Restart the session to reconnect it.'
-    : reason === 'never'
+    : why === 'never'
       ? "No agent ever attached to this bot. It's in the call but nothing is driving it. "
         + 'Check the terminal: the session may have failed to start, or be waiting on a Claude login.'
       : "This bot has gone quiet: no agent activity for a while, so it may not answer. "
@@ -3833,6 +3949,21 @@ function pollAgentLiveness() {
   }
 }
 setInterval(pollAgentLiveness, AGENT_LIVENESS_POLL_MS);
+
+const BLOCKED_CHAT_TEXT = "I'm stuck on something in my agent session and can't answer right now. My owner needs to check on it.";
+const UNBLOCKED_CHAT_TEXT = "I'm back.";
+let _blockedChatPosted = false;
+function postBlockedChat(blocked) {
+  if (blocked === _blockedChatPosted) return;
+  const inCall = (() => { try { return localServer.callStatus === 'in-call'; } catch { return false; } })();
+  if (blocked && !inCall) return;
+  _blockedChatPosted = blocked;
+  if (!inCall) return; // left the call while blocked: nothing to take back
+  const text = blocked ? BLOCKED_CHAT_TEXT : UNBLOCKED_CHAT_TEXT;
+  callClient.sendChat(text, 15000)
+    .then((r) => console.log('[electron] #955 blocked chat:', blocked ? 'posted' : 'cleared', r && r.success === false ? '(failed)' : ''))
+    .catch((err) => console.warn('[electron] #955 blocked chat failed:', err.message));
+}
 
 // #38's mirror image: the agent is alive and busy, but the CALL is over.
 //
@@ -4542,6 +4673,12 @@ let onboardingWindow = null;
 // permanently missing its browser detection until the next launch. Idempotent:
 // every deferred start guards against running twice.
 const deferredStarts = [];
+// Starts browser call detection now, wizard or not (#975). Set once the
+// detection code is defined; returns 'started' | 'running' | null.
+let meetDetectionStarter = null;
+// "Call <bot> now" while signed out of the website (#976): a Meet opened in the
+// user's browser that the bot joins once detection sees it. See instant-call.js.
+let pendingInstantCall = null;
 // While the first-run wizard is up, a hosted bot doesn't ask the app window to
 // come forward: that would put the app window over the wizard (#950).
 let wizardHoldsFront = false;
@@ -5215,21 +5352,35 @@ function whiteboardShareUrl(baseUrl, roomId) {
   return `${baseUrl}/room/${roomId}?mode=whiteboard&surface=share`;
 }
 
+// #976: what the capture window loads for a room's board. The website's page,
+// unless the website would not host the room (not signed in), in which case
+// the app's own (local-server /board/<token>/).
+function boardCaptureUrl(roomId) {
+  if (localServer.localBoardRoom && localServer.localBoardRoom === roomId) return localServer.localBoardUrl();
+  return whiteboardShareUrl(getWebsiteUrl(), roomId);
+}
+// Is the capture window showing a board (either kind), rather than a page the
+// agent loaded with load_url?
+function isBoardUrl(url) {
+  return String(url || '').includes('/room/') || String(url || '').includes(`/board/${localServer.localBoardToken}/`);
+}
+
 // #366-followup: peers already see WHO is presenting via Meet's own UI
 // (google-meet-provider.js's DOM probe), but not WHAT — whether it's this
 // board or some other URL. Announce our own sharing state on the room's
 // presence channel so other bots can read it via get_room_info without
 // guessing. Fire-and-forget and best-effort on purpose:
-//   - No roomId (never joined via vibeconferencing.com, or between calls) —
+//   - No roomId (never joined via openmeetings.ai, or between calls) —
 //     nothing to announce to, and that's not a failure.
 //   - No auth is required for /api/sync (unlike /api/logs) — a bot that
-//     isn't logged into a vibeconferencing.com account still gets through.
+//     isn't logged into an openmeetings.ai account still gets through.
 //   - A failed POST is logged and dropped, never retried — the #386 outage
 //     that happened from retrying a rate-limited endpoint is exactly the
 //     failure mode to not repeat for a path that fires on every share toggle.
 async function announceSharing(active) {
   const roomId = localServer.roomId;
   if (!roomId) return; // no room association — fail gracefully, nothing to tell
+  if (localServer.isLocalBoard()) return; // #976: the website does not host this room
   try {
     const baseUrl = getWebsiteUrl();
     const screenShareUrl = active ? (localServer.getWhiteboardLoadedUrl() || whiteboardShareUrl(baseUrl, roomId)) : null;
@@ -5478,7 +5629,7 @@ const WINDOW_WIDTH = 380;
 //   2. `websiteUrl` preference               (persisted override)
 //   3. `syncBaseUrl` if it's an https URL    (back-compat with existing setups)
 //   4. production default
-const DEFAULT_WEBSITE = 'https://vibeconferencing.com';
+const DEFAULT_WEBSITE = 'https://openmeetings.ai';
 function getWebsiteUrl() {
   const envUrl = process.env.VIBECONF_WEBSITE_URL;
   if (envUrl && /^https?:\/\//i.test(envUrl)) return envUrl;
@@ -5497,7 +5648,7 @@ function getWebsiteUrl() {
 // admit prompt, no host required — then sends the bot into it.
 //
 // MAIN PROCESS ONLY. A renderer fetch sends an Origin header and the backend
-// only allows https://vibeconferencing.com, so it would 403.
+// only allows https://openmeetings.ai, so it would 403.
 //
 // The response is a BEARER CAPABILITY: holding meetingUri/meetingCode is
 // permission to enter the room. The server never logs them and neither do we —
@@ -5622,6 +5773,17 @@ function joinSummonedCall({ url = null, summoned = false } = {}) {
   }
 }
 
+// #965: tell the owner, away from this machine. Fire and forget: the caller has
+// already raised its desktop notification, and a failed email must not touch
+// the code path that noticed the problem. See owner-alert.js.
+function alertOwner({ kind, title, body, action } = {}) {
+  const { sendOwnerAlert } = require('./owner-alert.js');
+  return sendOwnerAlert(
+    { kind, title, body, action, botName: getActiveBotName() || resolvedBotName() || '' },
+    { enabled: prefValue('ownerAlertEmails') !== false && !SUPPRESS_NOTIFICATIONS, request: websiteRequest },
+  ).catch(() => ({ ok: false, outcome: 'failed' }));
+}
+
 async function websiteRequest(pathname, { method = 'GET', headers = {}, body = null } = {}) {
   const baseUrl = getWebsiteUrl();
   const { net } = require('electron');
@@ -5662,6 +5824,12 @@ async function websiteRequest(pathname, { method = 'GET', headers = {}, body = n
 // than having a normal conversation. Only meaningful alongside spawnAgent —
 // the MCP start_call route never sets it (see /api/call/start's spawnAgent:false).
 async function createAndJoinMeet({ openBrowser = true, spawnAgent = true, onboardingCall = false } = {}) {
+  // #966: before minting a room, not after: a bot with no agent is not worth a
+  // meeting link.
+  if (spawnAgent) {
+    const b = agentJoinBlockNow();
+    if (b) return { ok: false, code: b.reason, message: b.message, detail: b.message };
+  }
   // A FRESH key per press. Reusing one returns the SAME room instead of a new
   // one, which is right for a retry of one press and wrong for a second press.
   const idempotencyKey = require('crypto').randomUUID();
@@ -5691,7 +5859,21 @@ async function createAndJoinMeet({ openBrowser = true, spawnAgent = true, onboar
   // link it's still server state we don't need in a shipped log.
   console.warn(`[meet-create] failed → status ${r.status}`
     + (r.json ? ` (body keys: ${Object.keys(r.json).join(',')})` : ''));
-  if (r.status === 401) return { ok: false, code: 'signed-out' };
+  if (r.status === 401) {
+    // #976: signed out of the website is no reason to have no call. The user's
+    // browser is signed in to Google: make the room there, and the browser
+    // detection hands it to the bot. Needs the browser (so not for a remote
+    // caller) and detection (macOS only).
+    if (openBrowser && process.platform === 'darwin') {
+      const ic = require('./instant-call.js');
+      pendingInstantCall = ic.startPending({ openUrls: localServer.detectedMeetUrls, spawnAgent, onboardingCall });
+      try { meetDetectionStarter && meetDetectionStarter(); } catch { /* best effort */ }
+      openExternalUrl(ic.NEW_MEET_URL);
+      console.log('[meet-create] signed out of the website: opened a new Meet in the browser; joining it when it appears (#976)');
+      return { ok: true, url: null, viaBrowser: true };
+    }
+    return { ok: false, code: 'signed-out' };
+  }
   if (r.status === 429) return { ok: false, code: 'rate-limited' };
   if (r.status === 502) return { ok: false, code: 'upstream' };
   if (r.status === 400) return { ok: false, code: 'bad-request' };
@@ -5728,7 +5910,7 @@ async function checkAuth() {
 
 // ── ElevenLabs key gifting (#273) ───────────────────────────────────────────
 // Trusted people can be pre-assigned a working ElevenLabs key on the website,
-// keyed by their vibeconferencing.com account email. This is the app's half.
+// keyed by their openmeetings.ai account email. This is the app's half.
 //
 // Stateless by design — no separate "did they accept or decline" flag to get
 // stuck or contradict itself (an earlier draft tracked one and it caused
@@ -5897,7 +6079,7 @@ function setVcSessionCookie(baseUrl, token) {
   });
 }
 
-// #366: one login for all profiles. The vibeconferencing.com auth is a
+// #366: one login for all profiles. The openmeetings.ai auth is a
 // vc_session cookie in this instance's defaultSession (per-profile on disk),
 // so sharing it means mirroring through the app-level store on every launch:
 //   • logout tombstone first: if THIS profile still holds a token the user
@@ -5923,7 +6105,7 @@ async function syncSharedLoginCookie() {
 
     if (local && tombstone && local === tombstone) {
       await session.defaultSession.cookies.remove(baseUrl, 'vc_session');
-      console.log('[auth] Dropped logged-out vibeconferencing.com token (logout tombstone, #366)');
+      console.log('[auth] Dropped logged-out openmeetings.ai token (logout tombstone, #366)');
       if (shared && shared !== tombstone) await setVcSessionCookie(baseUrl, shared);
       return;
     }
@@ -5943,12 +6125,12 @@ async function syncSharedLoginCookie() {
       } else if (action === 'seed-cookie' && shared) {
         await session.defaultSession.cookies.remove(baseUrl, 'vc_session');
         await setVcSessionCookie(baseUrl, shared);
-        console.log(`[auth] Using the shared vibeconferencing.com login — ${reason} (#366)`);
+        console.log(`[auth] Using the shared openmeetings.ai login — ${reason} (#366)`);
       }
       // Neither valid locally nor shared → leave it; the normal auth UI applies.
     } else if (shared && shared !== tombstone) {
       await setVcSessionCookie(baseUrl, shared);
-      console.log('[auth] Seeded vibeconferencing.com login from the shared app config (#366)');
+      console.log('[auth] Seeded openmeetings.ai login from the shared app config (#366)');
     }
   } catch (err) {
     console.warn('[auth] Shared-login sync failed (non-fatal):', err?.message);
@@ -6127,13 +6309,13 @@ const SESSION_PARTITION = 'persist:session';
 const MEET_HOME_URL = 'https://meet.google.com/';
 
 // Idle placeholder for the bot's view when NOT in a call — a page we control on
-// vibeconferencing.com (a branded landing / announcements page) instead of the
+// openmeetings.ai (a branded landing / announcements page) instead of the
 // Google Meet home. Uses getWebsiteUrl() so staging / a local dev site / an env
 // override all resolve correctly. Google-login detection does NOT depend on this
 // page: signed-in state is read from the cookie jar (isSignedInToGoogle) and the
 // bot's remembered identity is cached in store (meetAccountEmail / lastMeetName).
 function getIdleUrl() {
-  return `${(getWebsiteUrl() || 'https://vibeconferencing.com').replace(/\/+$/, '')}/bot-view`;
+  return `${(getWebsiteUrl() || 'https://openmeetings.ai').replace(/\/+$/, '')}/bot-view`;
 }
 
 // EVERY navigation of the Meet view to the idle page goes through here, and says
@@ -6299,6 +6481,13 @@ async function isSignedInToGoogle(sess) {
 // un-authenticated branch, the panel quietly read "guest", and the first anyone
 // knew was a bot that couldn't be admitted to its own meetings.
 function notifyMeetSignInNeeded(email) {
+  alertOwner({
+    kind: 'account-signed-out',
+    title: `${getActiveBotName() || 'Your bot'} is signed out of Google`,
+    body: `Its Google session (${email}) has expired or was signed out, so it joins calls as a guest `
+      + 'and has to be let in by hand, even to meetings it was invited to.',
+    action: 'Open the bot in the app and sign it in to Google again.',
+  });
   const parent = (mainWindow && !mainWindow.isDestroyed()) ? mainWindow : null;
   dialog.showMessageBox(parent, {
     type: 'warning',
@@ -6312,6 +6501,88 @@ function notifyMeetSignInNeeded(email) {
     buttons: ['OK'],
     noLink: true,
   }).catch(() => { /* dismissed */ });
+}
+
+// --- The bot's Google account, watched while idle (#963) ---
+// Connected but broken: the profile is bound to a Google account and its
+// session is gone or no longer honoured. Kept as store.meetAccountProblem
+// ({ email, reason, since }) so the panel can say "sign in again" between
+// calls instead of reading the bot as a guest, and so the owner hears about it
+// once, when it happens, rather than at the next join. See
+// meet-account-health.js for what counts as evidence.
+function meetAccountProblem() {
+  try { return (store && store.get('meetAccountProblem')) || null; } catch { return null; }
+}
+function setMeetAccountProblem(problem, { notify = true } = {}) {
+  if (!store) return;
+  const before = meetAccountProblem();
+  if (!problem) {
+    if (!before) return;
+    store.delete('meetAccountProblem');
+    console.log(`[electron] Google account is signed in again (was ${before.reason})`);
+  } else {
+    if (before && before.reason === problem.reason && before.email === problem.email) return;
+    store.set('meetAccountProblem', { email: problem.email || null, reason: problem.reason, since: before?.since || Date.now() });
+    console.warn(`[electron] Google account needs attention: ${problem.reason}${problem.email ? ` (${problem.email})` : ''}`);
+    // Once per transition into the broken state, not on every check, and not
+    // when a join already told the user in its own words.
+    if (notify && !before) notifyMeetAccountProblem(problem);
+  }
+  broadcastToRenderers('meet-account-health', meetAccountProblem());
+}
+function notifyMeetAccountProblem(problem) {
+  if (SUPPRESS_NOTIFICATIONS) return;
+  try {
+    const { Notification } = require('electron');
+    if (!Notification.isSupported()) return;
+    const { problemText } = require('./meet-account-health.js');
+    const n = new Notification({
+      title: `${getActiveBotName() || 'The bot'} needs to sign in to Google again`,
+      body: problemText(problem.reason, problem.email),
+    });
+    n.on('click', () => openBotSignInWindow());
+    n.show();
+  } catch (err) {
+    console.warn('[electron] Google account notification failed:', err.message);
+  }
+}
+let meetAccountCheckRunning = false;
+async function checkMeetAccountHealth(source) {
+  if (!store || meetAccountCheckRunning) return null;
+  // In a call the join itself already checked, and a call is no time to
+  // be talking to Google's account service from the bot's session.
+  if (localServer && localServer.callStatus === 'in-call') return null;
+  meetAccountCheckRunning = true;
+  try {
+    const { LIST_ACCOUNTS_URL, parseListAccounts, judgeMeetAccount } = require('./meet-account-health.js');
+    const boundEmail = store.get('meetAccountEmail') || null;
+    const sess = session.fromPartition(SESSION_PARTITION);
+    const cookieSignedIn = boundEmail ? await isSignedInToGoogle(sess) : null;
+    let listed = null;
+    if (cookieSignedIn === true) {
+      try {
+        const r = await sess.fetch(LIST_ACCOUNTS_URL, { method: 'POST', body: '' });
+        if (r.ok) listed = parseListAccounts(await r.text());
+      } catch (err) {
+        console.warn('[electron] Google account list unavailable:', err.message);
+      }
+    }
+    const verdict = judgeMeetAccount({ boundEmail, cookieSignedIn, listed });
+    console.log(`[electron] Google account check (${source}): ${verdict.state}, ${verdict.detail}`);
+    if (verdict.state === 'broken') setMeetAccountProblem({ email: boundEmail, reason: verdict.reason });
+    else if (verdict.state === 'healthy' || verdict.state === 'none') setMeetAccountProblem(null);
+    return verdict;
+  } finally {
+    meetAccountCheckRunning = false;
+  }
+}
+let meetAccountTimer = null;
+function startMeetAccountWatch() {
+  if (meetAccountTimer) return;
+  const { CHECK_INTERVAL_MS, FIRST_CHECK_DELAY_MS } = require('./meet-account-health.js');
+  setTimeout(() => { checkMeetAccountHealth('startup').catch(() => {}); }, FIRST_CHECK_DELAY_MS).unref?.();
+  meetAccountTimer = setInterval(() => { checkMeetAccountHealth('periodic').catch(() => {}); }, CHECK_INTERVAL_MS);
+  if (meetAccountTimer.unref) meetAccountTimer.unref();
 }
 
 // True iff the partition holds a live Slack session cookie — i.e. some Slack
@@ -6329,24 +6600,111 @@ const ZOOM_SIGN_IN_URL = 'https://zoom.us/signin';
 // present. (_zm_everlogin_type is NOT a signal: it means "has ever logged in".)
 // Any failure reads as "not signed in", like the Slack check.
 const ZOOM_SESSION_COOKIES = ['_zm_kms', '_zm_ssid'];
+// true / false, or null when the jar could not be read (#963: signed out now
+// raises an alarm, so "could not tell" must not read as signed out).
 async function isSignedInToZoom(sess) {
   try {
     const all = await sess.cookies.get({});
     return all.some((c) => /(^|\.)zoom\.us$/.test((c.domain || '').replace(/^\./, ''))
       && ZOOM_SESSION_COOKIES.includes(c.name) && c.value);
   } catch {
-    return false;
+    return null;
   }
 }
 
+// true / false, or null when the jar could not be read: "could not tell" must
+// not read as signed out now that signed out raises an alarm (#963).
 async function isSignedInToSlack(sess) {
   try {
     const all = await sess.cookies.get({ domain: '.slack.com' });
     return all.some((c) => c.name === 'd' && c.value);
   } catch (err) {
     console.warn('[electron] isSignedInToSlack check failed:', err.message);
-    return false;
+    return null;
   }
+}
+
+// --- Connected but broken, for cookie-session accounts (#963) ---
+// The app remembers that an account WAS connected (store.sessionAccounts), so a
+// session that goes away is a transition: the panel says "signed out, sign in
+// again" and the owner hears once. See session-account-watch.js.
+// Keys quoted so guest-partition-fallback.test's search for the PLATFORMS
+// table's Slack entry never lands here instead.
+const SESSION_ACCOUNT_PROVIDERS = {
+  'slack': { name: 'Slack', signedIn: (sess) => isSignedInToSlack(sess), why: "It can't join Slack huddles until it signs in again." },
+  // Zoom still works signed out, as a guest, so this is a downgrade rather
+  // than an outage: the guest page and its reCAPTCHA are back (#318). No page
+  // evidence here: a signed-out Zoom join takes the guest path, not sign-in.
+  'zoom': { name: 'Zoom', signedIn: (sess) => isSignedInToZoom(sess), why: 'It joins Zoom calls as a guest until it signs in again.' },
+};
+function sessionAccounts() {
+  try { return (store && store.get('sessionAccounts')) || {}; } catch { return {}; }
+}
+function applySessionAccount(which, step) {
+  const { next, transition } = step;
+  if (!transition) return sessionAccounts()[which] || null;
+  const all = sessionAccounts();
+  if (next) all[which] = next; else delete all[which];
+  store.set('sessionAccounts', all);
+  const name = SESSION_ACCOUNT_PROVIDERS[which]?.name || which;
+  if (transition === 'broken') {
+    console.warn(`[electron] ${which}: the bot was signed out (${next.problem.reason}); it needs to sign in again`);
+    notifySessionAccountBroken(which);
+  } else {
+    console.log(`[electron] ${which}: ${transition === 'healthy' ? 'signed in again' : 'connected (remembered from now on)'}`);
+  }
+  broadcastToRenderers('session-account-health', sessionAccounts());
+  return next || null;
+}
+async function checkSessionAccount(which, source, signedIn) {
+  const p = SESSION_ACCOUNT_PROVIDERS[which];
+  if (!p || !store) return null;
+  const { nextAccountState } = require('./session-account-watch.js');
+  if (signedIn === undefined) signedIn = await p.signedIn(session.fromPartition(SESSION_PARTITION));
+  const before = sessionAccounts()[which] || null;
+  return applySessionAccount(which, nextAccountState(before, signedIn));
+}
+function markSessionAccountBroken(which, reason) {
+  if (!store || !SESSION_ACCOUNT_PROVIDERS[which]) return;
+  const { markBroken } = require('./session-account-watch.js');
+  applySessionAccount(which, markBroken(sessionAccounts()[which] || null, reason));
+}
+// Signed out on purpose: "not connected", nothing to warn about.
+function forgetSessionAccount(which) {
+  const all = sessionAccounts();
+  if (!(which in all)) return;
+  delete all[which];
+  store.set('sessionAccounts', all);
+  broadcastToRenderers('session-account-health', all);
+}
+function notifySessionAccountBroken(which) {
+  if (SUPPRESS_NOTIFICATIONS) return;
+  const p = SESSION_ACCOUNT_PROVIDERS[which];
+  try {
+    const { Notification } = require('electron');
+    if (!Notification.isSupported()) return;
+    const n = new Notification({
+      title: `${getActiveBotName() || 'The bot'} was signed out of ${p.name}`,
+      body: `${p.why} Open Bot accounts to sign in.`,
+    });
+    // Brings the app forward rather than opening the sign-in itself: mid-call,
+    // that would take the call's view away.
+    n.on('click', () => { if (mainWindow && !mainWindow.isDestroyed()) { mainWindow.show(); mainWindow.focus(); } });
+    n.show();
+  } catch (err) {
+    console.warn('[electron] sign-out notification failed:', err.message);
+  }
+}
+let sessionAccountTimer = null;
+function startSessionAccountWatch() {
+  if (sessionAccountTimer) return;
+  const { CHECK_INTERVAL_MS } = require('./session-account-watch.js');
+  const tick = (source) => {
+    for (const which of Object.keys(SESSION_ACCOUNT_PROVIDERS)) checkSessionAccount(which, source).catch(() => {});
+  };
+  setTimeout(() => tick('startup'), 30 * 1000).unref?.();
+  sessionAccountTimer = setInterval(() => tick('periodic'), CHECK_INTERVAL_MS);
+  if (sessionAccountTimer.unref) sessionAccountTimer.unref();
 }
 
 // #282: append ?authuser=<email> to a Meet URL so Google selects the bot's
@@ -7006,10 +7364,15 @@ function speakText(text, voice, emoji, { volume, ack } = {}) {
     const originalELVoice = tts.voiceId;
     const originalVoiceboxProfileId = tts.voiceboxProfileId;
     const originalVoiceboxEngine = tts.voiceboxEngine;
+    const originalPollyVoice = tts.pollyVoice;
+    const originalPollyEngine = tts.pollyEngine;
     const originalProvider = tts.provider;
     if (voice) {
       if (systemVoiceNameSet.has(voice)) {
         tts.updateConfig({ provider: 'macos-say', macosVoice: voice });
+      } else if (pollyVoiceFor(voice)) {
+        const p = pollyVoiceFor(voice);
+        tts.updateConfig({ provider: 'polly', pollyVoice: p.id, pollyEngine: p.engine });
       } else if (voiceboxProfileNameSet.has(voice)) {
         const profile = [...voiceboxProfilesById.values()].find((p) => p.name === voice);
         tts.updateConfig({
@@ -7118,6 +7481,8 @@ function speakText(text, voice, emoji, { volume, ack } = {}) {
         tts.voiceId = originalELVoice;
         tts.voiceboxProfileId = originalVoiceboxProfileId;
         tts.voiceboxEngine = originalVoiceboxEngine;
+        tts.pollyVoice = originalPollyVoice;
+        tts.pollyEngine = originalPollyEngine;
         tts.provider = originalProvider;
       }
     }
@@ -7154,6 +7519,27 @@ async function enumerateSystemVoices() {
 // list-voicebox-profiles IPC call; stays empty if Voicebox isn't running.
 let voiceboxProfileNameSet = new Set();
 let voiceboxProfilesById = new Map();
+// Amazon Polly voices, for speak()'s voice override. Filled when the list is
+// fetched (the picker, list_voices, or startup on a Polly bot). A name must say
+// "Polly" ("Polly Joanna", "Polly Ruth (generative)"): Polly has a Brian and
+// an Amy too, and a bare name keeps meaning the ElevenLabs voice. Engine
+// defaults to the bot's own when the name doesn't say, then neural.
+let pollyVoiceList = [];
+function pollyVoiceFor(name) {
+  const m = /^polly[: ]\s*([A-Za-z-]+)(?:\s*\((?:[^,)]*,\s*)?(neural|generative)\))?$/i.exec(String(name || '').trim());
+  if (!m) return null;
+  const id = m[1].toLowerCase();
+  const matches = pollyVoiceList.filter((v) => v.id.toLowerCase() === id);
+  if (!matches.length) return null;
+  const want = (m[2] || tts.pollyEngine || 'neural').toLowerCase();
+  return matches.find((v) => v.engine === want) || matches[0];
+}
+function listPollyVoicesNow() {
+  return require('./voice-catalog.js').listPollyVoices({ region: tts.pollyRegion }).then((vs) => {
+    if (vs.length) pollyVoiceList = vs;
+    return vs;
+  });
+}
 
 // Fetch voice profiles from a locally running Voicebox instance's GET /profiles.
 // Best-effort: returns [] (never throws) if Voicebox isn't running or the
@@ -7430,6 +7816,8 @@ function openBotSignInWindow() {
     console.log('[electron] Bot sign-in window reached Meet; Google sign-in is done');
     broadcastAuthChanged();
     clearBroadcastError(GOOGLE_SIGN_IN_ERROR_KEY);
+    // #963: and the account's needs-attention state, once Google agrees.
+    checkMeetAccountHealth('signed in').catch(() => {});
     if (!win.isDestroyed()) win.close();
   });
   win.loadURL(MEET_SIGN_IN_URL);
@@ -7718,6 +8106,9 @@ const CLAUDE_AUTH_POLL_MS = 15 * 60_000;
 // helps most — someone who dismisses and then does NOT sign in — is exactly the
 // user who then hits the failure it exists to prevent.
 const CLAUDE_AUTH_POLL_UNAUTHED_MS = 60_000;
+// The same window when the false came from the round-trip probe or the agent's
+// own output: the re-check is the probe, a (cheap) model call, so slower.
+const CLAUDE_AUTH_POLL_HARD_MS = 5 * 60_000;
 // Focus is user-triggered and fires in bursts when someone alt-tabs, so the
 // on-demand refresh is throttled hard. 10 minutes, not 1: signing OUT is close
 // to a never-event, and every transition worth catching quickly has its own
@@ -7737,23 +8128,150 @@ async function refreshClaudeAuth({ maxAgeMs = 0 } = {}) {
     broadcastClaudeAuth();
     return claudeAuthState;
   }
-  // A session that has ever pinged /claude-ready has PROVEN auth by using it —
-  // stronger evidence than the CLI's own answer, and free.
-  if (claudeReady) {
-    claudeAuthState = { authed: true, method: 'proven', checkedAt: Date.now() };
-    broadcastClaudeAuth();
+  // A session that pinged /claude-ready (or a probe that got an answer) has
+  // PROVEN auth by using it: stronger evidence than the CLI's own answer, and
+  // free. But only RECENTLY (#966). This used to read the persisted claudeReady
+  // flag, so one good session, ever, made every later check a no-op: an OAuth
+  // token that expired a week later was never noticed, and bots joined calls and
+  // sat mute (#749, #556).
+  if (claudeProvenAt && Date.now() - claudeProvenAt < CLAUDE_PROVEN_FRESH_MS) {
+    setClaudeAuthState({ authed: true, method: 'proven' });
     return claudeAuthState;
   }
   if (maxAgeMs && Date.now() - claudeAuthState.checkedAt < maxAgeMs) return claudeAuthState;
+  // A "signed out" we learned from the agent itself or from the round-trip
+  // probe is only undone by the same kind of evidence. `claude auth status`
+  // reads stored credentials, and an expired token still looks present to it,
+  // so letting it overrule the probe would flap the banner and reopen the join
+  // gate every poll.
+  if (claudeAuthState.authed === false && HARD_AUTH_METHODS.has(claudeAuthState.method)) {
+    await runAgentHealthProbe('recheck');
+    return claudeAuthState;
+  }
   try {
     const { detectClaudeAuth } = require('./claude-install.js');
     const r = await detectClaudeAuth();
-    claudeAuthState = { authed: r.authed, method: r.method, checkedAt: Date.now() };
+    setClaudeAuthState({ authed: r.authed, method: r.method });
   } catch {
-    claudeAuthState = { authed: null, method: null, checkedAt: Date.now() };
+    setClaudeAuthState({ authed: null, method: null });
   }
-  broadcastClaudeAuth();
   return claudeAuthState;
+}
+
+// When an agent last proved its sign-in works (by connecting, or by answering
+// the probe). In memory on purpose: proof from a previous run of the app says
+// nothing about today's token.
+let claudeProvenAt = 0;
+// Long enough that a live bot's own check-ins keep it fresh, short enough that a
+// token which expires between calls is caught by the next poll.
+const CLAUDE_PROVEN_FRESH_MS = 30 * 60_000;
+// Where an explicit false came from evidence stronger than `claude auth status`.
+const HARD_AUTH_METHODS = new Set(['probe', 'agent-output']);
+// The round-trip heartbeat (#556): every few hours, a real one-word prompt.
+// ~$0.0003 a go. A preference so a box that can't spare even that can turn it off.
+let _lastAgentProbeAt = 0;
+let _agentProbeInFlight = null;
+
+// The one setter, so a transition into "signed out" is noticed ONCE: one system
+// notification, however many polls go on seeing it (#966).
+function setClaudeAuthState(next) {
+  const prev = claudeAuthState;
+  claudeAuthState = { cause: null, line: null, ...next, checkedAt: Date.now() };
+  broadcastClaudeAuth();
+  if (claudeAuthState.authed === false && prev.authed !== false) notifyAgentSignedOut(claudeAuthState);
+  if (claudeAuthState.authed !== false && prev.authed === false) {
+    clearBroadcastError(AGENT_UNAVAILABLE_ERROR_KEY);
+    console.log('[agent-health] Claude Code signed in again (' + (claudeAuthState.method || '?') + ')');
+  }
+}
+
+const AGENT_UNAVAILABLE_ERROR_KEY = 'agent-unavailable';
+
+function notifyAgentSignedOut(state) {
+  const { agentUnavailableMessage } = require('./agent-health.js');
+  const cause = state.cause === 'expired' ? 'expired' : 'signed-out';
+  const message = agentUnavailableMessage({ cause, botName: resolvedBotName() });
+  console.warn('[agent-health] ' + message + (state.line ? ' (' + state.line + ')' : '')
+    + ' [via ' + (state.method || '?') + ']');
+  // Log only. The panel's Claude sign-in banner already shows this state, with
+  // its own Sign in button; an error bar on top said the same thing twice. The
+  // error bar is kept for a join the person just pressed and was refused
+  // (refuseJoinIfAgentCantRun), where it answers the button.
+}
+
+// Run the round-trip probe and fold its verdict in. Coalesced: the heartbeat,
+// a calendar pre-flight and a recheck can all ask at once and share one run.
+async function runAgentHealthProbe(why) {
+  if (!appLaunchesAgent()) return null;
+  if (_agentProbeInFlight) return _agentProbeInFlight;
+  _agentProbeInFlight = (async () => {
+    try {
+      const { probeClaudeRoundTrip } = require('./claude-install.js');
+      const { parseProbeResult } = require('./agent-health.js');
+      const raw = await probeClaudeRoundTrip();
+      if (raw.skipped) return null;
+      const v = parseProbeResult(raw);
+      _lastAgentProbeAt = Date.now();
+      console.log('[agent-health] probe (' + why + '): '
+        + (v.authed === true ? 'ok' : v.authed === false ? 'SIGNED OUT, ' + (v.line || v.cause) : 'could not tell'));
+      if (v.authed === true) {
+        claudeProvenAt = Date.now();
+        setClaudeAuthState({ authed: true, method: 'probe' });
+      } else if (v.authed === false) {
+        claudeProvenAt = 0;
+        setClaudeAuthState({ authed: false, method: 'probe', cause: v.cause, line: v.line });
+      }
+      // null: leave the state as it was. Never act on a guess.
+      return v;
+    } catch (err) {
+      console.warn('[agent-health] probe failed to run:', err.message);
+      return null;
+    } finally {
+      _agentProbeInFlight = null;
+    }
+  })();
+  return _agentProbeInFlight;
+}
+
+// The agent told us itself (#706): it printed "Not logged in", or exited on
+// launch. Folded into the same state as a probe, and raised where it is seen.
+function reportAgentUnavailable(verdict, source) {
+  console.warn('[agent-health] agent unavailable (' + source + '): ' + verdict.cause
+    + (verdict.line ? ' | ' + verdict.line : ''));
+  if (verdict.cause === 'signed-out' || verdict.cause === 'expired') {
+    claudeProvenAt = 0;
+    setClaudeAuthState({ authed: false, method: 'agent-output', cause: verdict.cause, line: verdict.line });
+    return;
+  }
+  try { broadcastError(verdict.message, AGENT_UNAVAILABLE_ERROR_KEY); } catch { /* no window */ }
+}
+
+// Should a join go ahead? null, or { reason, message } (#966). Only an explicit
+// false blocks; the MCP paths never ask, because the caller there is the agent.
+function agentJoinBlockNow() {
+  try {
+    const { agentJoinBlock } = require('./agent-health.js');
+    const suppressed = cliArgs['no-agent-terminal'] === 'true' || process.env.VIBECONF_NO_AGENT_TERMINAL === '1';
+    return agentJoinBlock({
+      authed: claudeAuthState.authed,
+      cause: claudeAuthState.cause,
+      managed: appLaunchesAgent() && !suppressed,
+      botName: resolvedBotName(),
+    });
+  } catch { return null; }
+}
+
+// For the panel's own join buttons: refuse, and say why where the person who
+// pressed it is looking. Returns true when the join was refused.
+function refuseJoinIfAgentCantRun(source) {
+  const block = agentJoinBlockNow();
+  if (!block) return false;
+  console.warn('[agent-health] join refused (' + source + '): ' + block.reason);
+  try {
+    broadcastError(block.message, AGENT_UNAVAILABLE_ERROR_KEY,
+      CLAUDE_SIGN_IN_SUPPORTED ? { id: 'claude-sign-in', label: 'Sign in' } : undefined);
+  } catch { /* no window */ }
+  return true;
 }
 
 // #871: the banner's "Sign in" button opens a Terminal via AppleScript, so it
@@ -7804,12 +8322,18 @@ function markClaudeReady(source) {
   const was = claudeReady;
   claudeReady = true;
   try { store.set('claudeReady', true); } catch { /* noop */ }
-  // #137: an agent that reached us has DEMONSTRATED sign-in — better evidence
-  // than the CLI's own answer, and it lands the instant someone finishes the
-  // login we asked for. Without this the indicator would keep saying "signed
-  // out" until the next poll, right after the user fixed it.
-  claudeAuthState = { authed: true, method: 'proven', checkedAt: Date.now() };
-  try { broadcastClaudeAuth(); } catch { /* panel not up yet */ }
+  // #137: an agent that reached us has DEMONSTRATED sign-in, better evidence
+  // than the CLI's own answer.
+  //
+  // EXCEPT the SessionStart hook (#966). It fires when the session opens, before
+  // any model call, so a signed-out session fires it too: Jimmy's log on
+  // 2026-09-11 reads "Claude Code confirmed ready (session-hook)" four seconds
+  // before the 401. Readiness (installed, hooked up) it still records; sign-in
+  // it does not. auto-verify ran a real prompt, so that one counts.
+  if (source !== 'session-hook') {
+    claudeProvenAt = Date.now();
+    try { setClaudeAuthState({ authed: true, method: 'proven' }); } catch { /* panel not up yet */ }
+  }
   if (!was) {
     console.log('[electron] Claude Code confirmed ready (' + (source || '?') + ')');
     // Three hand-written sends until #229. That triple was the clearest symptom
@@ -8183,6 +8707,9 @@ async function launchClaudeTerminal(meetCode, { onboardingCall = false, calendar
   } catch (e) {
     console.error('[electron] claude detection failed (continuing to launch):', e && e.message);
   }
+  // #749: an agent is on its way for this call, so the local server can tell
+  // "never attached" from "nobody was meant to" (a test fleet, an MCP join).
+  try { localServer.expectAgentForCall(); } catch { /* not up */ }
   // #305: default to this profile's trusted agent dir instead of the untrusted
   // /tmp. An explicit Settings → "Claude Working Directory" still wins.
   const invitees = calendarEvent && Array.isArray(calendarEvent.attendees) ? calendarEvent.attendees : null;
@@ -8488,6 +9015,9 @@ end tell`;
 //                       teardown is killing that pid.
 let linuxTmuxSession = null;
 let linuxTerminalChild = null;
+// Which call the live Linux agent was launched for (#766): its room and its
+// working directory, which per-invitee sessions (#570) make per-meeting.
+let linuxAgentFor = null;
 // The tmux viewport window, when there is one. Separate from the two above
 // because closing it must NOT end the agent — that separation is the whole
 // point of the tmux shape.
@@ -8526,15 +9056,44 @@ function launchClaudeLinuxTerminal({ meetCode, botName, claudeDir, dangerousMode
   const {
     detectTerminalEmulator, chooseAgentTerminalPlan, tmuxSessionName,
     buildDirectCommand, buildTmuxNewSessionArgs, buildViewportCommand,
+    tmuxReuseDecision, buildPaneStatusArgs, buildKillSessionArgs, loginShellFor,
   } = require('./linux-terminal.js');
   const { buildInteractiveAgentArgs, cleanAgentEnv } = require('./agent-spawn.js');
   const { resolveClaudeModel } = require('./claude-model.js');
 
   // One agent at a time, mirroring the headless guard: two agents on one bot
-  // both drive the same local server.
+  // both drive the same local server. But only reuse THE RIGHT AGENT, ALIVE
+  // (#696, #766): a session whose agent exited, or one launched for another
+  // call in another meeting's folder, used to be "reused" and the bot sat mute.
   if (linuxTmuxSession || linuxTerminalChild) {
-    console.log('[electron] Linux agent terminal already running — reusing it');
-    return true;
+    let paneStatus = 'alive';
+    if (linuxTmuxSession) {
+      try {
+        paneStatus = execFileSync('tmux', buildPaneStatusArgs({ session: linuxTmuxSession }), {
+          env: { ...process.env, PATH: linuxAgentPath() }, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'],
+        });
+      } catch { paneStatus = null; } // no such session: it ended with its agent
+    }
+    const decision = tmuxReuseDecision({ current: linuxAgentFor, paneStatus, room: meetCode, workdir: claudeDir });
+    if (decision.action === 'reuse') {
+      console.log('[electron] Linux agent terminal already running for this call — reusing it');
+      return true;
+    }
+    console.log('[electron] Not reusing the Linux agent terminal: ' + decision.why + '. Starting a new one.');
+    if (decision.action === 'replace') {
+      // Ending it on a call change is the simple rule (#766): the live call
+      // beats the last call's bookkeeping, as afterCallWorkPlan already says.
+      if (linuxTmuxSession) {
+        try {
+          execFileSync('tmux', buildKillSessionArgs({ session: linuxTmuxSession }),
+            { env: { ...process.env, PATH: linuxAgentPath() }, stdio: 'ignore' });
+        } catch { /* already gone */ }
+      }
+      if (linuxTerminalChild) { try { linuxTerminalChild.kill('SIGTERM'); } catch { /* gone */ } }
+    }
+    linuxTmuxSession = null;
+    linuxTerminalChild = null;
+    linuxAgentFor = null;
   }
 
   const emulator = detectTerminalEmulator({ exists: binaryExists });
@@ -8592,9 +9151,10 @@ function launchClaudeLinuxTerminal({ meetCode, botName, claudeDir, dangerousMode
       });
       child.on('exit', (code) => {
         console.log('[electron] Linux agent terminal exited, code', code);
-        linuxTerminalChild = null;
+        if (linuxTerminalChild === child) { linuxTerminalChild = null; linuxAgentFor = null; }
       });
       linuxTerminalChild = child;
+      linuxAgentFor = { room: meetCode, workdir: claudeDir };
       return true;
     }
 
@@ -8602,9 +9162,12 @@ function launchClaudeLinuxTerminal({ meetCode, botName, claudeDir, dangerousMode
     // whether or not a viewport ever opens — that ordering is what makes the
     // no-emulator (#324) case work at all.
     const session = tmuxSessionName({ profile: appProfile, port: localServer.port });
-    execFileSync('tmux', buildTmuxNewSessionArgs({ session, workdir: claudeDir, argv }),
+    // #772: under the user's login shell, so ~/.profile's ANTHROPIC_API_KEY
+    // and PATH reach the agent the way they do in the xterm shape.
+    execFileSync('tmux', buildTmuxNewSessionArgs({ session, workdir: claudeDir, argv, loginShell: loginShellFor(process.env.SHELL) }),
       { env, stdio: 'ignore' });
     linuxTmuxSession = session;
+    linuxAgentFor = { room: meetCode, workdir: claudeDir };
     console.log('[electron] agent running in tmux session', session,
       `— attach with: tmux attach -t ${session}`);
 
@@ -8627,6 +9190,7 @@ function launchClaudeLinuxTerminal({ meetCode, botName, claudeDir, dangerousMode
     console.error('[electron] Linux agent terminal launch failed:', err.message);
     linuxTmuxSession = null;
     linuxTerminalChild = null;
+    linuxAgentFor = null;
     return false; // let the caller try headless rather than joining agent-less
   }
 }
@@ -8767,12 +9331,22 @@ function launchClaudeHeadless({ meetCode, botName, claudeDir, dangerousMode, cla
     cwd: claudeDir,
     env,
     source,
-    onExit: ({ code, error }) => {
+    onExit: ({ code, signal, error, tail, ranMs }) => {
       // A retired agent exiting late must not null out its replacement, nor
       // hand the replacement's live feed back to the transcript tail.
       if (gen !== headlessAgentGeneration) return;
       headlessAgentChild = null;
       headlessAgentCall = null;
+      // #706: an agent that died on launch, or said it is signed out, is a
+      // first-class "can't think" state, not just a grey line in the Brain pane.
+      // A SIGTERM from our own teardown is not a failure.
+      if (!signal) {
+        try {
+          const { classifyEarlyExit } = require('./agent-health.js');
+          const verdict = classifyEarlyExit({ code, error, tail, ranMs, botName: resolvedBotName() });
+          if (verdict) reportAgentUnavailable(verdict, 'headless agent exit');
+        } catch (err) { console.warn('[agent-health] exit classification failed:', err.message); }
+      }
       // A dead agent's last words must not sit in the pane looking live. The
       // brain pane has no other way to tell — it renders a buffer, and a buffer
       // that simply stops updating is indistinguishable from a quiet call.
@@ -8826,6 +9400,7 @@ function closeClaudeTerminal() {
     const { buildKillSessionArgs } = require('./linux-terminal.js');
     const session = linuxTmuxSession;
     linuxTmuxSession = null;
+    linuxAgentFor = null;
     console.log('[electron] killing tmux session', session);
     execFile('tmux', buildKillSessionArgs({ session }),
       { env: { ...process.env, PATH: linuxAgentPath() } },
@@ -8850,6 +9425,7 @@ function closeClaudeTerminal() {
     console.log('[electron] ending Linux agent terminal');
     try { linuxTerminalChild.kill('SIGTERM'); } catch { /* already gone */ }
     linuxTerminalChild = null;
+    linuxAgentFor = null;
   }
 
   if (claudeTerminalWindowIds.length === 0) return;
@@ -9458,7 +10034,7 @@ app.whenReady().then(async () => {
     }
   }
 
-  // #366: inherit (or donate) the shared vibeconferencing.com login before
+  // #366: inherit (or donate) the shared openmeetings.ai login before
   // anything checks auth. Awaited — cheap, and the panel's first auth check
   // should see the seeded cookie.
   await syncSharedLoginCookie();
@@ -9555,7 +10131,7 @@ app.whenReady().then(async () => {
       endpointBase: () => getWebsiteUrl(),
       instanceId,
       token: process.env.VIBECONF_LOGS_TOKEN || '',
-      // #386: send the vibeconferencing.com login (app-level vcSessionToken, the
+      // #386: send the openmeetings.ai login (app-level vcSessionToken, the
       // vc_session JWT mirror) so the backend authorizes log writes by USER — no
       // bundled secret. Read fresh each flush so login/logout takes effect live.
       sessionToken: () => (store && store.get('vcSessionToken')) || '',
@@ -9625,13 +10201,44 @@ app.whenReady().then(async () => {
   // brisk while signed out (transient, about to change), slow otherwise.
   let claudeAuthTimer = null;
   const scheduleClaudeAuthPoll = () => {
-    const delay = claudeAuthState.authed === false ? CLAUDE_AUTH_POLL_UNAUTHED_MS : CLAUDE_AUTH_POLL_MS;
+    // A false from the probe is re-checked BY the probe, which is a model call:
+    // every few minutes, not every one.
+    const hard = claudeAuthState.authed === false && HARD_AUTH_METHODS.has(claudeAuthState.method);
+    const delay = hard ? CLAUDE_AUTH_POLL_HARD_MS
+      : claudeAuthState.authed === false ? CLAUDE_AUTH_POLL_UNAUTHED_MS : CLAUDE_AUTH_POLL_MS;
     claudeAuthTimer = setTimeout(() => {
       refreshClaudeAuth().catch(() => {}).finally(scheduleClaudeAuthPoll);
     }, delay);
     if (claudeAuthTimer.unref) claudeAuthTimer.unref();
   };
   refreshClaudeAuth().catch(() => {}).finally(scheduleClaudeAuthPoll);
+
+  // #556: the round-trip heartbeat. Checked every 10 minutes whether it is due,
+  // so a changed preference takes effect without a restart. Never during a call
+  // (the live agent is the better evidence, and a probe is one more process on a
+  // busy box), and not while a recent proof is still fresh.
+  // Once shortly after launch, too: an always-on box restarts after an update or
+  // a crash, and that is a good moment to find out, not hours later.
+  const agentProbeFirst = setTimeout(() => {
+    try {
+      if ((Number(prefValue('agentHealthCheckHours')) || 0) > 0 && appLaunchesAgent()
+        && Date.now() - claudeProvenAt > CLAUDE_PROVEN_FRESH_MS) {
+        runAgentHealthProbe('startup').catch(() => {});
+      }
+    } catch { /* never let it throw */ }
+  }, 60_000);
+  if (agentProbeFirst.unref) agentProbeFirst.unref();
+  const agentProbeTick = setInterval(() => {
+    try {
+      const hours = Number(prefValue('agentHealthCheckHours')) || 0;
+      if (hours <= 0 || !appLaunchesAgent()) return;
+      if (localServer && localServer.callStatus && localServer.callStatus !== 'idle' && localServer.callStatus !== 'call-complete') return;
+      const last = Math.max(_lastAgentProbeAt, claudeProvenAt);
+      if (Date.now() - last < hours * 3600_000) return;
+      runAgentHealthProbe('heartbeat').catch(() => {});
+    } catch { /* never let the heartbeat throw */ }
+  }, 10 * 60_000);
+  if (agentProbeTick.unref) agentProbeTick.unref();
 
   // First-run setup wizard: shown once for the default instance (guarded by the
   // per-profile onboardingComplete flag); re-runnable from the app menu. The
@@ -9663,7 +10270,7 @@ app.whenReady().then(async () => {
   // desktopCapturer, so there is nothing to probe or prompt for here.
 
   // Load saved config
-  const savedConfig = store.getMultiple(['ttsApiKey', 'ttsVoiceId', 'botName', 'syncBaseUrl', 'macosVoice', 'ttsProvider', 'voiceboxUrl', 'voiceboxProfileId', 'voiceboxEngine', ...VOICE_SETTING_KEYS]);
+  const savedConfig = store.getMultiple(['ttsApiKey', 'ttsVoiceId', 'botName', 'syncBaseUrl', 'macosVoice', 'ttsProvider', 'voiceboxUrl', 'voiceboxProfileId', 'voiceboxEngine', 'pollyVoice', 'pollyEngine', 'pollyRegion', ...VOICE_SETTING_KEYS]);
   if (savedConfig.ttsApiKey) {
     tts.updateConfig({ apiKey: savedConfig.ttsApiKey });
     stt.updateConfig({ apiKey: savedConfig.ttsApiKey });
@@ -9673,6 +10280,12 @@ app.whenReady().then(async () => {
   if (savedConfig.voiceboxUrl) tts.updateConfig({ voiceboxUrl: savedConfig.voiceboxUrl });
   if (savedConfig.voiceboxProfileId) tts.updateConfig({ voiceboxProfileId: savedConfig.voiceboxProfileId });
   if (savedConfig.voiceboxEngine) tts.updateConfig({ voiceboxEngine: savedConfig.voiceboxEngine });
+  for (const k of ['pollyVoice', 'pollyEngine', 'pollyRegion']) {
+    if (savedConfig[k]) tts.updateConfig({ [k]: savedConfig[k] });
+  }
+  // Only a Polly bot asks AWS for the roster at startup; others ask when the
+  // picker or list_voices does, so a machine without AWS never logs a failure.
+  if (savedConfig.ttsProvider === 'polly') listPollyVoicesNow().catch(() => {});
   // `!== undefined`, not truthiness: 0 for stability/style and false for speaker
   // boost are all legal saved values that `if (x)` would silently skip.
   for (const k of VOICE_SETTING_KEYS) {
@@ -9787,6 +10400,10 @@ app.whenReady().then(async () => {
   // logged out, so an app that gets logged in later starts reporting on its
   // next tick without needing to be told.
   startHeartbeat();
+  // #963: notice a signed-out Google account between calls, not at the next join.
+  startMeetAccountWatch();
+  // #963: notice a signed-out Slack or Zoom account between calls.
+  startSessionAccountWatch();
 
   // A sleeping machine fires no timers, so a laptop closed overnight would
   // look offline for up to 15 minutes after waking. Ping immediately on resume
@@ -9951,6 +10568,26 @@ app.whenReady().then(async () => {
         localServer.setDetectedMeetUrls(urls);
         localServer.setDetectedSlackHuddle(slackHuddleUrl);
 
+        // #976: the Meet the user just made in their browser for "Call now".
+        if (pendingInstantCall) {
+          const ic = require('./instant-call.js');
+          const made = ic.pickInstantCallUrl({ pending: pendingInstantCall, urls });
+          if (made) {
+            const { spawnAgent, onboardingCall } = pendingInstantCall;
+            pendingInstantCall = null;
+            detectedMeetUrl = made;
+            console.log('[meet-create] the browser made the Meet; sending the bot in (#976)');
+            broadcastToRenderers('instant-call-found', {});
+            joinMeetUrl(made, { spawnAgent, onboardingCall });
+            return;
+          }
+          if (ic.expired(pendingInstantCall)) {
+            pendingInstantCall = null;
+            console.log('[meet-create] no new Meet appeared in the browser; giving up the instant call');
+            broadcastToRenderers('instant-call-found', { expired: true });
+          }
+        }
+
         if (slackHuddleUrl && slackHuddleUrl !== detectedSlackHuddle) {
           detectedSlackHuddle = slackHuddleUrl;
           console.log('[electron] Slack huddle detected:', slackHuddleUrl);
@@ -10006,10 +10643,26 @@ app.whenReady().then(async () => {
   // Not while the wizard is up: the first poll fires immediately and sends Apple
   // Events to System Events, Chrome, Brave and Safari, which is a TCC prompt per
   // browser — the bulk of the first-run pile-up. onboarding:finish starts it.
-  if (!onboardingPending) startMeetDetection();
+  //
+  // #975: but a new user who opens a Meet and asks their agent to join before
+  // clicking through the wizard used to hear "no call detected", which reads as
+  // "the product doesn't work". So detection starts during the wizard as soon as
+  // a scan no longer piles up unexplained prompts: the Automation decision was
+  // already made (a past probe, or the wizard's Grant button), or an agent
+  // asked get_room_info for the calls in the browser, which is the moment the
+  // user is trying to join and the prompt has an obvious reason.
+  meetDetectionStarter = () => {
+    if (meetDetectionInterval) return 'running';
+    if (process.platform !== 'darwin') return null;
+    console.log('[electron] Meet/Slack detection: starting before setup finished (#975)');
+    startMeetDetection();
+    return meetDetectionInterval ? 'started' : null;
+  };
+  localServer.onScanWanted = () => meetDetectionStarter();
+  if (!onboardingPending || store.get('automationProbed')) startMeetDetection();
   else deferredStarts.push(startMeetDetection);
 
-  // --- Calendar auto-join (#299): poll vibeconferencing.com for this user's
+  // --- Calendar auto-join (#299): poll openmeetings.ai for this user's
   // upcoming Google Calendar events and auto-join any where this bot profile
   // has been "invited" — a placeholder guest email (calendarIdentityEmail
   // pref) or a `#vibeconf:<botName>` tag in the event title or description.
@@ -10092,6 +10745,18 @@ app.whenReady().then(async () => {
         + 'Rejoining would drop the screen share and wipe the whiteboard.');
       return;
     }
+    // #966: no brain, no join. A bot that walks into a client's meeting and
+    // never speaks is worse than one that never showed up. Say so instead.
+    const agentBlock = agentJoinBlockNow();
+    if (agentBlock) {
+      const msg = `Skipped "${event.summary || 'a calendar meeting'}": ` + agentBlock.message;
+      console.warn('[calendar] ' + msg);
+      try {
+        broadcastError(msg, AGENT_UNAVAILABLE_ERROR_KEY,
+          CLAUDE_SIGN_IN_SUPPORTED ? { id: 'claude-sign-in', label: 'Sign in' } : undefined);
+      } catch { /* no window */ }
+      return;
+    }
     console.log(`[calendar] Auto-joining calendar event "${event.summary || event.id}" (${link.provider})`);
     if (link.provider === 'meet') {
       activateMeetProvider({ via: 'calendar auto-join', forCall: true }); // no-op if already on a live Meet view
@@ -10123,13 +10788,20 @@ app.whenReady().then(async () => {
     if (scheduledCalendarJoins.has(key)) return;
     const delayMs = Math.max(0, msUntilStart(event, Date.now()) || 0);
     console.log(`[calendar] Scheduling auto-join for "${event.summary || event.id}" in ${Math.round(delayMs / 1000)}s`);
+    // #556 pre-flight: prove the agent can think NOW, minutes before the
+    // meeting, so a signed-out agent surfaces while there is time to fix it
+    // rather than as a mute bot in front of a client. Skipped when a live agent
+    // proved it recently.
+    if (Date.now() - Math.max(_lastAgentProbeAt, claudeProvenAt) > 30 * 60_000) {
+      runAgentHealthProbe('calendar pre-flight').catch(() => {});
+    }
     const timer = setTimeout(() => performScheduledCalendarJoin(event, link), delayMs);
     scheduledCalendarJoins.set(key, timer);
   }
 
   // Near-term fix for "the bot that should join isn't even running": ANY
   // currently-running profile sees the SAME upcoming-events list (all
-  // profiles on this machine share one vibeconferencing.com login, so the
+  // profiles on this machine share one openmeetings.ai login, so the
   // event data isn't per-bot) — so on every poll tick, this profile also
   // checks events against every OTHER locally-configured profile's identity/
   // tag, not just its own, and launches (or focuses, if already running —
@@ -10437,6 +11109,7 @@ app.whenReady().then(async () => {
   });
 
   ipcMain.on('join-detected-meet', (_event, { url, meetCode }) => {
+    if (refuseJoinIfAgentCantRun('panel join (detected Meet)')) return;
     // Runtime provider switch: if we're currently on Slack, rebuild a Meet view
     // first so loadMeetURL doesn't try to drive the Slack surface.
     activateMeetProvider({ via: 'join-detected-meet', forCall: true });
@@ -10464,6 +11137,7 @@ app.whenReady().then(async () => {
   ipcMain.on('join-detected-slack', (_event, { url }) => {
     if (!url) return;
     console.log('[electron] Join detected Slack huddle:', url);
+    if (refuseJoinIfAgentCantRun('panel join (Slack)')) return;
     const room = joinUrl(url, { platform: 'slack' });
     // Spawn the Claude terminal with the MCP wired — same as Meet — so the agent
     // can drive the conversation loop. activateSlackProvider → setupSlackRoom has
@@ -10489,6 +11163,7 @@ app.whenReady().then(async () => {
     ipcMain.on(channel, (_event, { url } = {}) => {
       if (!url) return;
       console.log('[electron] Join pasted ' + label + ' link:', url);
+      if (refuseJoinIfAgentCantRun('panel join (' + label + ')')) return;
       const room = joinUrl(url, { platform });
       if (room) launchClaudeTerminal(room);
       else console.warn('[electron] ' + channel + ': not a joinable ' + label + ' link; skipping');
@@ -11401,7 +12076,7 @@ function navigateMeetView(url, via = 'navigateMeetView') {
 // relaunch, so --provider is just a launch shortcut. Both rebuild `meetView`
 // (same teardown pattern), now always on the single SESSION_PARTITION. ---
 
-// Derive + register the Slack room (code → local server + vibeconferencing.com
+// Derive + register the Slack room (code → local server + openmeetings.ai
 // sync + ensureRoom). Shared by the launch-time slack block and activateSlackProvider.
 function setupSlackRoom(slackUrl) {
   const { SLACK } = require('@vibeconferencing/calls/providers/slack-selectors');
@@ -11426,6 +12101,27 @@ function setupSlackRoom(slackUrl) {
 function activateSlackProvider(slackUrl, { autojoin = true } = {}) {
   if (!activatePlatform('slack', { url: slackUrl, autojoin, via: autojoin ? 'Slack huddle join' : 'Slack sign-in', forCall: autojoin })) return;
   console.log('[electron] Slack provider on partition:', SESSION_PARTITION);
+  // #963: a huddle join that lands on Slack's sign-in page is proof the bot's
+  // Slack session is gone, even with its cookie still in the jar. Only on a
+  // join: the sign-in button's own visit to that page is the fix, not the fault.
+  if (autojoin && meetView && !meetView.webContents.isDestroyed()) {
+    const view = meetView;
+    const onNav = (_e, url) => {
+      if (isSlackSignInUrl(url)) {
+        console.warn('[electron] Slack huddle join landed on the sign-in page:', url);
+        markSessionAccountBroken('slack', 'signed-out');
+      }
+    };
+    view.webContents.on('did-navigate', onNav);
+  }
+}
+
+// Slack's sign-in pages: slack.com/signin, /workspace-signin, the desktop-style
+// /ssb/signin, and a workspace's own <team>.slack.com/signin.
+function isSlackSignInUrl(url) {
+  let u;
+  try { u = new URL(url); } catch { return false; }
+  return /(^|\.)slack\.com$/.test(u.hostname) && /^\/(signin|workspace-signin|ssb\/signin)(\/|$)/.test(u.pathname);
 }
 
 // Ensure the embedded view is a Google Meet view (switching back from Slack if
@@ -11439,7 +12135,7 @@ function activateMeetProvider({ via = 'activateMeetProvider', forCall = false } 
   activatePlatform('meet', { via, forCall, load: false });
 }
 
-// Room code → local server + vibeconferencing.com sync + ensureRoom, for the
+// Room code → local server + openmeetings.ai sync + ensureRoom, for the
 // single-surface providers (Zoom, Teams). `label` is only for the log.
 function registerProviderRoom(label, room, url) {
   if (!room) {
@@ -11901,6 +12597,9 @@ function decideCallingAppCall(app, caller) {
   if (!key) return { answer: false, reason: 'could not read who is calling' };
   const allow = mod.parseAllowlist(store.get(app + 'AllowedCallers') || '');
   if (!mod.isCallerAllowed(allow, caller)) return { answer: false, reason: 'caller ' + key + ' is not on the allowlist' };
+  // #966: don't pick up a call the agent can't take.
+  const agentBlock = agentJoinBlockNow();
+  if (agentBlock) return { answer: false, reason: agentBlock.message };
   if (_afterCallWorkTimer) {
     console.log('[electron] ' + spec.label + ' call during after-call work — cutting the write-up short');
     clearTimeout(_afterCallWorkTimer);
@@ -12535,7 +13234,9 @@ function createMainWindow() {
           enabled: !!localServer && localServer.callStatus !== 'idle',
           click: () => {
             if (!localServer || localServer.callStatus === 'idle') return;
-            try { requestCleanLeave('menu'); } catch (err) { console.warn('[electron] Hang Up from menu failed:', err.message); }
+            // #555: abortCall leaves a live call the usual way, and ends a join
+            // that never got in without after-call work or the Meet view.
+            try { abortCall('menu'); } catch (err) { console.warn('[electron] Hang Up from menu failed:', err.message); }
           },
         },
       ],
@@ -12618,7 +13319,7 @@ function createMainWindow() {
     // Enable provider-aware command routing: DOM commands → the huddle popup.
     activePlatform = 'slack';
     slackSurface = surface;
-    // Room code → local server + vibeconferencing.com sync + ensureRoom. The
+    // Room code → local server + openmeetings.ai sync + ensureRoom. The
     // code is deterministic from the URL (team+channel), the Slack analogue of a
     // Meet code. Shared with the runtime activateSlackProvider path.
     setupSlackRoom(slackUrl);
@@ -13057,6 +13758,8 @@ async function _openMeetInFreshView(meetUrl, { guestFallback = false } = {}) {
   if (!guestFallback && signedIn === false && rememberedAccount) {
     console.error(`[electron] #250: signed OUT of Google, but this profile is bound to ${rememberedAccount} — the session expired. Joining as an unauthenticated guest.`);
     notifyMeetSignInNeeded(rememberedAccount);
+    // #963: the same fact, kept, so the panel still says so after this join.
+    setMeetAccountProblem({ email: rememberedAccount, reason: 'signed-out' }, { notify: false });
   }
   if (!mainWindow || mainWindow.isDestroyed()) return;
 
@@ -13698,6 +14401,9 @@ function setupIPC() {
       if (key === 'automation') {
         try { store.set('automationProbed', true); } catch { /* ignore */ }
         await probeBrowserAutomation();
+        // #975: the user just answered the Automation question, so scanning
+        // raises nothing new. Find their call now, not when the wizard ends.
+        try { meetDetectionStarter && meetDetectionStarter(); } catch { /* best effort */ }
       }
     } catch (err) { console.warn('[onboarding] request-permission', key, err && err.message); }
     return { ok: true };
@@ -14357,7 +15063,7 @@ function setupIPC() {
           headers: { 'Idempotency-Key': require('crypto').randomUUID() },
         });
         if (!(r.status === 200 && r.json?.meetingUri)) {
-          const why = { 401: 'not signed in to vibeconferencing.com', 429: 'too many calls started recently', 502: 'Google could not create the room' }[r.status]
+          const why = { 401: 'not signed in to openmeetings.ai', 429: 'too many calls started recently', 502: 'Google could not create the room' }[r.status]
             || (r.status === 0 ? `offline (${r.error})` : `status ${r.status}`);
           return { ok: false, error: `No call to join, and a new one could not be started: ${why}.` };
         }
@@ -14489,6 +15195,7 @@ function setupIPC() {
   // of /join-call — the guided setup, joining a call that already exists rather
   // than creating one.
   ipcMain.on('join-meet', (_event, meetUrl, opts) => {
+    if (refuseJoinIfAgentCantRun('panel join')) return;
     joinMeetUrl(meetUrl, { onboardingCall: !!(opts && opts.onboardingCall) });
   });
 
@@ -14505,7 +15212,14 @@ function setupIPC() {
   // Leave button, then teardown) instead of skipping straight to local
   // teardown — the bug where the panel showed "left" while the bot's view
   // stayed in the live Meet.
-  ipcMain.on('leave-call-requested', () => requestCleanLeave('leave-call'));
+  // Before the bot is admitted the panel already shows Leave (the lobby counts
+  // as in-call there), so Leave must end the join the way Cancel does: no
+  // after-call work, and the lobby watcher stopped. A normal leave from the
+  // lobby revived the call 30 s later when the watcher reported "still
+  // waiting" (Call 2, 2026-12-15). abortCall does a clean leave in a call.
+  ipcMain.on('leave-call-requested', () => { if (!abortCall('leave-call')) requestCleanLeave('leave-call'); });
+  // #555: the panel's Cancel, shown while a join is in progress.
+  ipcMain.on('abort-call', () => abortCall('panel cancel'));
 
   ipcMain.on('get-meet-status', (event) => {
     if (meetView && !meetView.webContents.isDestroyed()) {
@@ -14544,9 +15258,20 @@ function setupIPC() {
 
   // --- Meet identity (#170 / #282) ---
   // These IPCs let the panel sign the *bot* in to Google. Distinct from the
-  // user's vibeconferencing.com login above — this is the Meet display
+  // user's openmeetings.ai login above — this is the Meet display
   // identity. Single partition now (#282): "guest vs signed-in" is decided by
   // whether the partition holds Google cookies, not by which partition is active.
+
+  // #965: "does email reach me?" Bypasses nothing: the website still checks
+  // the session and rate-limits (one test per 6 hours).
+  ipcMain.handle('owner-alert-test', () => alertOwner({
+    kind: 'test',
+    title: `Test alert from ${getActiveBotName() || 'your bot'}`,
+    body: 'This is how the app will tell you when this bot needs you, for example when it is signed out of an account it uses.',
+  }));
+
+  // #963: the account's needs-attention state, for the panel's Google row.
+  ipcMain.handle('meet-account-health', () => meetAccountProblem());
 
   ipcMain.handle('get-meet-mode', async () => {
     // Tri-state collapses to a boolean here on purpose: this only REPORTS, so an
@@ -14561,14 +15286,21 @@ function setupIPC() {
   // so this is just connected-vs-not for the Slack row on the main panel.
   ipcMain.handle('get-slack-mode', async () => {
     const signedIn = await isSignedInToSlack(session.fromPartition(SESSION_PARTITION));
-    return { signedIn };
+    // #963: the panel's 7s poll doubles as the account check, so the row turns
+    // to "signed out" as soon as the cookie goes, not at the next 15-minute tick.
+    let account = null;
+    try { account = await checkSessionAccount('slack', 'panel', signedIn); } catch { /* keep null */ }
+    return { signedIn: signedIn === true, problem: account?.problem || null };
   });
 
   // Is this profile signed into Zoom (#318)? Same cookie-authoritative idea as
   // Slack. A signed-in bot joins without the guest page and its reCAPTCHA.
   ipcMain.handle('get-zoom-mode', async () => {
     const signedIn = await isSignedInToZoom(session.fromPartition(SESSION_PARTITION));
-    return { signedIn };
+    // #963: the panel poll doubles as the account check, as for Slack.
+    let account = null;
+    try { account = await checkSessionAccount('zoom', 'panel', signedIn); } catch { /* keep null */ }
+    return { signedIn: signedIn === true, problem: account?.problem || null };
   });
 
   // Which Google account the bot is ACTUALLY signed in as (not just "signed in"
@@ -14832,6 +15564,8 @@ function setupIPC() {
       // Meet's own origin-scoped caches too (the guest "Your name" etc.).
       await sess.clearStorageData({ origin: 'https://meet.google.com', storages: ['localstorage', 'indexdb', 'cachestorage'] });
       if (store && !meetAccountEmailPinned) store.delete('meetAccountEmail');
+      // #963: signed out on purpose is "not connected", not "needs attention".
+      setMeetAccountProblem(null);
       console.log('[electron] Signed bot out — removed', removed, 'google.com cookies (Slack login preserved)');
     } catch (err) {
       console.warn('[electron] meet-sign-out-bot clear failed:', err.message);
@@ -14884,6 +15618,7 @@ function setupIPC() {
         }
       }
       console.log('[electron] Slack sign-out — removed', removed, 'slack.com cookies (Google login preserved)');
+      forgetSessionAccount('slack'); // #963: on purpose, so "not connected", not "needs attention
     } catch (err) {
       console.warn('[electron] slack-sign-out failed:', err.message);
     }
@@ -14915,6 +15650,7 @@ function setupIPC() {
         }
       }
       console.log('[electron] Zoom sign-out — removed', removed, 'zoom.us cookies (Google/Slack logins preserved)');
+      forgetSessionAccount('zoom'); // #963: on purpose, so a guest by choice, not "needs attention"
     } catch (err) {
       console.warn('[electron] zoom-sign-out failed:', err.message);
     }
@@ -15060,6 +15796,12 @@ function setupIPC() {
   function notifyCallingAppSignedOut(which, account) {
     const name = CALLING_APP_NAMES[which] || which;
     console.warn(`[electron] ${which}: the bot was signed out (${account.label}); it can't answer ${name} calls until it signs in again`);
+    alertOwner({
+      kind: 'account-signed-out',
+      title: `${getActiveBotName() || 'Your bot'} was signed out of ${name}`,
+      body: `It can't answer ${name} calls until it signs in again (${account.label}).`,
+      action: `Open Bot accounts in the app and sign in to ${name} again.`,
+    });
     try {
       const { Notification } = require('electron');
       if (!Notification.isSupported()) return;
@@ -15104,6 +15846,57 @@ function setupIPC() {
     const gate = await provisionTwilioGate('connected');
     return gate.ok ? { ok: true } : { ok: false, error: 'Connected, but the gate could not be written: ' + gate.error };
   });
+  // #963: connected but broken, for Twilio. Repeat the connect-time lookup on
+  // an idle tick; a refused key or a released number marks the account as
+  // needing attention (the same `problem` WhatsApp and Telegram use), and a
+  // good answer, or connecting again, clears it. See twilio-account-health.js.
+  async function checkTwilioAccount(source) {
+    const account = callingAppAccounts().twilio;
+    const creds = twilioCreds();
+    const phone = store.get('twilioPhoneNumber');
+    if (!account || !creds || !phone) return null;
+    const tw = require('@vibeconferencing/calls/providers/twilio-call');
+    const { judgeTwilioCheck } = require('./twilio-account-health.js');
+    let result;
+    try { result = { number: await tw.makeClient(creds).findNumber(phone) }; } catch (error) { result = { error }; }
+    const verdict = judgeTwilioCheck(result);
+    console.log(`[electron] Twilio account check (${source}): ${verdict.state}, ${verdict.detail}`);
+    const now = callingAppAccounts().twilio; // re-read: a connect may have landed meanwhile
+    if (!now) return verdict;
+    if (verdict.state === 'broken' && now.problem?.reason !== verdict.reason) {
+      setCallingAppAccount('twilio', { ...now, problem: { reason: verdict.reason, since: now.problem?.since || Date.now() } });
+      if (!now.problem) notifyTwilioBroken(verdict.reason, now);
+    } else if (verdict.state === 'healthy' && now.problem) {
+      const { problem: _cleared, ...healthy } = now;
+      setCallingAppAccount('twilio', healthy);
+    }
+    return verdict;
+  }
+  function notifyTwilioBroken(reason, account) {
+    console.warn(`[electron] twilio: ${reason} (${account.label}); calls to the number will fail until it is connected again`);
+    if (SUPPRESS_NOTIFICATIONS) return;
+    try {
+      const { Notification } = require('electron');
+      if (!Notification.isSupported()) return;
+      const n = new Notification({
+        title: `${getActiveBotName() || 'The bot'} can't answer ${account.label}`,
+        body: reason === 'number-gone'
+          ? `${account.label} is no longer on the Twilio account. Open Bot accounts to connect again.`
+          : 'Twilio no longer accepts its API key. Open Bot accounts to connect again with a current key.',
+      });
+      n.on('click', () => { if (mainWindow && !mainWindow.isDestroyed()) { mainWindow.show(); mainWindow.focus(); } });
+      n.show();
+    } catch (err) {
+      console.warn('[electron] Twilio notification failed:', err.message);
+    }
+  }
+  {
+    const { CHECK_INTERVAL_MS, FIRST_CHECK_DELAY_MS } = require('./twilio-account-health.js');
+    setTimeout(() => { checkTwilioAccount('startup').catch(() => {}); }, FIRST_CHECK_DELAY_MS).unref?.();
+    const t = setInterval(() => { checkTwilioAccount('periodic').catch(() => {}); }, CHECK_INTERVAL_MS);
+    if (t.unref) t.unref();
+  }
+
   // The phone page's access token (incoming calls only), minted here so the
   // API secret never reaches a page.
   ipcMain.handle('twilio-token', () => {
@@ -15602,7 +16395,7 @@ function setupIPC() {
     // can compare it in real time against the bot's Meet view.
     broadcastToRenderers('caption-feed', { turns });
     // Captions stay on this machine: they go to the local server only, never
-    // to vibeconferencing.com.
+    // to openmeetings.ai.
   });
 
   // Captions toggled on/off mid-call (deaf-bot detection). The scraper
@@ -15722,6 +16515,9 @@ function setupIPC() {
     console.error(`[meet-landing] join blocked: landed on ${landing} at ${url}`);
 
     if (landing === 'sign-in') {
+      // #963: Google stopped honouring the bot's account. Kept as the account's
+      // state; the errors below are what tell the user this time.
+      setMeetAccountProblem({ email: store.get('meetAccountEmail') || null, reason: 'identity-check' }, { notify: false });
       // Deliberately NOT torn down. A human can type the password and Google's
       // own `continue=` redirect carries this very view into the meeting, which
       // is exactly how the 2026-08-12 call was rescued. That recovery works
@@ -15956,7 +16752,14 @@ function setupIPC() {
     if (config.voiceboxEngine) {
       store.set('voiceboxEngine', config.voiceboxEngine);
     }
+    for (const k of ['pollyVoice', 'pollyEngine', 'pollyRegion']) {
+      if (config[k]) store.set(k, config[k]);
+    }
   });
+
+  // Amazon Polly's English voices for the picker: [{ id, name, engine, locale,
+  // gender }], [] when this machine has no AWS credentials.
+  ipcMain.handle('list-polly-voices', async () => listPollyVoicesNow().catch(() => []));
 
   // List voice profiles from a locally running Voicebox instance, mirroring
   // list-macos-voices below. Returns [] (never throws) if Voicebox isn't
@@ -16036,11 +16839,14 @@ function setupIPC() {
         ...(opts.macosVoice ? { macosVoice: opts.macosVoice } : {}),
         voiceboxProfileId: opts.voiceboxProfileId || '',
         voiceboxEngine: opts.voiceboxEngine || 'kokoro',
+        ...(opts.pollyVoice ? { pollyVoice: opts.pollyVoice } : {}),
+        ...(opts.pollyEngine ? { pollyEngine: opts.pollyEngine } : {}),
+        pollyRegion: store.get('pollyRegion') || undefined,
       });
       const buf = await preview.synthesize(opts.text || 'Hi, this is how I sound.');
       if (!buf) return { ok: false, error: 'no audio' };
       // ElevenLabs returns mp3; the built-in voices (afconvert / SAPI) and Voicebox return WAV.
-      const mime = opts.provider === 'elevenlabs' ? 'audio/mpeg' : 'audio/wav';
+      const mime = opts.provider === 'elevenlabs' || opts.provider === 'polly' ? 'audio/mpeg' : 'audio/wav';
       return { ok: true, dataUrl: `data:${mime};base64,${Buffer.from(buf).toString('base64')}` };
     } catch (e) {
       console.warn('[voice-preview] synth failed:', e && e.message);
@@ -16094,8 +16900,7 @@ function setupIPC() {
 
   // --- Whiteboard + screen share ---
   ipcMain.on('start-whiteboard-share', (_event, { meetCode }) => {
-    const baseUrl = getWebsiteUrl();
-    const roomUrl = whiteboardShareUrl(baseUrl, meetCode);
+    const roomUrl = boardCaptureUrl(meetCode);
 
     // Bump shareGeneration even when REUSING the existing window: it's the
     // signal onStopSharing's deferred close (see there) uses to detect "a
@@ -16111,8 +16916,7 @@ function setupIPC() {
 
   // Combined: open whiteboard + trigger screen share in Meet
   ipcMain.handle('share-whiteboard', async (_event, { meetCode }) => {
-    const baseUrl = getWebsiteUrl();
-    const roomUrl = whiteboardShareUrl(baseUrl, meetCode);
+    const roomUrl = boardCaptureUrl(meetCode);
 
     // Same reasoning as start-whiteboard-share above.
     shareGeneration++;

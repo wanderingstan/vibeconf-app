@@ -156,7 +156,7 @@ test('an auth refusal names the fix instead of repeating itself', () => {
   // sent people off to rotate a shared token that was not the credential in
   // use. Say it once, and say what to do about it.
   assert.match(src, /_authRefused/);
-  assert.match(src, /sign in to vibeconferencing\.com/);
+  assert.match(src, /sign in to openmeetings\.ai/);
   assert.match(src, /bot profile has no login of its own/);
 });
 

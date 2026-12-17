@@ -61,5 +61,5 @@ test('the button appears only on the error path', () => {
   // And the sentence itself must survive — the button is an addition to it, not
   // a replacement. Someone reading the log or a screenshot still needs the why.
   assert.match(body, /Calendar connection broken/);
-  assert.match(body, /vibeconferencing\.com/);
+  assert.match(body, /openmeetings\.ai/);
 });

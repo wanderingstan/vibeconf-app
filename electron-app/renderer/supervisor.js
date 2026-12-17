@@ -329,7 +329,7 @@ function renderEvents(state) {
   els.banner.replaceChildren();
   if (state.signedIn === false) {
     const banner = el('div', 'banner warn');
-    banner.textContent = 'Not signed in to vibeconferencing.com, so no calendar is being watched.';
+    banner.textContent = 'Not signed in to openmeetings.ai, so no calendar is being watched.';
     els.banner.append(banner);
   } else if (state.calendarError) {
     const banner = el('div', 'banner warn');
@@ -607,7 +607,7 @@ function renderAccountLine(box, a) {
     // You, as the website shows you: your picture and email, opening your
     // account page there.
     const who = el('button', 'who');
-    who.title = 'Your vibeconferencing.com account (one sign-in covers every bot). Opens in your browser.';
+    who.title = 'Your openmeetings.ai account (one sign-in covers every bot). Opens in your browser.';
     const img = accountPicture(a);
     if (img) { img.addEventListener('error', () => img.remove()); who.append(img); } // no picture beats a broken one
     who.append(el('span', 'me-email', a.email || a.name || 'Signed in'));
@@ -632,7 +632,7 @@ function renderAccountRail(box, a) {
   box.replaceChildren();
   if (a.signedIn) {
     const me = el('button', 'me');
-    me.title = `${a.email || a.name || 'Signed in'}: your vibeconferencing.com account. Opens in your browser.`;
+    me.title = `${a.email || a.name || 'Signed in'}: your openmeetings.ai account. Opens in your browser.`;
     me.setAttribute('aria-label', 'Your account');
     const img = accountPicture(a);
     const initial = () => el('span', 'me-initial', (a.name || a.email || '?').trim().charAt(0).toUpperCase());
@@ -643,7 +643,7 @@ function renderAccountRail(box, a) {
   } else if (a.signedIn === false) {
     // Signed out: an empty seat where your picture would be. Click to sign in.
     const me = el('button', 'me');
-    me.title = 'Not signed in to vibeconferencing.com. Click to sign in.';
+    me.title = 'Not signed in to openmeetings.ai. Click to sign in.';
     me.setAttribute('aria-label', 'Sign in');
     me.append(el('span', 'me-ring'));
     me.addEventListener('click', () => signIn(me));

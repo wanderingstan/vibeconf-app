@@ -146,7 +146,7 @@ async function _flushRemote() {
             `[remote-log] REJECTED by backend (HTTP ${resp.status}) — dropped ${batch.length} lines`
             + `, ${_rejectedCount} total this session.`
             + (isAuth
-              ? ' Not authorized to ship logs: sign in to vibeconferencing.com in the app.'
+              ? ' Not authorized to ship logs: sign in to openmeetings.ai in the app.'
                 + ' A bot profile has no login of its own (#440). Further auth refusals stay quiet'
                 + ' until shipping recovers.'
               : '') + '\n');
@@ -231,7 +231,7 @@ function configureRemoteLog({ enabled = false, endpointBase, instanceId, token =
     endpointBase: endpointBase || (() => ''),
     instanceId: instanceId || 'unknown',
     token: token || '',
-    // #386: the vibeconferencing.com session (vc_session JWT). A getter so it's
+    // #386: the openmeetings.ai session (vc_session JWT). A getter so it's
     // read fresh each flush (login/logout changes it). Sent as a cookie so the
     // backend authorizes writes by USER, no bundled secret needed.
     sessionToken: sessionToken || (() => ''),

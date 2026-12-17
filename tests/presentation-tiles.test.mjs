@@ -23,6 +23,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { screenSharingLine } from '../mcp-server/participants.js';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
@@ -101,22 +102,19 @@ test('every share is reported, not just the newest', () => {
   // while the bot is presenting, since self-presenting suppresses someone-else.
   assert.match(provider, /getScreenShares\(\)/);
   assert.match(provider, /screenSharesUpdated/);
-  assert.match(mcp, /function formatScreenShares\(status, data\)/);
-  const fn = mcp.slice(mcp.indexOf('function formatScreenShares'));
-  const body = fn.slice(0, fn.indexOf('\n}'));
-  assert.match(body, /shares\.map\(\(s\) => s\.name\)/, 'names all of them');
-  assert.match(body, /one of them is you/, 'and says when the bot is among them');
+  // The line itself lives in mcp-server/participants.js (screenSharingLine).
+  assert.equal(screenSharingLine({}, { screenShares: [{ name: 'Ana' }, { name: 'Ben' }] }), 'Screen sharing: 2: Ana, Ben',
+    'names all of them');
+  assert.match(screenSharingLine({ sharing: true }, { screenShares: [{ name: 'Ana' }, { name: 'Nano' }] }), /one of them is you/,
+    'and says when the bot is among them');
 });
 
 test('with no share list, it falls back rather than asserting "no"', () => {
   // On a Meet build where the people-pane markup has moved, silence beats a
-  // confident wrong answer — the old line said "Screen sharing: no" while
+  // confident wrong answer: the old line said "Screen sharing: no" while
   // someone was mid-presentation.
-  const fn = mcp.slice(mcp.indexOf('function formatScreenShares'));
-  const body = fn.slice(0, fn.indexOf('\n}'));
-  assert.match(body, /status\.presenterName/, 'fall back to the toolbar signal');
-  assert.match(body, /Screen sharing: nobody/);
-  assert.doesNotMatch(body, /'Screen sharing: no'/);
+  assert.equal(screenSharingLine({ presenterName: 'Ana' }, {}), 'Screen sharing: yes, by Ana', 'fall back to the toolbar signal');
+  assert.equal(screenSharingLine({}, {}), 'Screen sharing: nobody');
 });
 
 test('an ended share disappears rather than lingering', () => {

@@ -99,6 +99,27 @@ function clamp(n, lo, hi) {
   return Math.min(hi, Math.max(lo, n));
 }
 
+// A Polly failure in words someone can act on. The SDK's own messages for
+// the two likely ones (no credentials, an engine the voice lacks) are
+// accurate but say nothing about what to do.
+function pollyErrorMessage(err, { pollyVoice, pollyEngine, pollyRegion } = {}) {
+  const name = err?.name || '';
+  const msg = String(err?.message || err);
+  if (name === 'CredentialsProviderError' || (/Could not load credentials/i.test(msg) && !err?.$metadata?.httpStatusCode)) {
+    return 'Polly: no AWS credentials. Sign in with `aws login` (or set AWS_PROFILE), or give the machine an instance role.';
+  }
+  if (/ExpiredToken|TokenRefreshRequired|expired/i.test(name + ' ' + msg)) {
+    return 'Polly: the AWS sign-in has expired. Run `aws login` again.';
+  }
+  if (name === 'AccessDeniedException' || err?.$metadata?.httpStatusCode === 403) {
+    return 'Polly: AWS refused the request. The signed-in user needs polly:SynthesizeSpeech.';
+  }
+  if (name === 'EngineNotSupportedException') {
+    return `Polly: voice ${pollyVoice} has no ${pollyEngine} engine in ${pollyRegion}.`;
+  }
+  return `Polly error (${name || 'unknown'}): ${msg}`;
+}
+
 class TTSProvider {
   constructor(config = {}) {
     this.provider = config.provider || 'auto'; // 'auto' picks elevenlabs if key set, else the OS voice
@@ -131,6 +152,15 @@ class TTSProvider {
     this.voiceboxUrl = config.voiceboxUrl || 'http://127.0.0.1:17493'; // local Voicebox server
     this.voiceboxProfileId = config.voiceboxProfileId || '';
     this.voiceboxEngine = config.voiceboxEngine || 'kokoro'; // must match what the profile supports
+    // Amazon Polly. No key lives in the app: the AWS SDK finds credentials the
+    // usual way (AWS_* env vars, ~/.aws via `aws login` or a profile, or an EC2
+    // instance role on a cloud box), so there is nothing secret to store here.
+    // Neural is the default engine: about 0.3s to first audio from a home
+    // machine, against about 0.45s for generative, which sounds more natural.
+    this.pollyVoice = config.pollyVoice || 'Joanna';
+    this.pollyEngine = config.pollyEngine || 'neural';
+    this.pollyRegion = config.pollyRegion || 'us-east-1';
+    this._pollyClients = new Map(); // region -> PollyClient
     // ElevenLabs voice_settings. These were hardcoded (stability 0.5,
     // similarity_boost 0.75) and the other two were never sent at all, so the
     // API's own defaults applied. The defaults here are ElevenLabs' defaults,
@@ -178,6 +208,8 @@ class TTSProvider {
       this.macosVoice,
       this.voiceboxProfileId,
       this.voiceboxEngine,
+      this.pollyVoice,
+      this.pollyEngine,
       // Every voice_setting belongs here for the reason the comment above the
       // cache gives: the key encodes everything that makes the same text sound
       // different, so changing one is automatically a miss rather than stale
@@ -201,6 +233,9 @@ class TTSProvider {
     if (config.voiceboxUrl) this.voiceboxUrl = config.voiceboxUrl;
     if (config.voiceboxProfileId) this.voiceboxProfileId = config.voiceboxProfileId;
     if (config.voiceboxEngine) this.voiceboxEngine = config.voiceboxEngine;
+    if (config.pollyVoice) this.pollyVoice = config.pollyVoice;
+    if (config.pollyEngine) this.pollyEngine = config.pollyEngine;
+    if (config.pollyRegion) this.pollyRegion = config.pollyRegion;
     // `in`, not truthiness: setting stability or style to 0, or speaker boost to
     // false, is a legitimate thing to ask for and the `if (config.x)` style used
     // above would drop exactly those updates.
@@ -280,6 +315,8 @@ class TTSProvider {
         return this._systemSay(text);
       case 'voicebox':
         return this._voicebox(text);
+      case 'polly':
+        return this._polly(text);
       default:
         throw new Error(`Unknown TTS provider: ${provider}`);
     }
@@ -520,6 +557,30 @@ class TTSProvider {
     }
   }
 
+  // Amazon Polly. One SynthesizeSpeech call per chunk, mp3 back (the same
+  // format ElevenLabs returns, so playback needs nothing new). The SDK is
+  // required lazily: a bot that never picks Polly never loads it.
+  async _polly(text) {
+    const { PollyClient, SynthesizeSpeechCommand } = require('@aws-sdk/client-polly');
+    let client = this._pollyClients.get(this.pollyRegion);
+    if (!client) {
+      client = new PollyClient({ region: this.pollyRegion });
+      this._pollyClients.set(this.pollyRegion, client);
+    }
+    try {
+      const res = await client.send(new SynthesizeSpeechCommand({
+        Text: text,
+        VoiceId: this.pollyVoice,
+        Engine: this.pollyEngine,
+        OutputFormat: 'mp3',
+      }), { abortSignal: AbortSignal.timeout(20000) });
+      const bytes = await res.AudioStream.transformToByteArray();
+      return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
+    } catch (err) {
+      throw new Error(pollyErrorMessage(err, this));
+    }
+  }
+
   // Voicebox (voicebox.sh) — local TTS server. Generation is async: POST /generate
   // kicks off a job, we poll /generate/{id}/status until it completes, then fetch
   // the finished WAV from /audio/{id}. No streaming endpoint exists yet (Voicebox's
@@ -584,4 +645,5 @@ class TTSProvider {
 if (typeof globalThis !== 'undefined') {
   globalThis.TTSProvider = TTSProvider;
   globalThis.applyTtsPronunciationFixes = applyTtsPronunciationFixes; // for tests (#383)
+  globalThis.pollyErrorMessage = pollyErrorMessage; // for tests
 }

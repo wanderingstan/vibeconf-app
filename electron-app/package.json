@@ -1,7 +1,7 @@
 {
   "name": "vibeconferencing-agent",
   "productName": "Open Meetings",
-  "version": "0.8.71",
+  "version": "0.8.73",
   "description": "AI agents as real participants in your video calls",
   "homepage": "https://github.com/wanderingstan/vibeconf-app",
   "author": "Stan James <stan@wanderingstan.com>",
@@ -129,6 +129,7 @@
     }
   },
   "dependencies": {
+    "@aws-sdk/client-polly": "^3.1192.0",
     "@vibeconferencing/calls": "file:../packages/calls",
     "electron-store": "^8.1.0",
     "electron-updater": "^6.3.9",

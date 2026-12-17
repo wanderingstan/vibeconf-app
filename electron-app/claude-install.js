@@ -161,4 +161,35 @@ function detectClaudeAuth({ timeoutMs = 6000 } = {}) {
   });
 }
 
-module.exports = { installCommandFor, knownClaudePaths, detectClaude, detectClaudeAuth, claudeShellWord, shellQuote };
+// #556: a real round-trip, not a process test. `claude auth status` reads the
+// stored credentials, and a session whose OAuth token has expired or been revoked
+// can still look signed in to it; the bot then joins and sits mute (#749). This
+// asks the model for one word, which only works if the sign-in really works.
+//
+// Kept cheap on purpose (measured ~$0.0003): no tools, no MCP servers, no
+// project settings (and so none of the app's own hooks, which live in the agent
+// dir's settings.local.json), a one-line system prompt, the smallest model, and
+// no session file left behind. User settings ARE loaded, because a box can keep
+// its ANTHROPIC_API_KEY in ~/.claude/settings.json's env block (#772). Runs in
+// the temp dir, through the login shell for the same PATH/env reason as
+// detectClaudeAuth.
+//
+// Resolves { stdout, stderr, code, timedOut }; agent-health.js parseProbeResult
+// turns that into a verdict. Unknown flags on an older CLI come back as an
+// error that is not an auth error, which parses as "couldn't tell".
+function probeClaudeRoundTrip({ timeoutMs = 60_000 } = {}) {
+  return new Promise((resolve) => {
+    if (process.platform === 'win32') return resolve({ stdout: '', stderr: '', code: null, timedOut: false, skipped: true });
+    const shell = process.env.SHELL || '/bin/zsh';
+    const cmd = `${claudeShellWord()} -p ${shellQuote('Reply with the single word OK')}`
+      + ' --model haiku --no-session-persistence --tools "" --setting-sources user'
+      + ` --strict-mcp-config --system-prompt ${shellQuote('Reply OK.')} --output-format json`;
+    execFile(shell, ['-lc', cmd], { timeout: timeoutMs, cwd: os.tmpdir(), maxBuffer: 1024 * 1024 }, (err, stdout, stderr) => {
+      const timedOut = !!(err && err.killed);
+      const code = err ? (typeof err.code === 'number' ? err.code : null) : 0;
+      resolve({ stdout: String(stdout || ''), stderr: String(stderr || ''), code, timedOut });
+    });
+  });
+}
+
+module.exports = { installCommandFor, knownClaudePaths, detectClaude, detectClaudeAuth, probeClaudeRoundTrip, claudeShellWord, shellQuote };

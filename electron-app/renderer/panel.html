@@ -5,6 +5,7 @@
   <!-- Chrome icons as monochrome SVG (generated; see scripts/gen-ui-icons.mjs).
        Loaded BEFORE panel.css so the per-button sizing there wins. -->
   <link rel="stylesheet" href="fonts.css" />
+  <link rel="stylesheet" href="scrollbars.css">
   <link rel="stylesheet" href="ui-icons.css" />
   <link rel="stylesheet" href="panel.css" />
   <link rel="stylesheet" href="provider-logos.css" />
@@ -82,7 +83,7 @@
                fix is one click rather than a CLI command to know. Hidden where
                main can't open a Terminal (canSignIn). -->
           <div class="hero-notice notice-warn" id="claudeAuthBanner" style="display:none">
-            <span><i class="ui-icon ui-icon-warning ui-icon--lead"></i>Claude Code isn't signed in. Your bot will join calls but nothing will drive it.</span>
+            <span><i class="ui-icon ui-icon-warning ui-icon--lead"></i><span id="claudeAuthText">Claude Code isn't signed in. Your bot won't join calls until it is.</span></span>
             <button id="claudeSignInBtn" class="notice-action" style="display:none">Sign in →</button>
           </div>
 
@@ -136,6 +137,9 @@
             <button class="join-more botview-toggle-btn" title="See what the bot sees"><i class="ui-icon ui-icon-eyes"></i></button>
             <!-- The helper text that used to sit under this button is now its
                  tooltip — true but not worth permanent screen space. -->
+            <!-- #555: a way out of a join that is stuck navigating, joining or
+                 knocking. Shown only while joining (html.joining, panel.css). -->
+            <button id="cancelJoinBtn" class="cancel-join" title="Stop joining this call">Cancel</button>
             <button id="joinBtn" class="primary call" title="Calls open in Chrome/Safari are detected automatically. You can also type /join-call in any Claude Code session.">Call now</button>
             <!-- Manual entry. A + rather than a disclosure triangle, because what
                  it reveals is literally "Add <bot> to call" — so the control can

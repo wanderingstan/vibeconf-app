@@ -181,6 +181,8 @@ function headlessBlockedReason({ dangerous }) {
 // `source` is a StreamActivitySource (agent-activity.js). Kept as a parameter
 // rather than constructed here so that this module owns process lifecycle and
 // that one owns parsing — the split that makes both testable alone.
+const TAIL_BYTES = 4096;
+
 function spawnHeadlessAgent({ claudePath, args, cwd, env, source, onExit, log = console.log }) {
   const child = spawn(claudePath, args, {
     cwd,
@@ -200,12 +202,22 @@ function spawnHeadlessAgent({ claudePath, args, cwd, env, source, onExit, log = 
   // sneak in now.
   child.stdin.end();
 
-  child.stdout.on('data', (chunk) => source.push(chunk));
+  // #706: the last few KB of what the agent printed, both streams, so an exit
+  // can say WHY ("Not logged in · Please run /login" arrives as the result
+  // text of a -p run). Bounded: only the tail is ever read.
+  const startedAt = Date.now();
+  let tail = '';
+  const keepTail = (chunk) => {
+    tail = (tail + String(chunk)).slice(-TAIL_BYTES);
+  };
+
+  child.stdout.on('data', (chunk) => { keepTail(chunk); source.push(chunk); });
 
   // stderr is NOT activity — it is the CLI's own diagnostics (auth failures,
   // bad flags, crashes). Logged, never fed to the parser, because a stack trace
   // rendered as bot speech in the brain pane would be worse than losing it.
   child.stderr.on('data', (chunk) => {
+    keepTail(chunk);
     const text = String(chunk).trim();
     if (text) log('[agent-spawn] stderr:', text.slice(0, 500));
   });
@@ -215,12 +227,12 @@ function spawnHeadlessAgent({ claudePath, args, cwd, env, source, onExit, log = 
   // the whole app down. It has to be a caught, reported failure.
   child.on('error', (err) => {
     log('[agent-spawn] failed to launch:', err.code || err.message);
-    if (onExit) onExit({ code: null, error: err });
+    if (onExit) onExit({ code: null, error: err, tail, ranMs: Date.now() - startedAt });
   });
 
   child.on('exit', (code, signal) => {
     log('[agent-spawn] agent exited', signal ? `on ${signal}` : `with code ${code}`);
-    if (onExit) onExit({ code, signal });
+    if (onExit) onExit({ code, signal, tail, ranMs: Date.now() - startedAt });
   });
 
   return child;

@@ -12,7 +12,9 @@
 // them. VIBECONF_WEBSITE_URL is included so a self-hosted site works too.
 
 const DEFAULT_ALLOWED_ORIGINS = [
-  'https://vibeconferencing.com',
+  'https://openmeetings.ai',
+  'https://www.openmeetings.ai',
+  'https://vibeconferencing.com', // the old name, still served while it redirects
   'https://www.vibeconferencing.com',
 ];
 

@@ -35,8 +35,8 @@ test('the change handler never calls previewVoiceSample directly', () => {
   // Every branch must go through the callActive-gated wrapper instead.
   assert.ok(!handler.includes('previewVoiceSample('),
     'a dropdown branch still auditions unconditionally — mid-call picks must stay silent (#394)');
-  assert.equal((handler.match(/auditionVoice\(/g) || []).length, 3,
-    'expected all three provider branches (vb/el/mac) to audition via the gated wrapper');
+  assert.equal((handler.match(/auditionVoice\(/g) || []).length, 4,
+    'expected all four provider branches (vb/el/mac/polly) to audition via the gated wrapper');
 });
 
 test('the gate skips the sample mid-call but the voice change still goes out', () => {
@@ -49,7 +49,7 @@ test('the gate skips the sample mid-call but the voice change still goes out', (
     'auditionVoice must preview only when no call is active');
   // update-tts-config is sent from the branches, not the wrapper — the pick
   // must take effect mid-call even though the sample is skipped.
-  assert.equal((handler.match(/api\.send\('update-tts-config'/g) || []).length, 3,
+  assert.equal((handler.match(/api\.send\('update-tts-config'/g) || []).length, 4,
     'every provider branch must still send update-tts-config');
 });
 

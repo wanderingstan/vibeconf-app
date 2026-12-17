@@ -44,7 +44,7 @@ test('a manual check says an update was found the moment it is, before the downl
   const { u, dialogs } = harness();
   await u.check({ silentWhenCurrent: false });
   assert.equal(dialogs.length, 1);
-  assert.match(dialogs[0].message, /Update available: Vibeconferencing 9\.9\.9/);
+  assert.match(dialogs[0].message, /Update available: Open Meetings 9\.9\.9/);
 });
 
 test('a manual check on the current build says so; a background one says nothing', async () => {

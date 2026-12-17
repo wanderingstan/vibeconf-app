@@ -22,7 +22,7 @@ Three flags work together:
 
 | Flag | Env var | What it does |
 |---|---|---|
-| `--profile=<name>` | `VIBECONF_PROFILE` | Bypass single-instance lock. Isolate userData under `~/Library/Application Support/Vibeconferencing/profiles/<name>/`. Skip the Claude MCP install (so this instance doesn't steal the primary bot's config). |
+| `--profile=<name>` | `VIBECONF_PROFILE` | Bypass single-instance lock. Isolate userData under `~/Library/Application Support/Open Meetings/profiles/<name>/`. Skip the Claude MCP install (so this instance doesn't steal the primary bot's config). |
 | `--local-port=<n>` | `VIBECONF_LOCAL_PORT` | Pin the local-server's starting port. If busy, still auto-increments. |
 | (per-MCP-client) | `VIBECONF_BASE_URL` | Tells the MCP server which local app to talk to. Set this on the agent process, not the app. |
 
@@ -97,7 +97,7 @@ This is a feature, not a bug. The Codex profile can be signed into a different G
 ## What lives where
 
 ```
-~/Library/Application Support/Vibeconferencing/
+~/Library/Application Support/Open Meetings/
 ├── (default profile state — prefs, session, logs)
 ├── logs/                            ← session logs for the default instance
 └── profiles/
@@ -125,7 +125,7 @@ Everything above happens inside ONE macOS user. A second user on the same Mac (s
 
 Pick a base at least 100 away from the other user's (7965 next to the default 7865, for example) so the two blocks, scan ranges included, never overlap. Valid bases are 1026-65484.
 
-The Dock and Finder never see a shell's environment, so set it in the second user's **app-level config file**, `~/Library/Application Support/Vibeconferencing/config.json` (create it if missing, keep any other keys):
+The Dock and Finder never see a shell's environment, so set it in the second user's **app-level config file**, `~/Library/Application Support/Open Meetings/config.json` (create it if missing, keep any other keys):
 
 ```json
 { "portBase": 7965 }
@@ -134,7 +134,7 @@ The Dock and Finder never see a shell's environment, so set it in the second use
 or, for a launch from a terminal, in the environment (this wins over the file):
 
 ```bash
-VIBECONF_PORT_BASE=7965 open -a Vibeconferencing
+VIBECONF_PORT_BASE=7965 open -a "Open Meetings"
 ```
 
 A headless install can also write it with `--config=<file.json>` containing `{"portBase": 7965}`; it is read before any port is chosen, so that one takes effect on the next launch. Quit and relaunch the app after changing it.
@@ -163,7 +163,7 @@ The recipes above *drive* bots by hand (or by an agent). For **automated regress
 
 ```bash
 pnpm test:meet:ci       # run from SOURCE (active development)
-pnpm test:meet:dmg      # the INSTALLED app — /Applications/Vibeconferencing.app
+pnpm test:meet:dmg      # the INSTALLED app — /Applications/Open Meetings.app
 pnpm test:meet:built    # the freshly-BUILT app — electron-app/dist/mac*/…app
 ```
 
@@ -173,13 +173,13 @@ Each spawns the fleet, runs the scenario, and tears it down (`spawn-test-fleet.s
 
 | Target | Runs | Use when |
 |---|---|---|
-| `test:meet:dmg` | `/Applications/Vibeconferencing.app` (installed) | testing exactly what users — and the scheduled nightly — run |
-| `test:meet:built` | newest `electron-app/dist/mac*/Vibeconferencing.app` | testing a fresh build **without** installing it over `/Applications` |
+| `test:meet:dmg` | `/Applications/Open Meetings.app` (installed) | testing exactly what users — and the scheduled nightly — run |
+| `test:meet:built` | newest `electron-app/dist/mac*/Open Meetings.app` | testing a fresh build **without** installing it over `/Applications` |
 
 The trap `--built` avoids: after `pnpm dist:fast`, your new build sits in `dist/` *uninstalled* while `/Applications` still holds the old app — so `test:meet:dmg` tests the stale install and silently "passes," making the fresh build's changes look missing. `test:meet:built` drives the `dist/` bundle directly (launched by explicit path):
 
 ```bash
-cd electron-app && pnpm dist:fast   # builds dist/…/Vibeconferencing.app (no install)
+cd electron-app && pnpm dist:fast   # builds dist/…/Open Meetings.app (no install)
 cd .. && pnpm test:meet:built       # drives that build directly
 ```
 

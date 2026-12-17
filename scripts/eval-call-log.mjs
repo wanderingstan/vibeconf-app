@@ -296,7 +296,7 @@ export function renderReport(r) {
 }
 
 // ── CLI ──────────────────────────────────────────────────────────────────────
-const LOGS_DIR = path.join(os.homedir(), 'Library', 'Application Support', 'Vibeconferencing', 'logs');
+const LOGS_DIR = path.join(os.homedir(), 'Library', 'Application Support', 'Open Meetings', 'logs');
 function newestLogIn(dir) {
   const found = [];
   for (const d of [dir, path.join(dir, 'archive')]) {

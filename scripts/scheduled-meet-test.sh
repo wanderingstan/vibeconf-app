@@ -28,6 +28,7 @@ if [[ "${VIBECONF_NO_SELFUPDATE:-0}" != "1" && "${VIBECONF_SELF_COPY:-0}" != "1"
 fi
 
 REPO="$VIBECONF_REPO"   # repo root, resolved pre-re-exec (see above)
+source "$REPO/scripts/lib/vc-data-dir.zsh"   # old folder until the app moves it (#1006)
 RESULTS="$HOME/vibeconf-test-results"
 
 # The machine-wide vibeconferencing.com login, read straight from the BASE
@@ -39,7 +40,7 @@ RESULTS="$HOME/vibeconf-test-results"
 # Read-only, and used only to TELL THE TRUTH in a failure message: when a lane
 # falls back, "is the session still good?" is the first thing triage asks, and
 # guessing the answer is what made the old message misleading.
-_vc_config() { echo "$HOME/Library/Application Support/Vibeconferencing/config.json"; }
+_vc_config() { echo "$(vc_data_dir)/config.json"; }
 _vc_session_token() {
   python3 -c 'import json,sys
 try: print(json.load(open(sys.argv[1])).get("vcSessionToken","") or "")
@@ -189,7 +190,7 @@ close_chrome_meet_tabs() {
 # test profiles to >1GB each. Delete call dirs older than N days from the TEST profiles
 # only — never Default (the real always-on body). Keeps recent runs for debugging.
 prune_profile_recordings() {
-  local base="$HOME/Library/Application Support/Vibeconferencing/profiles"
+  local base="$(vc_data_dir)/profiles"
   [[ -d "$base" ]] || return 0
   local days="${VIBECONF_PROFILE_REC_KEEP_DAYS:-3}"
   local before after pruned
@@ -390,7 +391,7 @@ collect_call_recordings() {  # <lane> <exit-code> <since-marker-file> : harvest 
   # prune — a direct analog of the .mov handling in rec_run.
   [[ "$REC_CALLS" == "1" ]] || return 0
   local lane="$1" code="$2" marker="$3"
-  local profroot="$HOME/Library/Application Support/Vibeconferencing/profiles"
+  local profroot="$(vc_data_dir)/profiles"
   [[ -d "$profroot" ]] || return 0
   # Let `find` do the globbing (literal $profroot root) so zsh's nomatch never
   # aborts the run when a profile has no calls/ dir yet. -newer keys off the marker
@@ -694,7 +695,10 @@ if [[ "${VIBECONF_NO_SELFUPDATE:-0}" != "1" ]]; then
   done
 
   echo "=== self-update: DMG ===" | tee -a "$LOG"
-  _app="/Applications/Vibeconferencing.app"
+  # Renamed Dec 2026. An auto-updated Mac keeps the old bundle file name, so
+  # read whichever is there; the install below always lands the new name.
+  _app="/Applications/Open Meetings.app"
+  [[ -d "$_app" ]] || [[ ! -d "/Applications/Vibeconferencing.app" ]] || _app="/Applications/Vibeconferencing.app"
   _installed=$(defaults read "$_app/Contents/Info.plist" CFBundleShortVersionString 2>/dev/null)
   _tag=$(gh release list --repo wanderingstan/vibeconf-app --limit 1 --json tagName -q '.[0].tagName' 2>/dev/null)
   _latest="${_tag#v}"
@@ -704,11 +708,12 @@ if [[ "${VIBECONF_NO_SELFUPDATE:-0}" != "1" ]]; then
     if gh release download "$_tag" --repo wanderingstan/vibeconf-app --pattern '*arm64.dmg' --output "$_dmg" 2>&1 | tee -a "$LOG" && [[ -f "$_dmg" ]]; then
       # Version-gated, so the always-on production app is only restarted on nights a
       # new build actually drops. Quit it → replace the bundle → relaunch it.
-      osascript -e 'quit app "Vibeconferencing"' 2>/dev/null; sleep 3
-      pkill -f "$_app/Contents/MacOS/Vibeconferencing" 2>/dev/null; sleep 1
+      osascript -e 'quit app id "com.vibeconferencing.agent"' 2>/dev/null; sleep 3
+      pkill -f "$_app/Contents/MacOS/" 2>/dev/null; sleep 1
       _mp=$(hdiutil attach "$_dmg" -nobrowse -noverify 2>/dev/null | grep -o '/Volumes/[^"]*' | tail -1)
-      if [[ -n "$_mp" && -d "$_mp/Vibeconferencing.app" ]]; then
-        rm -rf "$_app" && cp -R "$_mp/Vibeconferencing.app" /Applications/ && echo "  installed $_latest ✓" | tee -a "$LOG"
+      _new=$(ls -d "$_mp"/*.app 2>/dev/null | head -1)
+      if [[ -n "$_mp" && -d "$_new" ]]; then
+        rm -rf "$_app" && cp -R "$_new" /Applications/ && _app="/Applications/$(basename "$_new")" && echo "  installed $_latest ✓" | tee -a "$LOG"
         xattr -dr com.apple.quarantine "$_app" 2>/dev/null
         hdiutil detach "$_mp" -quiet 2>/dev/null
       else
@@ -823,7 +828,7 @@ fi
 # (no source-vs-package fidelity gap). Capture everything, preserve exit code.
 # Record WHICH version this lane tests (post self-update) so promote.sh can gate
 # a release promotion on "the nightly for THIS exact version was green" (#release).
-DMG_VER=$(defaults read /Applications/Vibeconferencing.app/Contents/Info.plist CFBundleShortVersionString 2>/dev/null || echo unknown)
+DMG_VER=$(defaults read "/Applications/Open Meetings.app/Contents/Info.plist" CFBundleShortVersionString 2>/dev/null || defaults read /Applications/Vibeconferencing.app/Contents/Info.plist CFBundleShortVersionString 2>/dev/null || echo unknown)
 rec_run dmg-meet -- pnpm test:meet:dmg
 CODE=$?   # exit code of the lane (recorded if VIBECONF_RECORD=1)
 

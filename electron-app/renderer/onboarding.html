@@ -2,7 +2,7 @@
 <html>
 <head>
   <meta charset="utf-8" />
-  <title>Set up Vibeconferencing</title>
+  <title>Set up Open Meetings</title>
   <link rel="stylesheet" href="fonts.css" />
   <link rel="stylesheet" href="scrollbars.css">
   <style>
@@ -10,21 +10,22 @@
        the same tokens. Light, so color-scheme flips with it: native controls
        (select, checkbox) render for a light window. */
     :root {
+      accent-color: #3ECFCF; /* checkboxes: teal, as in the bot panel */
       color-scheme: light;
-      --cream: #FFF4DA; --paper: #FFFDF7; --paper-lo: #FFE7B3;
-      --ink: #4A3140; --ink-soft: #6B5566; --ink-faint: #9A8798;
-      --pink: #E62776; --pink-deep: #B31199; --magenta: #9F0BA4; --line: #F1D9A4;
-      --shadow: -1px 2px 6px rgba(74, 49, 64, 0.20);
+      --cream: #F6F5F1; --paper: #FFFFFF; --paper-lo: #E2F7F7;
+      --ink: #111114; --ink-soft: #5D5D66; --ink-faint: #8A8A93;
+      --pink: #3ECFCF; --pink-hover: #2EBDBD; --pink-deep: #C2412D; --magenta: #111114; --line: #E4E2DB;
+      --shadow: -1px 2px 6px rgba(17, 17, 20, 0.20);
     }
     * { box-sizing: border-box; }
     body {
-      margin: 0; font-family: 'DM Sans', -apple-system, system-ui, sans-serif;
+      margin: 0; font-family: 'Inter', system-ui, -apple-system, sans-serif;
       background: var(--cream); color: var(--ink); font-size: 14px; line-height: 1.5;
       display: flex; flex-direction: column; height: 100vh;
     }
     header { padding: 18px 24px 10px; }
     /* Step title: display face, but at app density — this is a wizard, not a poster. */
-    header h1 { font-family: 'Syne', Futura, sans-serif; font-size: 20px; font-weight: 700; margin: 0 0 10px; letter-spacing: -0.01em; }
+    header h1 { font-family: 'Bricolage Grotesque', 'Inter', system-ui, sans-serif; font-size: 20px; font-weight: 700; margin: 0 0 10px; letter-spacing: -0.01em; }
     .dots { display: flex; gap: 6px; }
     .dots span { width: 22px; height: 5px; border-radius: 3px; background: var(--line); }
     .dots span.done { background: var(--ink-faint); }
@@ -32,7 +33,7 @@
     main { flex: 1; overflow-y: auto; padding: 6px 24px 12px; }
     section[data-step] { display: none; }
     section[data-step].active { display: block; }
-    h2 { font-family: 'Syne', Futura, sans-serif; font-size: 16px; font-weight: 700; margin: 6px 0 4px; }
+    h2 { font-family: 'Bricolage Grotesque', 'Inter', system-ui, sans-serif; font-size: 16px; font-weight: 700; margin: 6px 0 4px; }
     p.sub { color: var(--ink-soft); margin: 0 0 14px; }
     label { display: block; font-size: 12px; font-weight: 500; color: var(--ink); margin: 10px 0 4px; }
     input[type=text], input[type=password], select {
@@ -41,16 +42,16 @@
     }
     input:focus, select:focus { outline: 2px solid var(--pink); outline-offset: 1px; }
     a { color: var(--magenta); text-decoration: underline; text-underline-offset: 2px; text-decoration-thickness: 1.5px; }
-    a:hover { color: var(--pink-deep); }
-    /* One pink primary per step; everything else is paper. Syne on buttons. */
+    a:hover { color: var(--ink-soft); }
+    /* One teal primary per step; everything else is a quiet grey fill. Solid
+       pills, no border, no shadow. Inter 600 on buttons. */
     .btn {
-      background: var(--pink); color: var(--cream); border: 1.5px solid var(--ink); border-radius: 999px;
-      padding: 8px 18px; font-size: 13px; font-weight: 700; cursor: pointer; font-family: 'Syne', Futura, sans-serif;
-      box-shadow: var(--shadow);
+      background: var(--pink); color: var(--ink); border: none; border-radius: 999px;
+      padding: 8px 18px; font-size: 13px; font-weight: 600; cursor: pointer; font-family: 'Inter', system-ui, -apple-system, sans-serif;
     }
-    .btn:hover { background: var(--pink-deep); }
-    .btn.ghost { background: var(--paper); color: var(--ink); box-shadow: none; }
-    .btn.ghost:hover { background: var(--paper-lo); }
+    .btn:hover { background: var(--pink-hover); }
+    .btn.ghost { background: #EAE9E4; color: var(--ink); }
+    .btn.ghost:hover { background: #DFDED8; }
     .btn:disabled { opacity: .45; cursor: default; box-shadow: none; }
     /* The one button on a step that IS the step. Claude Code is the only thing
        standing between a fresh install and a working bot, so its install button
@@ -73,8 +74,8 @@
     .choice { display: flex; gap: 8px; margin-top: 10px; }
     .choice .btn { flex: 1; }
     /* selected state for a two-button choice (keeps both the same width) */
-    .btn.ghost.selected { background: var(--pink); color: var(--cream); font-weight: 700; box-shadow: var(--shadow); }
-    .btn.ghost.selected:hover { background: var(--pink-deep); }
+    .btn.ghost.selected { background: var(--pink); color: var(--ink); font-weight: 700; }
+    .btn.ghost.selected:hover { background: var(--pink-hover); }
     .hint { color: var(--ink-soft); font-size: 12px; margin-top: 8px; }
     footer {
       display: flex; align-items: center; gap: 8px; padding: 12px 24px;
@@ -138,17 +139,17 @@
     <section data-step="voice">
       <h2>Voice key &amp; language</h2>
       <p class="sub">Built-in voices are adequate; ElevenLabs gives the best experience. Paste a key below (a free tier is plenty to start) — you'll pick the actual voice live, when the bot asks you during its guided setup call.</p>
-      <label for="elKey">ElevenLabs API key <span style="color:#9A8798;font-weight:400">(optional)</span></label>
+      <label for="elKey">ElevenLabs API key <span style="color:#8A8A93;font-weight:400">(optional)</span></label>
       <input type="password" id="elKey" placeholder="sk_..." autocomplete="off" spellcheck="false" />
       <!-- #273: an empty field is auto-filled the moment this step is shown
            (see loadVoiceGift in onboarding.js) — this only covers the case
            that still needs a click, replacing a key already in the field.
            Hidden by default. -->
       <div id="elKeyGiftSection" style="display:none;margin-top:6px">
-        <div class="hint" id="elKeyGiftDesc" style="color:#4A3140;font-weight:500">You've been gifted a voice key.</div>
+        <div class="hint" id="elKeyGiftDesc" style="color:#111114;font-weight:500">You've been gifted a voice key.</div>
         <button type="button" class="btn" id="elKeyGiftBtn" style="margin-top:4px;padding:6px 14px;font-size:12px">Use it</button>
       </div>
-      <div class="hint" id="elKeyGiftedNotice" style="display:none;color:#4A3140;font-weight:500">✓ This is a gifted key — a voice with zero setup.</div>
+      <div class="hint" id="elKeyGiftedNotice" style="display:none;color:#111114;font-weight:500">✓ This is a gifted key — a voice with zero setup.</div>
       <div class="hint">Don't have one? <a href="#" id="getKeyLink">Get a free key at elevenlabs.io →</a></div>
       <!-- The single most common way this step goes wrong: a key created with
            the wrong permissions saves fine and looks valid, but the bot can't
@@ -162,7 +163,7 @@
            whether it understands anything — a mismatch means it hears nonsense
            and answers the nonsense rather than falling silent. Worth asking here
            rather than leaving to be discovered mid-call. -->
-      <label for="captionLanguage" style="margin-top:14px">Language spoken in calls <span style="color:#9A8798;font-weight:400">(what the bot listens for)</span></label>
+      <label for="captionLanguage" style="margin-top:14px">Language spoken in calls <span style="color:#8A8A93;font-weight:400">(what the bot listens for)</span></label>
       <!-- No "don't change it" option here (unlike the same picker in Settings):
            an unset language is what caused real problems in the field — leaving
            it up to whatever Meet happened to default to. The wizard is a

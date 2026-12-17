@@ -1,6 +1,6 @@
 {
   "name": "vibeconferencing-agent",
-  "productName": "Vibeconferencing",
+  "productName": "Open Meetings",
   "version": "0.8.75",
   "description": "AI agents as real participants in your video calls",
   "homepage": "https://github.com/wanderingstan/vibeconf-app",
@@ -27,7 +27,7 @@
         "repo": "vibeconf-app"
       }
     ],
-    "productName": "Vibeconferencing",
+    "productName": "Open Meetings",
     "mac": {
       "category": "public.app-category.productivity",
       "icon": "icon.png",
@@ -36,10 +36,11 @@
       "entitlements": "entitlements.mac.plist",
       "entitlementsInherit": "entitlements.mac.plist",
       "extendInfo": {
-        "NSMicrophoneUsageDescription": "Vibeconferencing needs microphone access to enable bot audio in Google Meet calls.",
-        "NSCameraUsageDescription": "Vibeconferencing needs camera access to display the bot's virtual camera in Google Meet calls.",
+        "NSMicrophoneUsageDescription": "Open Meetings needs microphone access to enable bot audio in Google Meet calls.",
+        "NSCameraUsageDescription": "Open Meetings needs camera access to display the bot's virtual camera in Google Meet calls.",
         "LSAppNapIsDisabled": true
-      }
+      },
+      "artifactName": "Open-Meetings-${version}-${arch}-mac.${ext}"
     },
     "win": {
       "target": [
@@ -51,7 +52,7 @@
       "oneClick": false,
       "allowToChangeInstallationDirectory": true,
       "perMachine": false,
-      "artifactName": "${productName}-Setup-${version}.${ext}"
+      "artifactName": "Open-Meetings-Setup-${version}.${ext}"
     },
     "linux": {
       "target": [
@@ -119,7 +120,13 @@
         ]
       }
     ],
-    "afterPack": "./after-pack.js"
+    "afterPack": "./after-pack.js",
+    "dmg": {
+      "artifactName": "Open-Meetings-${version}-${arch}.${ext}"
+    },
+    "appImage": {
+      "artifactName": "Open-Meetings-${version}-${arch}.${ext}"
+    }
   },
   "dependencies": {
     "@aws-sdk/client-polly": "^3.1192.0",

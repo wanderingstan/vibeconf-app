@@ -41,7 +41,7 @@ const ROOM = arg('room', 'paz-sqoa-npe');
 const SITE = (process.env.VIBECONF_WEBSITE_URL || 'https://vibeconferencing.com').replace(/\/$/, '');
 
 // agentDirFor() is <userData>/agent — see electron-app/agent-workdir.js.
-const profileDir = join(homedir(), 'Library', 'Application Support', 'Vibeconferencing',
+const profileDir = join(homedir(), 'Library', 'Application Support', 'Open Meetings',
   'profiles', PROFILE);
 const cfgPath = join(profileDir, 'agent', 'config.json');
 const legacyPath = join(profileDir, 'config.json');

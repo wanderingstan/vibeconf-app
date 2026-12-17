@@ -72,9 +72,9 @@ const sanitize = (s) => String(s || '').replace(/[^A-Za-z0-9_.-]+/g, '-').replac
 const INSTANCE = `${sanitize(os.hostname().split('.')[0])}--${sanitize(PROFILE)}`;
 
 function appSupportDir() {
-  if (process.platform === 'darwin') return path.join(os.homedir(), 'Library/Application Support/Vibeconferencing');
-  if (process.platform === 'win32') return path.join(process.env.APPDATA || '', 'Vibeconferencing');
-  return path.join(process.env.XDG_CONFIG_HOME || path.join(os.homedir(), '.config'), 'Vibeconferencing');
+  if (process.platform === 'darwin') return path.join(os.homedir(), 'Library/Application Support/Open Meetings');
+  if (process.platform === 'win32') return path.join(process.env.APPDATA || '', 'Open Meetings');
+  return path.join(process.env.XDG_CONFIG_HOME || path.join(os.homedir(), '.config'), 'Open Meetings');
 }
 
 function done(status, verdict, detail, extra = {}) {

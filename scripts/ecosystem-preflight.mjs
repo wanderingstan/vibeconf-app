@@ -99,7 +99,7 @@ async function http(url, { method = 'GET', headers = {}, timeoutMs = 12000 } = {
 // than hardcoding, so a staging run preflights staging.
 function vcConfig() {
   try {
-    return JSON.parse(readFileSync(join(homedir(), 'Library/Application Support/Vibeconferencing/config.json'), 'utf8'));
+    return JSON.parse(readFileSync(join(homedir(), 'Library/Application Support/Open Meetings/config.json'), 'utf8'));
   } catch { return {}; }
 }
 const CFG = vcConfig();

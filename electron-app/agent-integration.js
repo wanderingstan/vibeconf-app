@@ -400,7 +400,7 @@ function ensureClaudeIntegration({ defaultPort, botName } = {}) {
   const mcpServerRoot = bundledMcpServerRoot();
   const mcpServerPath = bundledMcpServerPath();
   const appLaunchCmd = isPackaged
-    ? 'open -a Vibeconferencing'
+    ? 'open -b com.vibeconferencing.agent'
     : `cd ${__dirname} && npx electron .`;
 
   // ~/.claude.json is durable config; only point it at a server that can
@@ -474,7 +474,7 @@ function ensureClaudeIntegration({ defaultPort, botName } = {}) {
 
   // --- Ensure global skill in ~/.claude/skills/join-call/ ---
   // Version-tracked: updates when app version changes
-  const SKILL_VERSION = '78';  // Bump this when updating the skill content below
+  const SKILL_VERSION = '79';  // Bump this when updating the skill content below
   // What each .version file holds: SKILL_VERSION, plus the port base when the
   // block is moved (skillVersionStamp), because the installed text carries the
   // ports (localizeSkillPorts).
@@ -666,7 +666,7 @@ function chooseAgentMcpServer({ ownPath, ownOk, launcher, inherited, fallbackOk,
   }
   return {
     server: own,
-    warning: `This bot's agent has no Vibeconferencing tools: its MCP server at ${ownPath} cannot start `
+    warning: `This bot's agent has no Open Meetings tools: its MCP server at ${ownPath} cannot start `
       + '(missing dependencies; run npm install in mcp-server) and there is no other one registered to fall back to.',
   };
 }

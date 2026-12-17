@@ -114,7 +114,7 @@ def apply(p, label):
 
 apply(os.path.expanduser('~/.claude/settings.json'), 'user level')
 
-base = os.path.expanduser('~/.config/Vibeconferencing/profiles')
+base = os.path.expanduser('~/.config/Open Meetings/profiles')
 if os.path.isdir(base):
     for prof in sorted(os.listdir(base)):
         for name in ('settings.json', 'settings.local.json'):
@@ -140,7 +140,7 @@ def show(p, label):
         print(f"    {label:44} {e}"); bad += 1
 
 show(os.path.expanduser('~/.claude/settings.json'), 'user ~/.claude/settings.json')
-base = os.path.expanduser('~/.config/Vibeconferencing/profiles')
+base = os.path.expanduser('~/.config/Open Meetings/profiles')
 if os.path.isdir(base):
     for prof in sorted(os.listdir(base)):
         for name in ('settings.json', 'settings.local.json'):

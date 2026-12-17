@@ -4,6 +4,18 @@
 
 const { app, BrowserWindow, BrowserView, ipcMain, session, shell, nativeImage, desktopCapturer, dialog, Menu, net } = require('electron');
 
+// The product was renamed (Vibeconferencing -> Open Meetings, Dec 2026), and
+// userData follows productName. Move the old data folder over before ANYTHING
+// below reads userData. Once only: afterwards the old path is a symlink.
+// On macOS this ASKS first (data-folder-migration.js), and "Quit" means quit.
+if (require('./data-folder-migration.js').runStartupMigration({
+  appData: app.getPath('appData'),
+  userData: app.getPath('userData'),
+}) === 'quit') {
+  app.exit(0);
+  return;
+}
+
 // The local port block (port-layout.js), decided before anything else runs, the
 // supervisor included. 127.0.0.1 is shared by every macOS user on the machine,
 // so a second user (a dedicated bot account) moves their whole block with
@@ -4615,7 +4627,7 @@ function openAboutWindow() {
   }
   aboutWindow = new BrowserWindow({
     width: 340, height: 375, // sized to the content — measured, not guessed
-    title: 'About Vibeconferencing',
+    title: 'About Open Meetings',
     icon: path.join(__dirname, 'icon.png'),
     // Fixed size: the content is a fixed block of text, so a resize handle
     // would only ever produce empty space.
@@ -4682,7 +4694,7 @@ function createOnboardingWindow() {
     onboardingWindow.show(); onboardingWindow.focus(); return;
   }
   onboardingWindow = new BrowserWindow({
-    width: 520, height: 660, title: 'Set up Vibeconferencing',
+    width: 520, height: 660, title: 'Set up Open Meetings',
     icon: path.join(__dirname, 'icon.png'),
     center: true, show: false,
     webPreferences: {
@@ -5392,11 +5404,11 @@ async function announceSharing(active) {
 // several bots in a call that question otherwise means cross-referencing Meet's
 // own UI. getEffectiveBotName() honours a per-call override; the persistent
 // preference is the fallback. Stays distinct from the MAIN window's bare
-// "Vibeconferencing" title — matching that one is what caused #158.
+// "Open Meetings" title — matching that one is what caused #158.
 function whiteboardWindowTitle() {
   let name = null;
   try { name = localServer?.getEffectiveBotName?.() || store?.get('botName') || null; } catch { /* early */ }
-  return name ? `Vibeconferencing Whiteboard - ${name}` : 'Vibeconferencing Whiteboard';
+  return name ? `Open Meetings Whiteboard - ${name}` : 'Open Meetings Whiteboard';
 }
 
 // Put the board beside the app window, and keep it there as the app moves.
@@ -6138,7 +6150,7 @@ async function syncSharedLoginCookie() {
 function authResultPage(ok) {
   const title = ok ? 'Signed in' : 'Sign-in did not complete';
   const detail = ok
-    ? 'Vibeconferencing has your login. You can close this tab and go back to the app.'
+    ? 'Open Meetings has your login. You can close this tab and go back to the app.'
     : 'The sign-in came back without a token, so the app is still signed out. '
       + 'Close this tab and try Sign in again from the app.';
   return '<!doctype html><html><head><meta charset="utf-8">'
@@ -7848,7 +7860,7 @@ function broadcastError(message, key, errorAction) {
     const { Notification } = require('electron');
     if (!Notification.isSupported()) return;
     const notification = new Notification({
-      title: 'Vibeconferencing Error',
+      title: 'Open Meetings Error',
       body: message.slice(0, 240),
       silent: false,
     });
@@ -8582,7 +8594,7 @@ function promptInstallClaude() {
     title: 'Install Claude Code',
     message: "Claude Code isn't installed",
     detail:
-      "Vibeconferencing runs the bot through Claude Code (the `claude` command). You have a "
+      "Open Meetings runs the bot through Claude Code (the `claude` command). You have a "
       + "Claude subscription, so you just need the CLI — it's a self-contained installer, no Node.js required.\n\n"
       + (canAutoRun
           ? '"Install Claude Code" runs the official installer from claude.ai in a Terminal window (you\'ll see it run). Or "Copy command" to run it yourself:\n\n'
@@ -10516,8 +10528,8 @@ app.whenReady().then(async () => {
             dialog.showMessageBox({
               type: 'warning',
               title: 'Permission needed to detect Google Meet',
-              message: 'Vibeconferencing needs Automation permission to find your active Google Meet call.',
-              detail: 'Open System Settings → Privacy & Security → Automation, then enable the checkbox under Vibeconferencing for your browser (Google Chrome / Brave / Safari).\n\nYou can also just paste the Meet link into the app to join without this permission.',
+              message: 'Open Meetings needs Automation permission to find your active Google Meet call.',
+              detail: 'Open System Settings → Privacy & Security → Automation, then enable the checkbox under Open Meetings for your browser (Google Chrome / Brave / Safari).\n\nYou can also just paste the Meet link into the app to join without this permission.',
               buttons: ['Open System Settings', 'Later'],
               defaultId: 0,
               cancelId: 1,
@@ -10588,7 +10600,7 @@ app.whenReady().then(async () => {
           if (notify && Notification.isSupported() && !SUPPRESS_NOTIFICATIONS) {
             const n = new Notification({
               title: 'Slack Huddle Detected',
-              body: 'Found a Slack huddle in your browser. Open Vibeconferencing to connect your bot.',
+              body: 'Found a Slack huddle in your browser. Open Open Meetings to connect your bot.',
               silent: false,
             });
             n.on('click', () => { if (mainWindow && !mainWindow.isDestroyed()) { mainWindow.show(); mainWindow.focus(); } });
@@ -10609,7 +10621,7 @@ app.whenReady().then(async () => {
           if (notify && Notification.isSupported() && !SUPPRESS_NOTIFICATIONS) {
             const notification = new Notification({
               title: 'Google Meet Detected',
-              body: `Found call: ${meetCode}. Click Join in Vibeconferencing to connect your bot.`,
+              body: `Found call: ${meetCode}. Click Join in Open Meetings to connect your bot.`,
               silent: false,
             });
             notification.on('click', () => {
@@ -11250,7 +11262,7 @@ function confirmQuitBeforeClose(e) {
     // the harmless answer, not the irreversible one.
     defaultId: 1,
     cancelId: 1,
-    message: inCall ? `${name} is in a call. Quit anyway?` : 'Quit Vibeconferencing?',
+    message: inCall ? `${name} is in a call. Quit anyway?` : 'Quit Open Meetings?',
     detail: inCall
       ? 'The bot will leave the call and its agent will be stopped.'
       : 'Closing this window quits the app.',
@@ -11514,12 +11526,12 @@ function botWindowName() {
   return String(name || appProfile || '').trim();
 }
 
-// "Jimmy — Brain", falling back to "Vibeconferencing — Brain" when unnamed.
+// "Jimmy — Brain", falling back to "Open Meetings — Brain" when unnamed.
 // Name FIRST, matching the main window, so the app switcher sorts and truncates
 // by bot rather than showing a column of identical prefixes.
 function windowTitle(suffix) {
   const n = botWindowName();
-  return n ? `${n} — ${suffix}` : `Vibeconferencing — ${suffix}`;
+  return n ? `${n} — ${suffix}` : `Open Meetings — ${suffix}`;
 }
 
 // Retitle every open window. Called on rename, so a bot renamed mid-session
@@ -11552,7 +11564,7 @@ function applyWindowTitle() {
     });
   } catch { /* store/schema not ready */ }
   name = String(name || appProfile || '').trim();
-  try { mainWindow.setTitle(name ? `${name} — Vibeconferencing` : 'Vibeconferencing'); } catch { /* gone */ }
+  try { mainWindow.setTitle(name ? `${name} — Open Meetings` : 'Open Meetings'); } catch { /* gone */ }
 }
 
 let warnedZoomClamped = false;
@@ -12748,7 +12760,7 @@ function createMainWindow() {
     // Low, because out of a call the window is only as tall as the avatar banner
     // + footer. The real floor is MIN_WINDOW_HEIGHT in applyWindowHeight.
     minHeight: MIN_WINDOW_HEIGHT,
-    title: 'Vibeconferencing',
+    title: 'Open Meetings',
     icon: path.join(__dirname, 'icon.png'),
     // Headless (#301): no taskbar entry on Windows/Linux, the counterpart of the
     // hidden Dock icon on macOS.
@@ -12810,7 +12822,7 @@ function createMainWindow() {
       buttons: ['Force Quit', 'Wait'],
       defaultId: 1,
       cancelId: 1,
-      message: 'Vibeconferencing isn’t responding.',
+      message: 'Open Meetings isn’t responding.',
       detail: 'Clicks and menu actions may do nothing until it recovers. You can force quit and relaunch, or keep waiting.',
     }).then(({ response }) => { if (response === 0) app.exit(0); });
   });
@@ -12841,14 +12853,15 @@ function createMainWindow() {
   }
 
   function buildAppMenuTemplate() {
+    const { DISPLAY_NAME } = require('./display-name.js');
     const claudeInstalled = isClaudeIntegrationInstalled();
     const codexInstalled = isCodexIntegrationInstalled();
     return [
     {
-      label: app.name,
+      label: DISPLAY_NAME,
       submenu: [
         // Our own About window, not { role: 'about' } — see openAboutWindow.
-        { label: 'About ' + app.name, click: () => openAboutWindow() },
+        { label: 'About ' + DISPLAY_NAME, click: () => openAboutWindow() },
         {
           label: 'Check for Updates…',
           click: () => checkForUpdates({ silentWhenCurrent: false }),
@@ -12879,7 +12892,7 @@ function createMainWindow() {
               buttons: ['Cancel', 'Uninstall'],
               defaultId: 0,
               title: 'Uninstall Claude Integration',
-              message: 'Remove everything Vibeconferencing added to Claude Code?',
+              message: 'Remove everything Open Meetings added to Claude Code?',
               detail:
                 'Removes all of it — leave no trace:\n' +
                 '• the openmeetings MCP server from ~/.claude.json\n' +
@@ -12921,7 +12934,7 @@ function createMainWindow() {
               buttons: ['Cancel', 'Uninstall'],
               defaultId: 0,
               title: 'Uninstall Codex Integration',
-              message: 'Remove the Vibeconferencing MCP server from Codex?',
+              message: 'Remove the Open Meetings MCP server from Codex?',
               detail:
                 'Removes only the openmeetings MCP server block from ~/.codex/config.toml.\n\n' +
                 'It will NOT be reinstalled on the next launch. The app itself keeps working; ' +
@@ -12952,11 +12965,11 @@ function createMainWindow() {
           },
         },
         { type: 'separator' },
-        { role: 'hide' },
+        { role: 'hide', label: `Hide ${DISPLAY_NAME}` },
         { role: 'hideOthers' },
         { role: 'unhide' },
         { type: 'separator' },
-        { role: 'quit' },
+        { role: 'quit', label: `Quit ${DISPLAY_NAME}` },
       ],
     },
     {

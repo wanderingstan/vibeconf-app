@@ -51,10 +51,11 @@ done
 # Resolve the packaged app only when not running from source.
 APP=""
 if [[ "$MODE" == "built" ]]; then
-  APP=$(ls -d "$REPO"/electron-app/dist/mac*/Vibeconferencing.app 2>/dev/null | head -1)
+  APP=$(ls -d "$REPO"/electron-app/dist/mac*/"Open Meetings.app" 2>/dev/null | head -1)
   [[ -d "$APP" ]] || { echo "✗ No built app under electron-app/dist — run 'pnpm dist' first."; exit 1; }
 elif [[ "$MODE" == "installed" ]]; then
-  APP="/Applications/Vibeconferencing.app"
+  APP="/Applications/Open Meetings.app"
+  [[ -d "$APP" ]] || APP="/Applications/Vibeconferencing.app"   # an auto-updated Mac keeps the old file name
   [[ -d "$APP" ]] || { echo "✗ Installed app not found at $APP — install the DMG first (or drop the flag for source)."; exit 1; }
 fi
 
@@ -90,7 +91,8 @@ SLACK_SETUP_URL="${SLACK_SETUP_URL:-https://app.slack.com/}"
 # These are per-profile electron-store prefs (config.json), login-independent,
 # so we write them directly (creating the profile dir if needed). Runs
 # regardless of the --google/--slack flags.
-PROFILE_ROOT="$HOME/Library/Application Support/Vibeconferencing/profiles"
+source "$REPO/scripts/lib/vc-data-dir.zsh"   # old folder until the app moves it (#1006)
+PROFILE_ROOT="$(vc_data_dir)/profiles"
 # Writes land in <profile>/agent/config.json — the store the app has loaded
 # since #305, NOT the loose <profile>/config.json this used to write. A write to
 # the loose path is silently inert once the agent config exists: it persists, it

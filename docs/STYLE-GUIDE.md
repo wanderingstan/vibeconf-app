@@ -1,8 +1,10 @@
 # Style guide: the app and the website
 
 One visual system for vibeconferencing.com and the desktop app's windows.
-Decided 2026-09-06 (Seth + Stan): the **Fluent palette + Syne**. Site first,
-app after, no piecemeal.
+**Open Meetings** (Dec 2026): ink on warm paper, one teal accent, Bricolage
+Grotesque, Inter, JetBrains Mono. It replaced the Fluent palette + Syne of
+2026-09-06. Site first (`src/theme.ts`, `openmeetings` branch), app after, no
+piecemeal.
 
 This document is the written form of a system that until now lived only in
 code and PR descriptions. The code is still the source of truth; when this
@@ -19,43 +21,38 @@ app windows in vibeconf-app PR 713 (merged 2026-09-25); the palette and type
 comparison that fed both is parked on vibeconferencing PR 538, "not for merge",
 with a token map at `public/design/app/`.
 
-## Where the palette comes from
-
-The colours are measured off the Fluent 3D emoji faces the bot wears
-(k-means over 119 faces, vibeconferencing PR 537). That is why nothing is
-pure: the set's darkest pixel is `#3F2831`, so the ink is plum, not black, and
-the ground is lemon cream, not white. The faces are lit from the upper right,
-so every shadow in the system falls **down and to the left**.
-
 ## Colour tokens
 
-| Token | Hex | Use |
-| --- | --- | --- |
-| `--cream` | `#FFF4DA` | page and window ground |
-| `--paper` | `#FFFDF7` | cards, panels, secondary buttons |
-| `--paper-lo` | `#FFE7B3` | hover on paper, chips, disabled primary |
-| `--ink` | `#4A3140` | text, borders, the strongest line |
-| `--ink-soft` | `#6B5566` | secondary text, hints (passes contrast) |
-| `--ink-faint` | `#9A8798` | decorative only; fails contrast for body text |
-| `--pink` | `#E62776` | brand accent: rules, borders, checkmarks, the ✦, focus rings |
-| `--pink-deep` | `#B31199` | filled buttons and hover; error text |
-| `--magenta` | `#9F0BA4` | links, mono eyebrows |
-| `--line` | `#F1D9A4` | hairlines, dividers, card borders |
-| `--go` | `#44CE81` | app only: the button that **starts** a call |
-| `--go-deep` | `#3BBE74` | hover on `--go` |
+The app keeps its old token names so the stylesheets still read; the values
+are the site's `OM` set.
+
+| Token | Hex | Site name | Use |
+| --- | --- | --- | --- |
+| `--cream` | `#F6F5F1` | `paper` | page and window ground |
+| `--paper` | `#FFFFFF` | `white` | cards, panels, secondary buttons |
+| `--paper-lo` | `#E2F7F7` | `tealTint` | hover, selected, chips, disabled primary |
+| `--ink` | `#111114` | `ink` | text, borders, links, the strongest line |
+| `--ink-soft` | `#5D5D66` | `muted` | secondary text, hints, mono eyebrows |
+| `--ink-faint` | `#8A8A93` | | decorative only; fails contrast for body text |
+| `--accent` (`--pink`, `--go`) | `#3ECFCF` | `teal` | the one primary action (Call), focus rings, the ✦ |
+| `--accent-hover` (`--go-deep`) | `#2EBDBD` | `tealHover` | hover on the accent |
+| `--danger` (`--pink-deep`) | `#C2412D` | | error text, Leave Call, Delete |
+| `--magenta` | = `--ink` | | legacy name for links |
+| `--line` | `#E4E2DB` | `line` | hairlines, dividers, card borders |
 
 Contrast rules that shaped the table:
 
-- Filled buttons on the site rest on `--pink-deep`, not `--pink`. Cream on
-  pink is 3.91:1, under WCAG AA. Cream on pink-deep is 5.56:1, on magenta
-  6.28:1. Hot pink stays where contrast is not read.
-- The call-green exception (Stan, 2026-09-24): pink on the call button read as
-  hang-up. Green means call, red means hang up, the way every phone draws it.
-  `--go` is the Fluent set's own green. Label it in ink (5.8:1), never cream.
-- Otherwise there is no green. A success state is a glyph plus a word in ink,
-  not a colour.
+- Teal is bright: it is a **fill with ink text**, never text on paper.
+- Call is teal, Leave is red with a white label, so hang up and call never
+  look alike (the reason green call came in, Stan 2026-09-24, still holds).
+- A success state is a glyph plus a word in ink (`--ok-ink` for "works").
 
-Shadows are soft plum, never a hard black offset:
+In-call (`html.on-air`), the main pane flips to the site's call palette
+(`darkTheme.ts`, unchanged by the redesign): ground `#202124`, panels
+`#2d2e30`, text `#e8eaed`; there teal may be text.
+
+Shadows (app): soft and neutral, `rgba(17,17,20,…)`. The site uses none.
+The Sept 2026 values, for reference:
 
 | | site (`theme.ts`) | app (`panel.css`) |
 | --- | --- | --- |
@@ -66,14 +63,16 @@ Shadows are soft plum, never a hard black offset:
 
 | Role | Family | Weights | Fallback stack |
 | --- | --- | --- | --- |
-| Display | Syne | 700, 800 | Futura, Trebuchet MS, sans-serif |
-| Body | DM Sans | 400, 500, 600, 700 | Avenir Next, -apple-system, sans-serif |
+| Display | Bricolage Grotesque | 600, 700 | Inter, system-ui, sans-serif |
+| Body | Inter | 400, 500, 600, 700 | system-ui, -apple-system, sans-serif |
 | Mono | JetBrains Mono | 400, 500 | ui-monospace, Menlo, monospace |
 
-- **Syne** is for names, headings, and button labels. Headings are 800 at
-  display sizes with `-0.02em` tracking, 700 below that. Buttons are 700,
-  sentence case, no uppercase transform.
-- **DM Sans** is everything else people read.
+- **Bricolage Grotesque** is for names and headings, at 700 with `-0.01em`
+  to `-0.02em` tracking.
+- **Inter** is everything else people read, buttons included: buttons are
+  Inter 600, sentence case, no uppercase transform (the site's `pill`).
+- These match the Open Meetings site (`src/theme.ts` on the website's
+  `openmeetings` branch, Dec 2026), which replaced Syne + DM Sans.
 - **JetBrains Mono** is for fine print and eyebrows: 10 to 11px, 500 or 700,
   uppercase, tracked `.06em` on the site and `.18em` in the app.
 - The **mono eyebrow** is the strongest brand tell at app scale. In the app
@@ -98,7 +97,7 @@ an opt-in preset, never the default (vibeconferencing issue 541).
 | Primary border | 2px ink | 1.5px ink (2px reads heavy at native density) |
 | Hairline | 2px `--line` dividers | 1px `--line` |
 | Button hover | shadow drops to `shadow-lo`, nudges `translate(-1px, 1px)` | background shifts to the next ground |
-| Focus ring | MUI default | 2px `--pink` outline, 1px offset |
+| Focus ring | MUI default | 2px teal outline, 1px offset |
 
 Site components (from `theme.ts`): outlined inputs with a 2px ink border on
 white; chips in mono, uppercase, on paper-lo with a 1.5px ink border; links
@@ -115,15 +114,15 @@ billboard type, seals, or grain. At app density those read as noise.
   their shape; only colour, border, and type change.
 - **One primary per window.** Everything else is `.secondary` (paper, ink
   text). A second filled button is a bug, not emphasis.
-- **State is a glyph plus a word**, in ink or pink-deep. No traffic lights.
+- **State is a glyph plus a word**, in ink or `--danger`. No traffic lights.
 - **The window is the bot** (Stan, 2026-09-07). The user's avatar artwork
   fills the main panel. The chrome on top of it (name, gear) sits on a
-  translucent ink chip with light text (`--on-art: #FFF4DA`) and a tight
+  translucent ink chip with light text (`--on-art: #FFFFFF`) and a tight
   black outline, so it reads on any artwork, including near-white. This is
-  the one surface in the app that is not cream.
+  the one surface in the app that is not paper.
 - Long bot names step down from 26px to a 15px floor before the ellipsis
-  (`fitBotName()` in `panel.js`). Syne is wider than the old Google Sans.
-- The Brain and Troubleshooting windows are cream like everything else, with
+  (`fitBotName()` in `panel.js`).
+- The Brain and Troubleshooting windows are paper like everything else, with
   no developer-surface special case.
 - The app icon is untouched.
 

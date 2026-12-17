@@ -54,9 +54,10 @@ function fmtTime(when, { seconds = false } = {}) {
 // Deliberately still non-blocking for callers that don't await: the failure
 // path is a notification, not a throw, so wiring this in changes no control's
 // behaviour on the happy path.
-async function setConfig(key, value) {
+async function setConfig(key, value, { background = false } = {}) {
   try {
     await api.invoke('set-config', key, value);
+    if (!background) noteSettingsSaved();
     return true;
   } catch (err) {
     reportSettingFailure(key, err && err.message ? err.message : String(err));
@@ -264,7 +265,44 @@ const brainScreen = document.getElementById('brainScreen');
 // ceiling. The rest scrolls internally (see showScreen below).
 const SETTINGS_MAX_HEIGHT = 900;
 
+// The Settings close button, iOS-style: a grey ✕ ("dismiss") until something
+// on the page is changed, then the teal ✓ ("done, saved"). Each control still
+// saves the moment it is touched; this is only the confirmation that it did.
+// Resets every time Settings is opened.
+function setSettingsDirty(dirty) {
+  const btn = document.getElementById('backFromSettingsBtn');
+  if (!btn) return;
+  btn.classList.toggle('is-dirty', dirty);
+  const icon = btn.querySelector('.ui-icon');
+  if (icon) {
+    icon.classList.toggle('ui-icon-check', dirty);
+    icon.classList.toggle('ui-icon-close', !dirty);
+  }
+  btn.setAttribute('aria-label', dirty ? 'Done' : 'Close');
+  btn.title = dirty ? 'Done, changes saved (Esc)' : 'Close, back to the bot (Esc)';
+}
+// Only a person's edit counts: isTrusted skips the change events the panel
+// dispatches itself while filling the form in.
+function markSettingsDirty(e) {
+  if (!e.isTrusted) return;
+  const t = e.target;
+  if (t && t.matches && t.matches('input, select, textarea')) setSettingsDirty(true);
+}
+
+// A save that came from a click rather than a form field (a file chooser, a
+// Save button). Counts only while Settings is showing and right after a real
+// click or keypress (transient user activation), so background saves such as
+// the avatar thumbnail never turn the ✓ on. Pass { gesture: false } where the
+// save itself proves a person acted (a file picked in a dialog that took
+// longer than activation lasts).
+function noteSettingsSaved({ gesture = true } = {}) {
+  if (typeof settingsScreen === 'undefined' || settingsScreen.style.display === 'none') return;
+  if (gesture && !(navigator.userActivation && navigator.userActivation.isActive)) return;
+  setSettingsDirty(true);
+}
+
 function showScreen(screen) {
+  if (screen === settingsScreen && settingsScreen.style.display === 'none') setSettingsDirty(false);
   mainScreen.style.display = 'none';
   settingsScreen.style.display = 'none';
   troubleshootingScreen.style.display = 'none';
@@ -296,6 +334,9 @@ function showScreen(screen) {
 //
 // Deliberately not the 'screen' param, which marks a POP-OUT window and would
 // stop this panel reporting its height to main.
+settingsScreen.addEventListener('change', markSettingsDirty, true);
+settingsScreen.addEventListener('input', markSettingsDirty, true);
+
 if (new URLSearchParams(window.location.search).get('startScreen') === 'settings') {
   showScreen(settingsScreen);
 }
@@ -468,6 +509,7 @@ chooseAvatarBgBtn?.addEventListener('click', async () => {
     const r = await api.invoke('choose-avatar-background-image');
     if (r?.canceled) return;
     if (r?.ok) {
+      noteSettingsSaved({ gesture: false });
       paintAvatarBgPreview(r.svg);
       // Repaint the avatar tiles too — the masthead and the settings heading
       // both wear this background, and waiting out the 60s timer would read as
@@ -1895,7 +1937,7 @@ function closeProfileMenu() {
 function inlinePrompt({ title, placeholder = '', initial = '', okLabel = 'OK' }) {
   return new Promise((resolve) => {
     const overlay = document.createElement('div');
-    overlay.style.cssText = 'position:fixed;inset:0;z-index:200;background:rgba(74,49,64,0.45);display:flex;align-items:center;justify-content:center';
+    overlay.style.cssText = 'position:fixed;inset:0;z-index:200;background:rgba(17,17,20,0.45);display:flex;align-items:center;justify-content:center';
     const box = document.createElement('div');
     box.style.cssText = 'background:var(--paper);border:1.5px solid var(--ink);border-radius:10px;padding:16px;width:min(360px,86vw);box-shadow:var(--shadow)';
     const t = document.createElement('div');
@@ -1936,7 +1978,7 @@ function inlinePrompt({ title, placeholder = '', initial = '', okLabel = 'OK' })
 function basicAuthPrompt({ host = '', realm = '' }) {
   return new Promise((resolve) => {
     const overlay = document.createElement('div');
-    overlay.style.cssText = 'position:fixed;inset:0;z-index:200;background:rgba(74,49,64,0.45);display:flex;align-items:center;justify-content:center';
+    overlay.style.cssText = 'position:fixed;inset:0;z-index:200;background:rgba(17,17,20,0.45);display:flex;align-items:center;justify-content:center';
     const box = document.createElement('div');
     box.style.cssText = 'background:var(--paper);border:1.5px solid var(--ink);border-radius:10px;padding:16px;width:min(360px,86vw);box-shadow:var(--shadow)';
     const t = document.createElement('div');
@@ -3087,7 +3129,8 @@ function lockCalendarIdentityToAccount(email) {
   if (!calendarIdentityEmailInput) return;
   if (calendarIdentityEmailInput.value !== email) {
     calendarIdentityEmailInput.value = email;
-    setConfig('calendarIdentityEmail', email);
+    // Runs as Settings opens: a sync, not the user's edit, so no ✓.
+    setConfig('calendarIdentityEmail', email, { background: true });
   }
   calendarIdentityEmailInput.readOnly = true;
   calendarIdentityEmailInput.title = 'Set by the bot\'s Google account. Disconnect Google to use a different address.';
@@ -3212,9 +3255,8 @@ function updateBotNameBig() {
   updateDeleteBotLabel();
 }
 
-// The name is set in Syne, which runs wider than the Google Sans it replaced, so
-// a long one ("Optimus Prime") overflows the 380px banner where the old face
-// still fit. Step the size down from the stylesheet's 26px to a 15px floor;
+// The name is set in the display face, which runs wide, so a long one
+// ("Optimus Prime") can overflow the 380px banner. Step the size down from the stylesheet's 26px to a 15px floor;
 // only past that does the ellipsis take over. Measured against the button that
 // wraps the name, since that is the box the name actually has. Runs on every
 // rename and on resize, and is a no-op when the name fits at full size.
@@ -3236,7 +3278,7 @@ function fitBotName() {
   }
 }
 window.addEventListener('resize', fitBotName);
-// Syne is a vendored webfont and can land AFTER the first name paint; a size
+// The display face is a vendored webfont and can land AFTER the first name paint; a size
 // measured against the fallback face is wrong once the real one arrives.
 if (document.fonts && document.fonts.ready) document.fonts.ready.then(fitBotName);
 
@@ -4838,7 +4880,7 @@ function setupHostedLayout() {
   if (callUrlField) controls.append(callUrlField);
   const buttons = el('div', 'hosted-buttons');
   joinBtn.classList.add('hosted-add');
-  callNowBtn = el('button', 'hosted-call');
+  callNowBtn = el('button', 'hosted-call call');
   callNowBtn.addEventListener('click', () => { startFreshCall(); });
   buttons.append(joinBtn, callNowBtn);
   // #555's Cancel lives in .hero-precall, which is hidden here, so without

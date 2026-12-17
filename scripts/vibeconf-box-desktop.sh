@@ -111,7 +111,7 @@ cat > ~/.local/bin/vibeconf-show-app.sh <<'SH'
 # wmctrl lists only MAPPED, managed windows, so the invisible helper windows do
 # not show up here — which is exactly what makes it a reliable test.
 export DISPLAY=:99
-WIN=$(wmctrl -lx 2>/dev/null | grep -i 'Vibeconferencing' | grep -vi "Bot's view" | head -1 | awk '{print $1}')
+WIN=$(wmctrl -lx 2>/dev/null | grep -iE 'Open Meetings|Vibeconferencing' | grep -vi "Bot's view" | head -1 | awk '{print $1}')
 if [ -n "$WIN" ]; then
   wmctrl -i -a "$WIN" && exit 0
   echo "Found the window ($WIN) but could not raise it." >&2

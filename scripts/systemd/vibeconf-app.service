@@ -4,7 +4,7 @@
 # rebooted box came up with a working VNC view of an empty desktop. That reads
 # as "the screen is broken" rather than "nothing is running", which is exactly
 # the confusion worth removing from a machine people connect to expecting a bot.
-Description=Vibeconferencing app on display :99
+Description=Open Meetings app on display :99
 After=network-online.target xvfb.service
 Wants=network-online.target
 # Requires, not Wants: with no X display the app cannot start at all, so there
@@ -18,7 +18,7 @@ Group=ubuntu
 Environment=DISPLAY=:99
 # Electron's own sandbox needs a setuid helper that a .deb install does not set
 # up here; the app is the only thing on this box and the box is disposable.
-ExecStart=/opt/Vibeconferencing/vibeconferencing-agent --no-sandbox
+ExecStart="/opt/Open Meetings/vibeconferencing-agent" --no-sandbox
 
 # An always-on bot is worth restarting. RestartSec gives Xvfb a moment if they
 # race on boot, and StartLimit* stops a genuinely broken build from spinning in

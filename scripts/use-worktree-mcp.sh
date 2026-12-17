@@ -25,7 +25,8 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 SERVER="$ROOT/mcp-server/server.js"
-INSTALLED="/Applications/Vibeconferencing.app/Contents/Resources/mcp-server/server.js"
+INSTALLED="/Applications/Open Meetings.app/Contents/Resources/mcp-server/server.js"
+[[ -f "$INSTALLED" ]] || INSTALLED="/Applications/Vibeconferencing.app/Contents/Resources/mcp-server/server.js"   # an auto-updated Mac keeps the old file name
 CFG="$HOME/.claude.json"
 
 MODE="use"

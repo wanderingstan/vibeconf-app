@@ -51,7 +51,7 @@ test('no bare fire-and-forget set-config remains — they all go through setConf
 });
 
 test('setConfig catches, rather than leaving an unhandled rejection', () => {
-  const i = panel.indexOf('async function setConfig(key, value)');
+  const i = panel.indexOf('async function setConfig(key, value');
   assert.ok(i > 0, 'setConfig exists');
   const body = panel.slice(i, i + 400);
   assert.match(body, /await api\.invoke\('set-config', key, value\)/, 'it awaits the call');

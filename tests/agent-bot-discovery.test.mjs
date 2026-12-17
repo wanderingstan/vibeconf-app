@@ -27,8 +27,9 @@ test('/join-call decides whether its bot is up by asking the MCP, not a fixed po
 
 test('/join-call opens a missing bot through the app, and never launches with --meet-url', () => {
   assert.match(step2, /curl -sf -X POST "http:\/\/127\.0\.0\.1:7864\/api\/select\?profile=/);
-  assert.match(step2, /^open -a Vibeconferencing$/m, 'a plain launch, when the app is not running at all');
-  assert.doesNotMatch(step2, /open -a Vibeconferencing \\\s*\n\s*--meet-url/);
+  // By bundle id: the app's file name changed in the Open Meetings rename, the id didn't.
+  assert.match(step2, /^open -b com\.vibeconferencing\.agent$/m, 'a plain launch, when the app is not running at all');
+  assert.doesNotMatch(step2, /open -b com\.vibeconferencing\.agent \\\s*\n\s*--meet-url/);
 });
 
 test('/call-new-bot finds a running bot through the app\'s directory first', () => {
@@ -123,7 +124,7 @@ test('chooseAgentMcpServer: own server when it can start, pinned to the bot', ()
   // Neither: keep ours, and say plainly that the agent will have no tools.
   const none = chooseAgentMcpServer({ ...base, ownOk: false, fallbackOk: false });
   assert.deepEqual(none.server.args, ['/dev/mcp/server.js']);
-  assert.match(none.warning, /no Vibeconferencing tools/);
+  assert.match(none.warning, /no Open Meetings tools/);
 });
 
 test('main.js uses it where a named bot writes its agent\'s MCP config, and shows the warning', () => {

@@ -135,11 +135,11 @@ $('skipBtn').addEventListener('click', () => go(1));
 
 // Same as panel.js's CREATE_MEET_ERRORS: every way POST /api/meet/create fails.
 const CREATE_MEET_ERRORS = {
-  'signed-out': 'Sign in at vibeconferencing.com to start a call (the Sign in step earlier in this setup).',
+  'signed-out': 'Sign in at openmeetings.ai to start a call (the Sign in step earlier in this setup).',
   'rate-limited': 'Too many calls started just now. Try again in a few minutes.',
   'upstream': "Google couldn't create the room. Try again.",
   'bad-request': 'The app sent a malformed request. This is a bug, please report it.',
-  'offline': "Couldn't reach vibeconferencing.com. Check your connection.",
+  'offline': "Couldn't reach openmeetings.ai. Check your connection.",
   'unknown': "Couldn't start a call.",
 };
 
@@ -200,7 +200,7 @@ async function loadPermissions() {
 }
 
 // ── sign-in ──────────────────────────────────────────────────────────────
-// Login opens vibeconferencing.com in a browser; the app receives the token
+// Login opens openmeetings.ai in a browser; the app receives the token
 // asynchronously when the user finishes. So a single check right after the
 // click is too early — poll until signed in (and re-check on window focus, for
 // when the user completes login and switches back to this window).
@@ -365,7 +365,7 @@ $('elKeyGiftBtn')?.addEventListener('click', async () => {
   }
 });
 $('getKeyLink').addEventListener('click', (e) => { e.preventDefault(); api.invoke('onboarding:open-url', 'https://elevenlabs.io/app/settings/api-keys'); });
-$('keyPermissionsLink')?.addEventListener('click', (e) => { e.preventDefault(); api.invoke('onboarding:open-url', 'https://vibeconferencing.com/onboarding/elevenlabs-key-setup'); });
+$('keyPermissionsLink')?.addEventListener('click', (e) => { e.preventDefault(); api.invoke('onboarding:open-url', 'https://openmeetings.ai/onboarding/elevenlabs-key-setup'); });
 
 // A suggested name for a brand-new bot, picked at random from the same pool the
 // old in-wizard name spinner drew from. Main picks it — it knows which names

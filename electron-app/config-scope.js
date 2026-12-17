@@ -4,7 +4,7 @@
 // config.json — correct for IDENTITY (who the bot is, how it behaves), but
 // machine-wide auth and plumbing must not be trapped per-profile: a tester
 // with 3 profiles shouldn't paste their ElevenLabs key 3 times or log into
-// vibeconferencing.com 3 times.
+// openmeetings.ai 3 times.
 //
 // This module is the single source of truth for which keys are APP-LEVEL
 // (shared across all profiles, stored in the BASE userData config.json).
@@ -35,7 +35,7 @@ const APP_LEVEL_KEYS = new Set([
   // out of the preferences schema: never in the prefs log, never in
   // list_preferences. NOT in MIGRATE_KEYS: new, no per-profile copies to promote.
   'calendarFeedSecretUrl',
-  'vcSessionToken', // vibeconferencing.com login (mirror of the vc_session cookie)
+  'vcSessionToken', // openmeetings.ai login (mirror of the vc_session cookie)
   'vcSessionLoggedOutToken', // logout tombstone — profiles must not re-donate this token
   'syncBaseUrl', // legacy website/sync host override
   'websiteUrl', // website host override (preview deploys etc.)

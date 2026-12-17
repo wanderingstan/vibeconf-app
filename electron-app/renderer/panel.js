@@ -236,7 +236,7 @@ const ackLongPhrasesInput = document.getElementById('ackLongPhrases');
 // local control API started requiring a bearer token (#201): the endpoint it
 // named was real, and the request was rejected. The website accepts these posts
 // unauthenticated and is the path that actually makes sense to hand someone.
-let syncBaseUrl = 'https://vibeconferencing.com';
+let syncBaseUrl = 'https://openmeetings.ai';
 // Until get-config lands. Not a plausible name on purpose — see
 // DEFAULT_BOT_NAME in preferences-schema.js (this renderer is sandboxed and
 // cannot require it).
@@ -2331,9 +2331,9 @@ function paintCalendarUpcoming(events, error) {
   if (error) {
     calendarUpcomingText.textContent = '⚠️ Calendar connection broken: '
       + 'auto-join has stopped. Re-connect Google Calendar by signing in '
-      + 'again at vibeconferencing.com.';
+      + 'again at openmeetings.ai.';
     // #446: the sentence said the right thing and still left people stuck —
-    // "sign in again at vibeconferencing.com" reads as something you do in a
+    // "sign in again at openmeetings.ai" reads as something you do in a
     // browser you now have to go and find, and the two obvious in-app guesses
     // (sign out and back in, restart) both touch a different credential. The
     // button is the same flow the sign-in path already uses.
@@ -2599,7 +2599,7 @@ api.on('extension-message', (message) => {
 // time. Pairs with the focus-time voice-banner refresh just above.
 window.addEventListener('focus', () => { loadConfigIntoControls(); });
 
-// #366/#381: the user (vibeconferencing.com) login moved OUT of the profile
+// #366/#381: the user (openmeetings.ai) login moved OUT of the profile
 // Settings pane — it's app-level, so it lives in App Settings (⌘,). It also
 // stays on the MAIN view's user row (always shown), which this handler drives.
 const userIdStatus = document.getElementById('userIdStatus');
@@ -2836,7 +2836,7 @@ function enterCallState(meetCode) {
   // Update troubleshooting section
   meetCodeInput.value = meetCode;
   roomIdField.style.display = 'block';
-  const base = syncBaseUrl || 'https://vibeconferencing.com';
+  const base = syncBaseUrl || 'https://openmeetings.ai';
   roomLink.href = `${base}/room/${meetCode}`;
   roomLink.style.display = 'block';
   updateCurlCommand(meetCode);
@@ -2867,13 +2867,13 @@ function exitCallState() {
 
 // Messages for every way POST /api/meet/create can fail. The signed-out case is
 // a real state, not an edge: this is the first feature that hard-requires a
-// vibeconferencing.com login, so it has to say what to do about it.
+// openmeetings.ai login, so it has to say what to do about it.
 const CREATE_MEET_ERRORS = {
-  'signed-out': 'Sign in at vibeconferencing.com to start a call — the footer below has your login.',
+  'signed-out': 'Sign in at openmeetings.ai to start a call — the footer below has your login.',
   'rate-limited': 'Too many calls started just now. Try again in a few minutes.',
   'upstream': "Google couldn't create the room. Try again.",
   'bad-request': 'The app sent a malformed request — this is a bug, please report it.',
-  'offline': "Couldn't reach vibeconferencing.com. Check your connection.",
+  'offline': "Couldn't reach openmeetings.ai. Check your connection.",
   'unknown': "Couldn't start a call.",
 };
 
@@ -3955,7 +3955,7 @@ function updateCurlCommand(meetCode) {
     copyCurlBtn.disabled = true;
     return;
   }
-  const base = syncBaseUrl || 'https://vibeconferencing.com';
+  const base = syncBaseUrl || 'https://openmeetings.ai';
   curlCommand.textContent = `curl -X POST "${base}/api/sync/${meetCode}" -H "Content-Type: application/json" -d '{"sender":"${currentBotName}","role":"bot","ownerName":"${currentBotName}","transcript":[{"text":"Hello from curl test."}]}'`;
   copyCurlBtn.disabled = false;
 }
@@ -4180,7 +4180,7 @@ calendarIdentityEmailInput.addEventListener('change', () => {
 
 websiteUrlInput.addEventListener('change', () => {
   const url = websiteUrlInput.value.trim().replace(/\/+$/, '');
-  syncBaseUrl = url || 'https://vibeconferencing.com';
+  syncBaseUrl = url || 'https://openmeetings.ai';
   // Write to the new key. Also clear the legacy syncBaseUrl so we don't end up
   // with two values diverging — getWebsiteUrl()'s resolution chain prefers
   // websiteUrl anyway, but cleaning legacy makes the precedence visible in
@@ -4684,7 +4684,7 @@ api.on('meet-status', (status) => {
     const match = status.url?.match(/meet\.google\.com\/([a-z]+-[a-z]+-[a-z]+)/);
     if (match) {
       meetCodeInput.value = match[1];
-      const base = syncBaseUrl || 'https://vibeconferencing.com';
+      const base = syncBaseUrl || 'https://openmeetings.ai';
       roomLink.href = `${base}/room/${match[1]}`;
       updateCurlCommand(match[1]);
     }

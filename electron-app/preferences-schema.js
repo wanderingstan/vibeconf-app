@@ -249,7 +249,7 @@ const PREFERENCES = {
       'be a real/working address) to have this bot automatically join that ' +
       "meeting. Alternatively, put `#vibeconf:<this bot's name>` in the " +
       "event's title or description. Requires the user to be logged into " +
-      'vibeconferencing.com with Calendar access connected. See ' +
+      'openmeetings.ai with Calendar access connected. See ' +
       'startCalendarPolling in main.js.',
   },
   ownerAlertEmails: {
@@ -911,7 +911,7 @@ const PREFERENCES = {
     pattern: /^(|https?:\/\/.+)$/,
     description:
       'Override the website host the app talks to (auth, sync, room URLs). ' +
-      'Empty = use the production default (https://vibeconferencing.com). ' +
+      'Empty = use the production default (https://openmeetings.ai). ' +
       'Set to a Vercel preview like https://vibeconferencing-git-BRANCH-lets-vibe.vercel.app ' +
       'to test against a feature branch. Takes precedence over syncBaseUrl. ' +
       'Must be a full http:// or https:// URL with no trailing slash. ' +

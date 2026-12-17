@@ -4,7 +4,7 @@
  * MCP Server for Vibeconferencing Agent
  *
  * Lets AI agents (Claude Code, etc.) interact with a Google Meet call
- * through the vibeconferencing.com sync API. The Chrome extension
+ * through the openmeetings.ai sync API. The Chrome extension
  * handles the Meet-side (virtual camera, mic, captions, TTS).
  *
  * Tools:
@@ -67,7 +67,7 @@ const PINNED_PORT = (() => {
 // Backend (Vercel) base — used for REMOTE session logs shipped by other machines
 // (get_session_log with an `instance` arg / list_log_instances). Distinct from
 // BASE_URL, which is this machine's local Electron app.
-const WEBSITE_URL = (process.env.VIBECONF_WEBSITE_URL || "https://vibeconferencing.com").replace(/\/$/, "");
+const WEBSITE_URL = (process.env.VIBECONF_WEBSITE_URL || "https://openmeetings.ai").replace(/\/$/, "");
 const LOGS_TOKEN = process.env.VIBECONF_LOGS_TOKEN || "";
 
 // Remote-log READS authorize by the logged-in user, the same way #386 made
@@ -86,7 +86,7 @@ const LOGS_TOKEN = process.env.VIBECONF_LOGS_TOKEN || "";
 // case, not the exception.
 //
 // NOT a fix for bots: a bot profile has no vc_session, because nobody logs bot
-// profiles into vibeconferencing.com. Their remote logging is separately broken
+// profiles into openmeetings.ai. Their remote logging is separately broken
 // and needs its own answer.
 function _appUserDataDir() {
   if (process.platform === "darwin") {
@@ -538,7 +538,7 @@ server.tool(
       const why = data.error === 'unauthorized'
         ? `unauthorized — sent: ${[_sessionCookie() ? 'vc_session (app login)' : null,
             LOGS_TOKEN ? 'x-vibe-logs-token' : null].filter(Boolean).join(' + ') || 'no credentials'}.`
-          + ' Log in to vibeconferencing.com in the app to authorize reads as your user.'
+          + ' Log in to openmeetings.ai in the app to authorize reads as your user.'
         : (data.error || "Unknown error");
       return { content: [{ type: "text", text: `Error: ${why}` }] };
     }
@@ -2051,11 +2051,11 @@ server.tool(
       }
 
       const REASONS = {
-        "signed-out": "Not signed in to vibeconferencing.com. Sign in from the app's panel, then try again.",
+        "signed-out": "Not signed in to openmeetings.ai. Sign in from the app's panel, then try again.",
         "rate-limited": "Too many calls started recently — try again in a few minutes.",
         upstream: "Google couldn't create the room. Try again.",
         "bad-request": "The app sent a malformed request — this is a bug worth reporting.",
-        offline: "Couldn't reach vibeconferencing.com. Check the network.",
+        offline: "Couldn't reach openmeetings.ai. Check the network.",
       };
       const why = REASONS[data.code] || `Couldn't start a call (${data.code || "unknown"}).`;
       return { content: [{ type: "text", text: why }] };

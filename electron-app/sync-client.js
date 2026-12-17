@@ -1,4 +1,4 @@
-// sync-client.js — the app's reader of vibeconferencing.com's /api/sync room
+// sync-client.js — the app's reader of openmeetings.ai's /api/sync room
 // state: the shared whiteboard, the presence roster, and any bot-role entries
 // for this bot to speak.
 //
@@ -13,7 +13,7 @@ class SyncClient {
   static READ_FAILURE_THRESHOLD = 5;
 
   constructor(config = {}) {
-    this.baseUrl = config.baseUrl || 'https://vibeconferencing.com';
+    this.baseUrl = config.baseUrl || 'https://openmeetings.ai';
     this.botName = config.botName || 'AI Assistant';
     this.roomId = config.roomId || null;
     this.lastPollTime = null; // ISO timestamp for incremental polling
@@ -66,7 +66,7 @@ class SyncClient {
     return match ? match[1] : null;
   }
 
-  // Create a room on vibeconferencing.com for this Meet code
+  // Create a room on openmeetings.ai for this Meet code
   async ensureRoom() {
     if (!this.roomId) {
       console.error('[sync] No room ID set');

@@ -2447,7 +2447,7 @@ api.invoke('get-upcoming-calendar-events').then((r) => {
 // bot in the wizard saw "Unnamed bot" in Settings and reasonably concluded the
 // save had failed, when it had worked (#190, #143).
 function loadConfigIntoControls() {
-  return api.invoke('get-config', ['botName', 'calendarIdentityEmail', 'websiteUrl', 'syncBaseUrl', 'ttsApiKey', 'ttsVoiceId', 'macosVoice', 'voiceboxProfileId', 'ttsProvider', 'claudeWorkDir', 'agentSession', 'sessionPerCalendarInvitees', 'claudeModel', 'emojiSet', 'captionLanguage', 'dangerousMode', 'ackShortMin', 'ackLongMin', 'ackShortPhrases', 'ackLongPhrases', 'lastMeetName', 'lastSlackName', 'realtimeVoice', 'realtimeVoiceName']).then((result) => {
+  return api.invoke('get-config', ['botName', 'calendarIdentityEmail', 'websiteUrl', 'syncBaseUrl', 'ttsApiKey', 'ttsVoiceId', 'macosVoice', 'voiceboxProfileId', 'pollyVoice', 'pollyEngine', 'ttsProvider', 'claudeWorkDir', 'agentSession', 'sessionPerCalendarInvitees', 'claudeModel', 'emojiSet', 'captionLanguage', 'dangerousMode', 'ackShortMin', 'ackLongMin', 'ackShortPhrases', 'ackLongPhrases', 'lastMeetName', 'lastSlackName', 'realtimeVoice', 'realtimeVoiceName']).then((result) => {
   if (result?.botName) {
     botNameInput.value = result.botName;
     currentBotName = result.botName;
@@ -4244,12 +4244,13 @@ async function populateUnifiedVoices(config) {
   const sel = unifiedVoiceSelect;
   if (!sel) return;
   const apiKey = (ttsApiKeyInput?.value || config?.ttsApiKey || '').trim();
-  const [systemResult, voicebox, elevenResult] = await Promise.all([
+  const [systemResult, voicebox, elevenResult, polly] = await Promise.all([
     api.invoke('list-system-voices').catch(() => ({ platform: '', voices: [] })),
     api.invoke('list-voicebox-profiles').catch(() => []),
     apiKey
       ? api.invoke('list-elevenlabs-voices', apiKey).catch(() => ({ voices: [], error: null }))
       : Promise.resolve({ voices: [], error: null }),
+    api.invoke('list-polly-voices').catch(() => []),
   ]);
   // {voices, error}: a scoped key that can't read voices used to look exactly
   // like no key at all. Show why instead of nothing.
@@ -4263,7 +4264,8 @@ async function populateUnifiedVoices(config) {
     const vb = config.voiceboxProfileId || '';
     const elId = config.ttsVoiceId || '';
     const mac = config.macosVoice || 'Daniel';
-    if (provider === 'voicebox' && vb) selectedValue = 'vb:' + vb;
+    if (provider === 'polly') selectedValue = 'polly:' + (config.pollyVoice || 'Joanna') + ':' + (config.pollyEngine || 'neural');
+    else if (provider === 'voicebox' && vb) selectedValue = 'vb:' + vb;
     else if (provider === 'elevenlabs' && elId) selectedValue = 'el:' + elId;
     else if (provider === 'macos-say') selectedValue = 'mac:' + mac;
     else if (vb) selectedValue = 'vb:' + vb;                 // no explicit provider — infer
@@ -4295,6 +4297,10 @@ async function populateUnifiedVoices(config) {
   addGroup('ElevenLabs', (Array.isArray(eleven) ? eleven : []).map((v) => ({
     value: 'el:' + v.id,
     text: v.category && v.category !== 'premade' ? `${v.name} · ${v.category}` : v.name,
+  })));
+  addGroup('Amazon Polly', (Array.isArray(polly) ? polly : []).map((v) => ({
+    value: 'polly:' + v.id + ':' + v.engine,
+    text: `${v.name} (${v.locale}, ${v.engine})`,
   })));
   // main tiers the voices (0 Premium / 1 Enhanced-or-SAPI / 2 plain); tierOf is
   // the fallback for the shape older builds returned.
@@ -4370,6 +4376,7 @@ function selectedVoiceSample() {
   if (kind === 'vb') return { provider: 'voicebox', voiceboxProfileId: id, voiceboxEngine: unifiedVoiceSelect.selectedOptions[0]?.dataset.engine || 'kokoro', text };
   if (kind === 'el') return { provider: 'elevenlabs', voiceId: id, text };
   if (kind === 'mac') return { provider: 'macos-say', macosVoice: id, text };
+  if (kind === 'polly') { const [pollyVoice, pollyEngine] = id.split(':'); return { provider: 'polly', pollyVoice, pollyEngine, text }; }
   return null;
 }
 
@@ -4399,6 +4406,10 @@ unifiedVoiceSelect?.addEventListener('change', () => {
     // Force the built-in provider so an ElevenLabs key doesn't override the pick.
     api.send('update-tts-config', { provider: 'macos-say', macosVoice: id, voiceboxProfileId: '' });
     auditionVoice({ provider: 'macos-say', macosVoice: id, text });
+  } else if (kind === 'polly') {
+    const [pollyVoice, pollyEngine] = id.split(':');
+    api.send('update-tts-config', { provider: 'polly', pollyVoice, pollyEngine, voiceboxProfileId: '' });
+    auditionVoice({ provider: 'polly', pollyVoice, pollyEngine, text });
   }
 });
 

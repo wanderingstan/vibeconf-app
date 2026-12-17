@@ -2229,6 +2229,7 @@ const localServer = new globalThis.LocalServer({
     return reloadWhiteboardWindow('explicit reload');
   },
   onListFonts: () => listLocalFonts(),
+  onListPollyVoices: () => listPollyVoicesNow(),
 
   onJoinCall: (meetCode, botName) => {
     console.log('[local-server] Join call requested by agent:', meetCode, botName);
@@ -3724,6 +3725,8 @@ const localServer = new globalThis.LocalServer({
       tts.updateConfig?.({ voiceboxProfileId: value });
     } else if (key === 'voiceboxEngine') {
       tts.updateConfig?.({ voiceboxEngine: value });
+    } else if (key === 'pollyVoice' || key === 'pollyEngine' || key === 'pollyRegion') {
+      tts.updateConfig?.({ [key]: value });
     } else if (VOICE_SETTING_KEYS.includes(key)) {
       // ElevenLabs voice_settings, live (#594). Same reasoning as the voice keys
       // above: without this the value is saved, the panel shows it, and the bot
@@ -7349,10 +7352,15 @@ function speakText(text, voice, emoji, { volume, ack } = {}) {
     const originalELVoice = tts.voiceId;
     const originalVoiceboxProfileId = tts.voiceboxProfileId;
     const originalVoiceboxEngine = tts.voiceboxEngine;
+    const originalPollyVoice = tts.pollyVoice;
+    const originalPollyEngine = tts.pollyEngine;
     const originalProvider = tts.provider;
     if (voice) {
       if (systemVoiceNameSet.has(voice)) {
         tts.updateConfig({ provider: 'macos-say', macosVoice: voice });
+      } else if (pollyVoiceFor(voice)) {
+        const p = pollyVoiceFor(voice);
+        tts.updateConfig({ provider: 'polly', pollyVoice: p.id, pollyEngine: p.engine });
       } else if (voiceboxProfileNameSet.has(voice)) {
         const profile = [...voiceboxProfilesById.values()].find((p) => p.name === voice);
         tts.updateConfig({
@@ -7461,6 +7469,8 @@ function speakText(text, voice, emoji, { volume, ack } = {}) {
         tts.voiceId = originalELVoice;
         tts.voiceboxProfileId = originalVoiceboxProfileId;
         tts.voiceboxEngine = originalVoiceboxEngine;
+        tts.pollyVoice = originalPollyVoice;
+        tts.pollyEngine = originalPollyEngine;
         tts.provider = originalProvider;
       }
     }
@@ -7497,6 +7507,27 @@ async function enumerateSystemVoices() {
 // list-voicebox-profiles IPC call; stays empty if Voicebox isn't running.
 let voiceboxProfileNameSet = new Set();
 let voiceboxProfilesById = new Map();
+// Amazon Polly voices, for speak()'s voice override. Filled when the list is
+// fetched (the picker, list_voices, or startup on a Polly bot). A name must say
+// "Polly" ("Polly Joanna", "Polly Ruth (generative)"): Polly has a Brian and
+// an Amy too, and a bare name keeps meaning the ElevenLabs voice. Engine
+// defaults to the bot's own when the name doesn't say, then neural.
+let pollyVoiceList = [];
+function pollyVoiceFor(name) {
+  const m = /^polly[: ]\s*([A-Za-z-]+)(?:\s*\((?:[^,)]*,\s*)?(neural|generative)\))?$/i.exec(String(name || '').trim());
+  if (!m) return null;
+  const id = m[1].toLowerCase();
+  const matches = pollyVoiceList.filter((v) => v.id.toLowerCase() === id);
+  if (!matches.length) return null;
+  const want = (m[2] || tts.pollyEngine || 'neural').toLowerCase();
+  return matches.find((v) => v.engine === want) || matches[0];
+}
+function listPollyVoicesNow() {
+  return require('./voice-catalog.js').listPollyVoices({ region: tts.pollyRegion }).then((vs) => {
+    if (vs.length) pollyVoiceList = vs;
+    return vs;
+  });
+}
 
 // Fetch voice profiles from a locally running Voicebox instance's GET /profiles.
 // Best-effort: returns [] (never throws) if Voicebox isn't running or the
@@ -10227,7 +10258,7 @@ app.whenReady().then(async () => {
   // desktopCapturer, so there is nothing to probe or prompt for here.
 
   // Load saved config
-  const savedConfig = store.getMultiple(['ttsApiKey', 'ttsVoiceId', 'botName', 'syncBaseUrl', 'macosVoice', 'ttsProvider', 'voiceboxUrl', 'voiceboxProfileId', 'voiceboxEngine', ...VOICE_SETTING_KEYS]);
+  const savedConfig = store.getMultiple(['ttsApiKey', 'ttsVoiceId', 'botName', 'syncBaseUrl', 'macosVoice', 'ttsProvider', 'voiceboxUrl', 'voiceboxProfileId', 'voiceboxEngine', 'pollyVoice', 'pollyEngine', 'pollyRegion', ...VOICE_SETTING_KEYS]);
   if (savedConfig.ttsApiKey) {
     tts.updateConfig({ apiKey: savedConfig.ttsApiKey });
     stt.updateConfig({ apiKey: savedConfig.ttsApiKey });
@@ -10237,6 +10268,12 @@ app.whenReady().then(async () => {
   if (savedConfig.voiceboxUrl) tts.updateConfig({ voiceboxUrl: savedConfig.voiceboxUrl });
   if (savedConfig.voiceboxProfileId) tts.updateConfig({ voiceboxProfileId: savedConfig.voiceboxProfileId });
   if (savedConfig.voiceboxEngine) tts.updateConfig({ voiceboxEngine: savedConfig.voiceboxEngine });
+  for (const k of ['pollyVoice', 'pollyEngine', 'pollyRegion']) {
+    if (savedConfig[k]) tts.updateConfig({ [k]: savedConfig[k] });
+  }
+  // Only a Polly bot asks AWS for the roster at startup; others ask when the
+  // picker or list_voices does, so a machine without AWS never logs a failure.
+  if (savedConfig.ttsProvider === 'polly') listPollyVoicesNow().catch(() => {});
   // `!== undefined`, not truthiness: 0 for stability/style and false for speaker
   // boost are all legal saved values that `if (x)` would silently skip.
   for (const k of VOICE_SETTING_KEYS) {
@@ -16702,7 +16739,14 @@ function setupIPC() {
     if (config.voiceboxEngine) {
       store.set('voiceboxEngine', config.voiceboxEngine);
     }
+    for (const k of ['pollyVoice', 'pollyEngine', 'pollyRegion']) {
+      if (config[k]) store.set(k, config[k]);
+    }
   });
+
+  // Amazon Polly's English voices for the picker: [{ id, name, engine, locale,
+  // gender }], [] when this machine has no AWS credentials.
+  ipcMain.handle('list-polly-voices', async () => listPollyVoicesNow().catch(() => []));
 
   // List voice profiles from a locally running Voicebox instance, mirroring
   // list-macos-voices below. Returns [] (never throws) if Voicebox isn't
@@ -16782,11 +16826,14 @@ function setupIPC() {
         ...(opts.macosVoice ? { macosVoice: opts.macosVoice } : {}),
         voiceboxProfileId: opts.voiceboxProfileId || '',
         voiceboxEngine: opts.voiceboxEngine || 'kokoro',
+        ...(opts.pollyVoice ? { pollyVoice: opts.pollyVoice } : {}),
+        ...(opts.pollyEngine ? { pollyEngine: opts.pollyEngine } : {}),
+        pollyRegion: store.get('pollyRegion') || undefined,
       });
       const buf = await preview.synthesize(opts.text || 'Hi, this is how I sound.');
       if (!buf) return { ok: false, error: 'no audio' };
       // ElevenLabs returns mp3; the built-in voices (afconvert / SAPI) and Voicebox return WAV.
-      const mime = opts.provider === 'elevenlabs' ? 'audio/mpeg' : 'audio/wav';
+      const mime = opts.provider === 'elevenlabs' || opts.provider === 'polly' ? 'audio/mpeg' : 'audio/wav';
       return { ok: true, dataUrl: `data:${mime};base64,${Buffer.from(buf).toString('base64')}` };
     } catch (e) {
       console.warn('[voice-preview] synth failed:', e && e.message);

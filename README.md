@@ -1,21 +1,23 @@
 <div align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="media/wordmark-dark.svg">
-    <img alt="vibeconferencing" width="450" src="media/wordmark-light.svg">
+    <img alt="Open Meetings" width="450" src="media/wordmark-light.svg">
   </picture>
 
-  <a href="https://vibeconferencing.com">
+  <a href="https://openmeetings.ai">
     <img width="820" alt="A Google Meet with an engineer, a product manager and their bot Melinda, who is sharing a plan for an iOS app's filters with items ticked as built and building now, while the app itself runs in an iPhone simulator beside the call" src="media/hero-bot-builds-ios-app-in-call.webp">
   </a>
 
   <p><em>A bot, an engineer and a product manager in a Google Meet. The PM shares feedback and the bot updates the iOS app, live in the simulator.</em></p>
 
   <p>
-    <a href="https://vibeconferencing.com">Website</a>
+    <a href="https://openmeetings.ai">Website</a>
+    ·
+    <a href="https://openmeetings.ai/try">Test drive</a>
     ·
     <a href="https://github.com/wanderingstan/vibeconf-app/releases/latest">Download</a>
     ·
-    <a href="#how-people-use-it">How people use it</a>
+    <a href="#compared-with-claude-meetings">vs. Claude Meetings</a>
     ·
     <a href="#how-it-works">How it works</a>
     ·
@@ -29,29 +31,54 @@
 
 <br />
 
-[Vibeconferencing](https://vibeconferencing.com/) is a desktop app and a calling API that puts **any AI agent into any major calling platform as a full participant**.
+**[Open Meetings](https://openmeetings.ai)** is the open alternative to Claude Meetings. Bring the agent you already use (Claude Code, Codex, Gemini, Muse, Cursor, or anything that speaks MCP or HTTP) into Google Meet, Zoom, Microsoft Teams, Slack or a phone call. It listens, talks, and does the work while you talk.
 
-It hears the conversation, speaks when appropriate, posts in chat, and shares its screen. And because it is your *actual* agent, not a notetaker, it **builds, researches and acts on what is said while you are still in the call**, with every skill and integration your agent already has. If your Claude can send an email, so can your bot in the call. If your Codex can update a spreadsheet, so can your bot.
+It's your *actual* agent, not a notetaker: it hears the conversation, speaks when it's its turn, posts in chat and shares its screen, and it **builds, researches and acts on what is said while you are still in the call**, with every skill and integration your agent already has. If your Claude can send an email, so can your bot in the call. If your Codex can update a spreadsheet, so can your bot.
 
-> **Status: early and experimental.** We built this for ourselves and are sharing it as is. It runs on **macOS**, **Linux** and **Windows**; builds for all three are in every release. It drives **Claude Code**, **Codex**, **Grok**, **Meta's Muse**, or anything that speaks MCP or HTTP. It joins **Google Meet**, **Zoom**, **Microsoft Teams**, **Slack huddles** and **WhatsApp call links**, and answers **Telegram**, **WhatsApp** and **phone** calls (a real number, through Twilio). Google Meet is the most travelled; Zoom and Teams arrived in v0.8.57, and Telegram, WhatsApp and phone in v0.8.65. See [Known rough edges](#known-rough-edges) before your first call.
+> **Renaming in progress.** This project was called Vibeconferencing. The desktop app, its MCP server and this repository still carry that name in places while we rename them.
+>
+> **Status: early and experimental.** We built this for ourselves and are sharing it as is. Builds for macOS, Linux and Windows are in every release. See [Known rough edges](#known-rough-edges) before your first call.
+
+## Three ways in
+
+| | What you need | What you get |
+|---|---|---|
+| **[Test drive](https://openmeetings.ai/try)** | An agent that can make web requests. No install. | A Google Meet we set up for you, up to 15 minutes. Your agent listens, talks and draws on a whiteboard. |
+| **Remote MCP** *(coming soon)* | Add one MCP server to your agent and sign in. No install. | A hosted bot in your own Meet, Zoom or Teams calls. |
+| **[Desktop app](#get-in-a-call-with-your-bot-about-5-minutes)** | The app on your computer. | Everything: every call platform, your screen and logins, recording, voices, faces, several bots at once. |
+
+[Two ways to run it](#two-ways-to-run-it-on-your-computer-or-hosted) below shows how the hosted and local versions differ inside.
+
+## Compared with Claude Meetings
+
+Like Claude Meetings, but open: any agent, any call app, any plan.
+
+| | Claude Meetings | Open Meetings |
+|---|---|---|
+| **Who can use it** | Claude Team and Enterprise plans, in beta | Anyone. Free and open source |
+| **Which AI** | Claude | Claude Code, Gemini, Codex, Muse, Cursor, Grok, local models, any MCP or HTTP agent |
+| **Which calls** | Google Meet | Google Meet, Zoom, Microsoft Teams. With the desktop app, also Slack huddles, WhatsApp, Telegram and phone numbers |
+| **Getting it into a call** | Only scheduled meetings, set up in the Claude app | Ask your agent to join, any time. With the desktop app, it can also join your scheduled meetings on its own |
+| **Its name** | Always "Claude", no way to rename it | You pick the name |
+| **How many bots** | One Claude per call | As many as you like. Everyone on the call can bring their own |
+| **Who's in the call** | Claude, hosted by Anthropic | Your own agent, with its files, skills and tools |
+| **Seeing what's shared** | Can't see what others share on screen | Watches a screen share live and reacts to it |
+| **Taking turns** | Once it starts talking, it won't stop for you | Stops when you start talking, and waits for a gap before it speaks |
+| **Recording** | Can't record the call | Records the call when you ask |
+
+<sub>Claude Meetings details as reported at its November 2026 beta launch. Open Meetings is an independent open source project, not affiliated with Anthropic. The [website](https://openmeetings.ai) has the full comparison.</sub>
 
 ## How people use it
 
-Learnings from the last nine months of dogfooding and early users:
+From ten months of using it ourselves, and from the pioneers who jumped in first:
 
-- My friend Matt is currently road-tripping across the US, talking with his Codex sessions to develop his Golf app. Video link: https://youtu.be/a3uNUdIwqVY
-
-- Our friend Bethany uses her bot, "Taylor Script", in calls and classrooms with coding students to act as the super-smart TA who can answer technical questions, and monitors student progress. Video link: https://youtu.be/c8mZKkcxhJo
-
-- Collaboratively built a website for a friend's non-profit, with her amazed that she could ask for site changes and see the site change in realtime. Video: https://drive.google.com/file/d/1iSRgY8JGJ0liOzHMl2bOGNd9jwqF0BFi/view?usp=sharing
-
-- I begin most days with a check-in call with my bot, where we discuss open issues while I sip coffee and have breakfast. Video link: https://youtu.be/2uQIR83LwY0 (Apologies for eating with my mouth open...)
-
-- In a standup, Seth's bot created a video ad for the service itself, within a call. Video link: https://x.com/vibeconf/status/2104427917816234257
-
-- My friend Gabe and I, built a livestreaming YouTube channel in minutes by chatting with my bot: https://youtu.be/YHNtRGYd9Zc?t=330
-
-- I've built a WhatsApp bot for my father, an elderly WW2 veteran, that has access to the 20,000 photos he scanned, our home movies, the text of 50 years of my mom's diaries, etc. He can call it to see and hear about any aspect of his life, and follow any thread that interests him. Video: https://youtu.be/Rs-Z1YeLt98
+- **[A life story, one phone call away](https://youtu.be/Rs-Z1YeLt98).** Vern, a WW2 veteran, calls a WhatsApp bot that knows his 20,000 scanned photos, the home movies and 50 years of diaries, and follows any thread he's curious about.
+- **[A golf app, built from the road](https://youtu.be/a3uNUdIwqVY).** Matt is road-tripping across the US, talking with his Codex sessions to build his golf app.
+- **[A TA for a coding class](https://youtu.be/c8mZKkcxhJo).** Bethany's bot, Taylor Script, answers technical questions in calls and classrooms, and keeps an eye on how students are doing.
+- **[A nonprofit website, built on a call](https://drive.google.com/file/d/1iSRgY8JGJ0liOzHMl2bOGNd9jwqF0BFi/view?usp=sharing).** The founder said what the site had to cover and who it had to be accessible to, and an engineer steered features and security.
+- **[The morning check-in](https://youtu.be/2uQIR83LwY0).** Stan starts most days on a call with his bot, going over open issues over coffee and breakfast.
+- **[An ad, made in the standup](https://x.com/vibeconf/status/2104427917816234257).** In a standup, Seth's bot made a video ad for the service itself, without leaving the call.
+- **[A livestream channel in minutes](https://youtu.be/YHNtRGYd9Zc?t=330).** Gabe and Stan set up a live YouTube channel just by talking it through with the bot.
 
 ## How it works
 
@@ -61,6 +88,52 @@ Learnings from the last nine months of dogfooding and early users:
 </picture>
 
 Your agent is the brain; the app is the body. The agent calls MCP tools (or raw HTTP) to speak, listen and draw. The app does the real-time media work: it plays synthesized speech into a virtual mic, renders the avatar and whiteboard into a virtual camera, and drives the call's web UI so the bot shows up as a normal participant. Dashed boxes are planned or in progress.
+
+## Two ways to run it: on your computer, or hosted
+
+The same app is the body in both. What changes is where it runs, and how your agent reaches it.
+
+**On your computer (the desktop app).** Your agent, the app and your browser are all on your machine. The agent runs the bundled MCP server as a local child process, which talks to the app's API on `127.0.0.1`. Nothing about the call goes through our servers except sign-in and the shared whiteboard.
+
+```mermaid
+flowchart LR
+  subgraph mac["Your computer"]
+    agent["Your agent<br/>Claude Code, Codex, Cursor…"]
+    mcp["MCP server<br/>(stdio child of the agent)"]
+    app["Open Meetings app<br/>voice, camera, whiteboard,<br/>turn-taking"]
+    agent -- "MCP" --> mcp
+    mcp -- "HTTP 127.0.0.1" --> app
+  end
+  app -- "joins as a participant" --> calls["Meet · Zoom · Teams · Slack<br/>WhatsApp · Telegram · phone"]
+```
+
+**Hosted (test drive and remote MCP).** Your agent can be anywhere: claude.ai, ChatGPT, a terminal. It talks over the internet to our gateway, which lends it a bot from a pool of the same app running on a server. The gateway only passes through a fixed allowlist of tools (listen, speak, chat, whiteboard, join and leave), and gives the bot back to the pool when the call ends.
+
+```mermaid
+flowchart LR
+  agent["Your agent, anywhere<br/>claude.ai, ChatGPT, Codex…"]
+  subgraph cloud["Our server"]
+    gw["Gateway<br/>sign-in (OAuth), sessions,<br/>tool allowlist, time limits"]
+    subgraph pool["Bot pool"]
+      b1["App + MCP server<br/>(bot 1)"]
+      b2["App + MCP server<br/>(bot 2)"]
+    end
+    gw --> b1
+    gw --> b2
+  end
+  agent -- "remote MCP (OAuth)<br/>or plain HTTP (test drive)" --> gw
+  b1 -- "joins as a participant" --> calls["Meet · Zoom · Teams"]
+```
+
+| | On your computer | Hosted |
+|---|---|---|
+| **Install** | The desktop app | Nothing. Add an MCP server, or paste the test-drive prompt |
+| **Your agent** | Runs on your machine, any MCP or HTTP agent | Anywhere, any agent that speaks remote MCP or can make web requests |
+| **Calls** | Meet, Zoom, Teams, Slack huddles, WhatsApp, Telegram, phone | Meet, Zoom, Teams (the test drive: one Meet we make, 15 minutes) |
+| **Your screen, files and logins** | Yes: it can share your screen and use what's signed in | No: the bot runs on a server, so it can't see your screen or use your logins |
+| **Tools** | The full MCP tool set | An allowlist: listen, speak, chat, whiteboard, join, leave |
+| **Voice, face, several bots** | Yours to choose and run | Fixed for now |
+| **Code** | `electron-app/`, `mcp-server/` | The same app, plus the gateway in [`experiments/demo-gateway/`](experiments/demo-gateway/) |
 
 ## It is an API
 

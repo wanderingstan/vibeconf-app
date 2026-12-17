@@ -374,7 +374,7 @@ test('brief and hold_voice stay reachable from /join-call', () => {
   // tools that mode depends on or they are silently unreachable.
   const skill = readFileSync(join(root, 'mcp-server/join-call-skill.md'), 'utf8');
   for (const t of ['brief', 'hold_voice']) {
-    assert.match(skill, new RegExp(`mcp__vibeconferencing__${t}\\b`), `${t} must be whitelisted`);
+    assert.match(skill, new RegExp(`mcp__openmeetings__${t}\\b`), `${t} must be whitelisted`);
   }
 });
 

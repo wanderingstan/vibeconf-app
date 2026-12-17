@@ -127,7 +127,7 @@ test('the skill shows the emoji sets and the background grid', () => {
   assert.match(skill, /Tell me the image you'd like/);
   assert.match(skill, /One grid, all of them at once/);
   // And the tool is actually allowed, or the agent cannot call it.
-  assert.match(skill, /allowed-tools:.*mcp__vibeconferencing__list_visual_assets/);
+  assert.match(skill, /allowed-tools:.*mcp__openmeetings__list_visual_assets/);
 });
 
 test('the skill version was bumped, or nobody gets any of this', () => {
@@ -350,7 +350,7 @@ test('language is settled FIRST, before the card, when the locale is not English
   const name = skill.indexOf('### Name');
   assert.ok(lang > -1 && name > lang, 'the language reference still precedes the name one');
   assert.match(skill, /set_caption_language/);
-  assert.match(skill, /allowed-tools:.*mcp__vibeconferencing__set_caption_language/);
+  assert.match(skill, /allowed-tools:.*mcp__openmeetings__set_caption_language/);
 });
 
 test('the language board is usable by someone with little English', () => {

@@ -110,7 +110,7 @@ For a profiled Codex app instance or custom port, install the Codex MCP config f
 npm run install:codex-mcp -- --base-url=http://127.0.0.1:7866 --bot-name=Codex
 ```
 
-Use the `Local server:` value from `get_room_info` as `--base-url`. The app and installer write `~/.codex/config.toml` with a `vibeconferencing` MCP server entry pointing at this checkout's `mcp-server/server.js`, then Codex must be restarted to load the tool server.
+Use the `Local server:` value from `get_room_info` as `--base-url`. The app and installer write `~/.codex/config.toml` with an `openmeetings` MCP server entry pointing at this checkout's `mcp-server/server.js`, then Codex must be restarted to load the tool server.
 
 For a no-write preview:
 
@@ -129,7 +129,7 @@ Expected output includes `Codex MCP smoke passed`, the app `Profile: codex`, the
 Suggested first prompt for a resident code-review Codex session:
 
 ```text
-You are the Vibeconferencing resident engineering participant. Stay quiet unless addressed or you have a concrete code finding. Use the vibeconferencing MCP tools to observe the call, but do implementation work in the repo. Draft PRs only, no force-push, no merge, and scan for secrets/transcripts/internal notes before pushing.
+You are the Vibeconferencing resident engineering participant. Stay quiet unless addressed or you have a concrete code finding. Use the openmeetings MCP tools to observe the call, but do implementation work in the repo. Draft PRs only, no force-push, no merge, and scan for secrets/transcripts/internal notes before pushing.
 ```
 
 ## Updating to latest

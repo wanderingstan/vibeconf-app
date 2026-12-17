@@ -2,7 +2,7 @@
 //
 // The bug: a named profile launches Claude with --strict-mcp-config, which makes
 // the generated config the ONLY source of MCP servers. That is what pins the
-// session to THIS app's port — without it the user-scoped vibeconferencing entry
+// session to THIS app's port — without it the user-scoped openmeetings entry
 // carries a fallback port aimed at the primary app, and the agent drives the
 // wrong bot.
 //
@@ -37,13 +37,13 @@ test('only USER scope is inherited, never project scope', () => {
   assert.ok(!/userCfg\.projects/.test(block), 'must not pull project-scoped servers');
 });
 
-test('the vibeconferencing pin always wins', () => {
+test('the openmeetings pin always wins', () => {
   // The entire reason this file exists. If an inherited entry of the same name
   // could override it, the agent would drive whichever app the user-scoped
   // fallback port happens to point at.
   const spread = block.indexOf('...inherited,');
   // Inline, or the chosen server (#301: chooseAgentMcpServer pins it to this bot).
-  const pin = Math.max(block.indexOf('vibeconferencing: {'), block.indexOf('vibeconferencing: agentMcp.server'));
+  const pin = Math.max(block.indexOf('[MCP_SERVER_NAME]: agentMcp.server'), block.indexOf('openmeetings: {'));
   assert.ok(spread > 0 && pin > spread, 'the pinned entry must come after the spread');
 });
 
@@ -73,12 +73,12 @@ test('the launch log says what the agent actually got', () => {
 
 test('--strict-mcp-config is still passed', () => {
   // Dropping it would "fix" the missing tools by letting the user-scoped
-  // vibeconferencing entry load too — pointing the agent at the wrong app.
-  assert.match(spawn.slice(0, 10000), /mcpFlags = ` --mcp-config .* --strict-mcp-config`/);
+  // openmeetings entry load too — pointing the agent at the wrong app.
+  assert.match(spawn.slice(0, 12000), /mcpFlags = ` --mcp-config .* --strict-mcp-config`/);
 });
 
 test('the default profile is left alone', () => {
   // It uses the global config and never had this problem; the pin exists only
   // to disambiguate NAMED profiles from the primary app.
-  assert.match(spawn.slice(0, 10000), /if \(!isDefaultInstance\)/);
+  assert.match(spawn.slice(0, 12000), /if \(!isDefaultInstance\)/);
 });

@@ -15,6 +15,7 @@ const { app } = require('electron');
 const fs = require('fs');
 const path = require('path');
 const { DEFAULT_PORT_BASE, layoutFromEnv, portLayout, portBaseEnv } = require('./port-layout.js');
+const { MCP_SERVER_NAME, LEGACY_MCP_SERVER_NAME, MCP_TOOL_MATCHER, withRenamedAllows } = require('./mcp-name.js');
 
 // How Claude Code should launch our stdio MCP server.
 //
@@ -58,7 +59,7 @@ function runningFromGitWorktree() {
   try { return fs.statSync(path.join(__dirname, '..', '.git')).isFile(); } catch { return false; }
 }
 
-// Agent-activity hook: a tiny PostToolUse hook, scoped to mcp__vibeconferencing__*
+// Agent-activity hook: a tiny PostToolUse hook, scoped to mcp__openmeetings__* (and the pre-rename mcp__vibeconferencing__*)
 // tools, that reports the DRIVING session's transcript path to this app's local
 // server. Scoping to our own MCP tools means only the session actually driving a
 // bot reports (no cross-session noise), and it works for BOTH launch paths
@@ -182,7 +183,7 @@ function askStop(body, port, token) {
 // tool call.
 function maybeWarnSlowModel(d) {
   try {
-    if (d.tool_name !== 'mcp__vibeconferencing__join_call') return;
+    if (!/^mcp__(openmeetings|vibeconferencing)__join_call$/.test(d.tool_name || '')) return;
     const model = lastRealModel(d.transcript_path);
     if (model && model.toLowerCase().includes('fable')) {
       pendingWrite = new Promise((resolve) => {
@@ -322,10 +323,10 @@ function ensureAgentActivityHook({ defaultPort = layoutFromEnv().defaultBot } = 
 
     if (!Array.isArray(settings.hooks.PostToolUse)) settings.hooks.PostToolUse = [];
     const toolCurrent = settings.hooks.PostToolUse.find(isOurs);
-    if (!toolCurrent || toolCurrent.matcher !== 'mcp__vibeconferencing__.*' || toolCurrent.hooks?.[0]?.command !== desiredCmd) {
+    if (!toolCurrent || toolCurrent.matcher !== MCP_TOOL_MATCHER || toolCurrent.hooks?.[0]?.command !== desiredCmd) {
       settings.hooks.PostToolUse = settings.hooks.PostToolUse.filter((e) => !isOurs(e));
       settings.hooks.PostToolUse.push({
-        matcher: 'mcp__vibeconferencing__.*',
+        matcher: MCP_TOOL_MATCHER,
         hooks: [{ type: 'command', command: desiredCmd }],
       });
       changed = true;
@@ -371,6 +372,12 @@ function ensureAgentActivityHook({ defaultPort = layoutFromEnv().defaultBot } = 
       });
       changed = true;
     }
+
+    // The MCP server was renamed (mcp-name.js): a user who allowed
+    // mcp__vibeconferencing__* tools gets the same allows for the new name,
+    // or every call would stop at a permission prompt after the update.
+    const renamedAllow = withRenamedAllows(settings.permissions?.allow);
+    if (renamedAllow) { settings.permissions.allow = renamedAllow; changed = true; }
 
     if (changed) {
       fs.writeFileSync(settingsPath, JSON.stringify(settings, null, 2) + '\n');
@@ -430,7 +437,10 @@ function ensureClaudeIntegration({ defaultPort, botName } = {}) {
   // `defaultPort` is already this user's block's default bot (port-layout.js).
   const localBaseUrl = `http://127.0.0.1:${defaultPort}`;
   const configuredBotName = botName;
-  const currentMcp = claudeJson.mcpServers.vibeconferencing;
+  const currentMcp = claudeJson.mcpServers[MCP_SERVER_NAME];
+  // The server was registered as 'vibeconferencing' before the rename: drop that
+  // entry when writing the new one, so the user doesn't get two tool sets.
+  const hasLegacyMcp = !!claudeJson.mcpServers[LEGACY_MCP_SERVER_NAME];
   const nodeLauncher = mcpNodeLauncher();
   const desiredMcp = buildClaudeMcpEntry({
     launcher: nodeLauncher, mcpServerPath, botName: configuredBotName, defaultPort, portBase: layoutFromEnv().base,
@@ -452,8 +462,9 @@ function ensureClaudeIntegration({ defaultPort, botName } = {}) {
   } else if (isTempWorktree && existingServerOk && currentMcp.args[0] !== mcpServerPath) {
     console.warn('[electron] running from a git worktree — keeping existing MCP server path',
       currentMcp.args[0], 'instead of repointing durable config at', mcpServerPath);
-  } else if (needsUpdate) {
-    claudeJson.mcpServers.vibeconferencing = desiredMcp;
+  } else if (needsUpdate || hasLegacyMcp) {
+    claudeJson.mcpServers[MCP_SERVER_NAME] = needsUpdate ? desiredMcp : currentMcp;
+    delete claudeJson.mcpServers[LEGACY_MCP_SERVER_NAME];
     atomicWriteJson(claudeJsonPath, claudeJson, { expectedMtimeMs: claudeMtimeMs });
     console.log('[electron] Updated MCP config → local server at', localBaseUrl, 'botName:', configuredBotName);
     changed = true;
@@ -463,7 +474,7 @@ function ensureClaudeIntegration({ defaultPort, botName } = {}) {
 
   // --- Ensure global skill in ~/.claude/skills/join-call/ ---
   // Version-tracked: updates when app version changes
-  const SKILL_VERSION = '77';  // Bump this when updating the skill content below
+  const SKILL_VERSION = '78';  // Bump this when updating the skill content below
   // What each .version file holds: SKILL_VERSION, plus the port base when the
   // block is moved (skillVersionStamp), because the installed text carries the
   // ports (localizeSkillPorts).

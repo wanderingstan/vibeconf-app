@@ -15,7 +15,7 @@ For the bigger picture (multiple bots side by side, profiles, ports), see [multi
 
 Open Vibeconferencing's setup assistant or App Settings, set **Agent backend** to **OpenAI Codex**, and restart Codex.
 
-The default app instance writes a `[mcp_servers.vibeconferencing]` block to `~/.codex/config.toml` (backing up any existing config to a timestamped `.bak` next to it). Codex loads MCP servers at startup, so it will not see the new server until it restarts.
+The default app instance writes a `[mcp_servers.openmeetings]` block to `~/.codex/config.toml` (backing up any existing config to a timestamped `.bak` next to it). Codex loads MCP servers at startup, so it will not see the new server until it restarts.
 
 > **Using multiple bots?** Codex can also get its own profiled Electron app instance so it has its own Google login, prefs, and identity in Meet. See [multi-bot setups](multi-bot.md) for the 7866 profile path.
 
@@ -54,7 +54,7 @@ Expected: `Codex MCP smoke passed`, `Profile: codex`, and a successful `get_room
 
 ### 4. Restart Codex
 
-MCP servers load at startup, so Codex won't see the new `vibeconferencing` server until you restart it. Quit and re-launch Codex.
+MCP servers load at startup, so Codex won't see the new `openmeetings` server until you restart it. Quit and re-launch Codex.
 
 ### 5. Confirm Codex sees the tools
 
@@ -62,9 +62,9 @@ In your Codex session, ask:
 
 > List the MCP tools you have access to.
 
-You should see entries like `join_call`, `wait_for_speech`, `speak`, `get_room_info`, `update_whiteboard`, `read_chat`, `send_chat`, `set_avatar_emoji`, and a dozen others all prefixed with the `vibeconferencing` server name.
+You should see entries like `join_call`, `wait_for_speech`, `speak`, `get_room_info`, `update_whiteboard`, `read_chat`, `send_chat`, `set_avatar_emoji`, and a dozen others all prefixed with the `openmeetings` server name.
 
-If you don't see them: Codex didn't load the MCP server. Check `~/.codex/config.toml` has the `[mcp_servers.vibeconferencing]` block, and that you restarted Codex after the app or installer wrote it.
+If you don't see them: Codex didn't load the MCP server. Check `~/.codex/config.toml` has the `[mcp_servers.openmeetings]` block, and that you restarted Codex after the app or installer wrote it.
 
 ## Joining a call
 

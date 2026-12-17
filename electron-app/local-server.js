@@ -2314,7 +2314,7 @@ class LocalServer {
     if (!transcriptPath) return;
     // #242: an app-launched agent's own stream WINS over any transcript bind.
     //
-    // That agent fires this hook itself — it makes mcp__vibeconferencing__ calls,
+    // That agent fires this hook itself — it makes mcp__openmeetings__ calls,
     // which is exactly what PostToolUse matches — so without this guard its first
     // tool call would land here and hand its own transcript path to a
     // StreamActivitySource, whose bind() resets the buffer. The feed would clear

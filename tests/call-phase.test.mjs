@@ -192,8 +192,8 @@ test('the plan is computed once and agrees with the app', () => {
 test('the tool is whitelisted and documented', () => {
   // Skills gate which tools an agent may call; docs/mcp-tools.md is not
   // test-enforced anywhere else, and has been missed before.
-  assert.match(skill, /mcp__vibeconferencing__end_session/);
-  assert.match(readFileSync(join(root, 'mcp-server/call-skill.md'), 'utf8'), /mcp__vibeconferencing__end_session/);
+  assert.match(skill, /mcp__openmeetings__end_session/);
+  assert.match(readFileSync(join(root, 'mcp-server/call-skill.md'), 'utf8'), /mcp__openmeetings__end_session/);
   assert.match(docs, /`end_session`/);
 });
 

@@ -144,8 +144,8 @@ const ENDED_KEEP_MS = 60 * 60_000;
 // still pasting the prompt) than after everyone has left.
 const ALONE_BEFORE_ANYONE_MS = Number(env.ALONE_BEFORE_ANYONE_MS || 5 * 60_000);
 const ALONE_AFTER_LEFT_MS = Number(env.ALONE_AFTER_LEFT_MS || 60_000);
-// Where the bot's shared board lives (vibeconferencing.com/room/<meet code>).
-const WEBSITE_URL = (env.WEBSITE_URL || "https://vibeconferencing.com").replace(/\/$/, "");
+// Where the bot's shared board lives (openmeetings.ai/room/<meet code>).
+const WEBSITE_URL = (env.WEBSITE_URL || "https://openmeetings.ai").replace(/\/$/, "");
 const ALONE_POLL_MS = Number(env.ALONE_POLL_MS || 10_000); // keep ended sessions this long, to answer "ended" instead of 404
 const MEET_URL = /^https:\/\/meet\.google\.com\/[a-z]{3}-[a-z]{4}-[a-z]{3}(\?[^\s]*)?$/;
 // The room id the app files a call under: the Meet code, zoom-<meeting number>,

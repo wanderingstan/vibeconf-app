@@ -16,7 +16,7 @@ import { createRequire } from 'node:module';
 
 const require = createRequire(import.meta.url);
 require('../electron-app/tts.js');
-const { TTSProvider, pollyErrorMessage } = globalThis;
+const { TTSProvider, pollyErrorMessage, hostedPollyMessage } = globalThis;
 const { pollyEntries, listPollyVoices } = require('../electron-app/voice-catalog.js');
 const { resolveVoice } = require('../electron-app/voice-status.js');
 const { PREFERENCES, validate } = require('../electron-app/preferences-schema.js');
@@ -48,10 +48,10 @@ test('provider polly synthesizes mp3 with the configured voice and engine', asyn
   assert.equal(client.sent[0].OutputFormat, 'mp3');
 });
 
-test('defaults: Joanna, neural, us-east-1', () => {
+test('defaults: Stephen, generative, us-east-1', () => {
   const tts = new TTSProvider({ provider: 'polly' });
-  assert.equal(tts.pollyVoice, 'Joanna');
-  assert.equal(tts.pollyEngine, 'neural');
+  assert.equal(tts.pollyVoice, 'Stephen');
+  assert.equal(tts.pollyEngine, 'generative');
   assert.equal(tts.pollyRegion, 'us-east-1');
 });
 
@@ -77,11 +77,11 @@ test('a changed voice or engine is a cache miss, not stale audio', async () => {
   assert.equal(client.sent.length, 1);
   tts.updateConfig({ pollyVoice: 'Matthew' });
   await tts.synthesize('Sure, one moment.');
-  tts.updateConfig({ pollyEngine: 'generative' });
+  tts.updateConfig({ pollyEngine: 'neural' });
   await tts.synthesize('Sure, one moment.');
   assert.equal(client.sent.length, 3);
   assert.equal(client.sent[2].VoiceId, 'Matthew');
-  assert.equal(client.sent[2].Engine, 'generative');
+  assert.equal(client.sent[2].Engine, 'neural');
 });
 
 test('a failure throws a message that says what to do (main.js then falls back)', async () => {
@@ -145,4 +145,106 @@ test('live: one real synthesis (POLLY_LIVE=1, signed in to AWS)', { skip: !proce
   const tts = new TTSProvider({ provider: 'polly' });
   const buf = await tts.synthesize('Live test from the unit suite.');
   assert.ok(buf.byteLength > 1000, `got ${buf.byteLength} bytes`);
+});
+
+// ---------------------------------------------------------------------------
+// Hosted voices (vibeconf-app#1027): openmeetings.ai calls Polly for a
+// signed-in user, so a machine with no AWS sign-in still gets Polly.
+// ---------------------------------------------------------------------------
+
+// A relay stand-in: records requests, answers like /api/tts/speak.
+function fakeRelay(answer = { status: 200, buffer: new Uint8Array([5, 6]).buffer }) {
+  const sent = [];
+  const relay = async (req) => { sent.push(req); return typeof answer === 'function' ? answer(req) : answer; };
+  relay.sent = sent;
+  return relay;
+}
+// A client whose credential lookup succeeds or fails, as the SDK's would.
+function clientWithCreds(ok, bytes = [1]) {
+  const c = fakeClient(bytes);
+  c.config = { credentials: async () => { if (!ok) throw Object.assign(new Error('Could not load credentials from any providers'), { name: 'CredentialsProviderError' }); return { accessKeyId: 'AKIA_TEST' }; } };
+  return c;
+}
+const HOSTED = { voices: [{ Id: 'Stephen', Name: 'Stephen', Gender: 'Male', LanguageCode: 'en-US', SupportedEngines: ['generative', 'neural'] }], spentMicros: 0, limitMicros: 5e6 };
+
+test('auto provider: ElevenLabs key first, then hosted Polly when the account has it, else the built-in voice', () => {
+  const tts = new TTSProvider();
+  assert.equal(tts._resolveProvider(), 'macos-say');
+  tts.pollyRelay = fakeRelay();
+  assert.equal(tts._resolveProvider(), 'macos-say', 'a relay alone is not enough: the site must say yes');
+  tts.hostedPolly = HOSTED;
+  assert.equal(tts._resolveProvider(), 'polly');
+  tts.updateConfig({ apiKey: 'sk_test' });
+  assert.equal(tts._resolveProvider(), 'elevenlabs');
+});
+
+test('pollyMode: own AWS sign-in wins in auto; hosted when there is none', async () => {
+  const own = new TTSProvider({ provider: 'polly' });
+  own.pollyRelay = fakeRelay(); own.hostedPolly = HOSTED;
+  own._pollyClients.set('us-east-1', clientWithCreds(true));
+  assert.equal(await own.pollyMode(), 'aws');
+
+  const none = new TTSProvider({ provider: 'polly' });
+  none.pollyRelay = fakeRelay(); none.hostedPolly = HOSTED;
+  none._pollyClients.set('us-east-1', clientWithCreds(false));
+  assert.equal(await none.pollyMode(), 'hosted');
+
+  // No hosted allowance: AWS it is, so its error says what is missing.
+  const bare = new TTSProvider({ provider: 'polly' });
+  bare._pollyClients.set('us-east-1', clientWithCreds(false));
+  assert.equal(await bare.pollyMode(), 'aws');
+
+  // Forced either way.
+  none.updateConfig({ pollySource: 'aws' });
+  assert.equal(await none.pollyMode(), 'aws');
+  own.updateConfig({ pollySource: 'hosted' });
+  assert.equal(await own.pollyMode(), 'hosted');
+});
+
+test('hosted synthesis sends text, voice and engine to the relay and plays its mp3', async () => {
+  const tts = new TTSProvider({ provider: 'polly', pollySource: 'hosted', pollyVoice: 'Ruth', pollyEngine: 'neural' });
+  const client = clientWithCreds(true);
+  tts._pollyClients.set('us-east-1', client);
+  tts.pollyRelay = fakeRelay(); tts.hostedPolly = HOSTED;
+  const buf = await tts.synthesize('Hello from the hosted voice, long enough not to be an ack.');
+  assert.deepEqual([...new Uint8Array(buf)], [5, 6]);
+  assert.deepEqual(tts.pollyRelay.sent, [{ text: 'Hello from the hosted voice, long enough not to be an ack.', voice: 'Ruth', engine: 'neural' }]);
+  assert.equal(client.sent.length, 0, 'AWS is never called directly in hosted mode');
+
+  // Engines the site doesn't offer ask for generative.
+  tts.updateConfig({ pollyEngine: 'long-form' });
+  await tts.synthesize('Another line, different from the first so it is not cached.');
+  assert.equal(tts.pollyRelay.sent[1].engine, 'generative');
+});
+
+test('allowance used up: the site\'s words, and auto stops choosing Polly', async () => {
+  const tts = new TTSProvider({ pollySource: 'hosted' });
+  tts.pollyRelay = fakeRelay({ status: 402, buffer: null, json: { code: 'allowance-used', error: "This month's free voice allowance is used up. It resets on 2027-01-01." } });
+  tts.hostedPolly = HOSTED;
+  assert.equal(tts._resolveProvider(), 'polly');
+  await assert.rejects(() => tts._pollyHosted('hi'), /Amazon voices: This month's free voice allowance is used up/);
+  assert.equal(tts.hostedPolly, null);
+  assert.equal(tts._resolveProvider(), 'macos-say');
+});
+
+test('auto: an AWS sign-in that lapses mid-session carries on through the hosted voice', async () => {
+  const tts = new TTSProvider({ provider: 'polly' });
+  const client = clientWithCreds(true);
+  client.send = async () => { throw Object.assign(new Error('The security token included in the request is expired'), { name: 'ExpiredTokenException', $metadata: { httpStatusCode: 403 } }); };
+  tts._pollyClients.set('us-east-1', client);
+  tts.pollyRelay = fakeRelay(); tts.hostedPolly = HOSTED;
+  const buf = await tts.synthesize('Still talking after the sign-in expired, which it does after a while.');
+  assert.deepEqual([...new Uint8Array(buf)], [5, 6]);
+  assert.equal(await tts.pollyMode(), 'hosted', 'and stays hosted afterwards');
+});
+
+test('hosted failure messages say what to do', () => {
+  assert.match(hostedPollyMessage({ status: 401 }), /sign in to openmeetings\.ai/);
+  assert.match(hostedPollyMessage({ status: 0, error: 'ENOTFOUND' }), /could not reach openmeetings\.ai \(ENOTFOUND\)/);
+  assert.match(hostedPollyMessage({ status: 429, json: { error: 'Speech is requested faster than it can be spoken. Slow down.' } }), /faster than it can be spoken/);
+});
+
+test('pollySource is a validated preference', () => {
+  assert.ok(PREFERENCES.pollySource);
+  assert.deepEqual(PREFERENCES.pollySource.enum, ['', 'aws', 'hosted']);
 });

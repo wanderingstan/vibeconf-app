@@ -4,8 +4,6 @@
     <img alt="Open Meetings" width="360" src="media/wordmark-light.svg">
   </picture>
 
-  <p><sub>Formerly Vibeconferencing. It became Open Meetings in December 2026.</sub></p>
-
   <a href="https://openmeetings.ai">
     <img width="820" alt="A Google Meet with an engineer, a product manager and their bot Melinda, who is sharing a plan for an iOS app's filters with items ticked as built and building now, while the app itself runs in an iPhone simulator beside the call" src="media/hero-bot-builds-ios-app-in-call.webp">
   </a>
@@ -31,7 +29,7 @@
 
 <br />
 
-[Open Meetings](https://openmeetings.ai/) is a desktop app and a calling API that puts **any AI agent into any major calling platform as a full participant**.
+[Open Meetings](https://openmeetings.ai/) (Formerly Vibeconferencing) is a MCP server, desktop app, and a calling API that puts **any AI agent into any major calling platform as a full participant**.
 
 It hears the conversation, speaks when appropriate, posts in chat, and shares its screen. And because it is your *actual* agent, not a notetaker, it **builds, researches and acts on what is said while you are still in the call**, with every skill and integration your agent already has. If your Claude can send an email, so can your bot in the call. If your Codex can update a spreadsheet, so can your bot.
 

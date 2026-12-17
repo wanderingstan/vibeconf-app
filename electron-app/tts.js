@@ -120,6 +120,25 @@ function pollyErrorMessage(err, { pollyVoice, pollyEngine, pollyRegion } = {}) {
   return `Polly error (${name || 'unknown'}): ${msg}`;
 }
 
+// The relay's refusals, in words (its `error` field is already written for
+// people; this only covers the cases with no body).
+function hostedPollyMessage(r) {
+  if (r?.json?.error) return `Amazon voices: ${r.json.error}`;
+  if (r?.status === 401) return 'Amazon voices: sign in to openmeetings.ai to use them.';
+  if (!r?.status) return `Amazon voices: could not reach openmeetings.ai${r?.error ? ` (${r.error})` : ''}.`;
+  return `Amazon voices: the server answered ${r.status}.`;
+}
+
+// A failure that means "this machine has no usable AWS sign-in", as opposed
+// to AWS refusing or failing the request itself.
+function isPollyCredentialError(err) {
+  const name = err?.name || '';
+  const msg = String(err?.message || err);
+  return name === 'CredentialsProviderError'
+    || (/Could not load credentials/i.test(msg) && !err?.$metadata?.httpStatusCode)
+    || /ExpiredToken|TokenRefreshRequired/i.test(name);
+}
+
 class TTSProvider {
   constructor(config = {}) {
     this.provider = config.provider || 'auto'; // 'auto' picks elevenlabs if key set, else the OS voice
@@ -152,15 +171,24 @@ class TTSProvider {
     this.voiceboxUrl = config.voiceboxUrl || 'http://127.0.0.1:17493'; // local Voicebox server
     this.voiceboxProfileId = config.voiceboxProfileId || '';
     this.voiceboxEngine = config.voiceboxEngine || 'kokoro'; // must match what the profile supports
-    // Amazon Polly. No key lives in the app: the AWS SDK finds credentials the
-    // usual way (AWS_* env vars, ~/.aws via `aws login` or a profile, or an EC2
-    // instance role on a cloud box), so there is nothing secret to store here.
-    // Neural is the default engine: about 0.3s to first audio from a home
-    // machine, against about 0.45s for generative, which sounds more natural.
-    this.pollyVoice = config.pollyVoice || 'Joanna';
-    this.pollyEngine = config.pollyEngine || 'neural';
+    // Amazon Polly. No key lives in the app, either way it is reached:
+    //   - 'aws': this machine's own AWS sign-in, found the usual way (AWS_* env
+    //     vars, ~/.aws via `aws login` or a profile, or an EC2 instance role).
+    //   - 'hosted': openmeetings.ai calls Polly for a signed-in user, within a
+    //     free monthly allowance (vibeconf-app#1027). main.js supplies the
+    //     request (`pollyRelay`) and, once the site says the allowance is
+    //     there, `hostedPolly` ({ voices, ... }).
+    //   - '' (auto): the machine's own sign-in if it has one, else hosted.
+    // Stephen (generative) is the default voice: it sounded best in calls.
+    // Generative takes about 0.45s to first audio, against 0.3s for neural.
+    this.pollyVoice = config.pollyVoice || 'Stephen';
+    this.pollyEngine = config.pollyEngine || 'generative';
     this.pollyRegion = config.pollyRegion || 'us-east-1';
+    this.pollySource = config.pollySource || '';
+    this.pollyRelay = config.pollyRelay || null; // async ({ text, voice, engine }) => { status, buffer, json }
+    this.hostedPolly = null; // set by main.js while the hosted allowance is available
     this._pollyClients = new Map(); // region -> PollyClient
+    this._pollyOwnCreds = null; // Promise<boolean>, once per region/source
     // ElevenLabs voice_settings. These were hardcoded (stability 0.5,
     // similarity_boost 0.75) and the other two were never sent at all, so the
     // API's own defaults applied. The defaults here are ElevenLabs' defaults,
@@ -235,7 +263,8 @@ class TTSProvider {
     if (config.voiceboxEngine) this.voiceboxEngine = config.voiceboxEngine;
     if (config.pollyVoice) this.pollyVoice = config.pollyVoice;
     if (config.pollyEngine) this.pollyEngine = config.pollyEngine;
-    if (config.pollyRegion) this.pollyRegion = config.pollyRegion;
+    if (config.pollyRegion) { this.pollyRegion = config.pollyRegion; this._pollyOwnCreds = null; }
+    if (config.pollySource !== undefined) { this.pollySource = config.pollySource || ''; this._pollyOwnCreds = null; }
     // `in`, not truthiness: setting stability or style to 0, or speaker boost to
     // false, is a legitimate thing to ask for and the `if (config.x)` style used
     // above would drop exactly those updates.
@@ -297,8 +326,10 @@ class TTSProvider {
 
   _resolveProvider() {
     if (this.provider !== 'auto') return this.provider;
-    // Auto: use ElevenLabs if a key is set, else the OS's built-in voice.
+    // Auto: ElevenLabs if a key is set, else the free hosted Amazon voice when
+    // the signed-in account has allowance left, else the OS's built-in voice.
     if (this.apiKey) return 'elevenlabs';
+    if (this.hostedPolly && this.pollyRelay) return 'polly';
     if (typeof require !== 'undefined' || typeof process !== 'undefined') return 'macos-say';
     throw new Error('No TTS provider available. Set an ElevenLabs API key or run on macOS/Windows.');
   }
@@ -561,12 +592,9 @@ class TTSProvider {
   // format ElevenLabs returns, so playback needs nothing new). The SDK is
   // required lazily: a bot that never picks Polly never loads it.
   async _polly(text) {
-    const { PollyClient, SynthesizeSpeechCommand } = require('@aws-sdk/client-polly');
-    let client = this._pollyClients.get(this.pollyRegion);
-    if (!client) {
-      client = new PollyClient({ region: this.pollyRegion });
-      this._pollyClients.set(this.pollyRegion, client);
-    }
+    if (await this.pollyMode() === 'hosted') return this._pollyHosted(text);
+    const client = this._pollyClient();
+    const { SynthesizeSpeechCommand } = require('@aws-sdk/client-polly');
     try {
       const res = await client.send(new SynthesizeSpeechCommand({
         Text: text,
@@ -577,8 +605,67 @@ class TTSProvider {
       const bytes = await res.AudioStream.transformToByteArray();
       return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
     } catch (err) {
+      // Auto mode, and the machine's sign-in just lapsed (an expired `aws
+      // login`): carry on through the hosted voice rather than fall silent.
+      if (!this.pollySource && isPollyCredentialError(err) && this.hostedPolly && this.pollyRelay) {
+        this._pollyOwnCreds = Promise.resolve(false);
+        return this._pollyHosted(text);
+      }
       throw new Error(pollyErrorMessage(err, this));
     }
+  }
+
+  _pollyClient() {
+    let client = this._pollyClients.get(this.pollyRegion);
+    if (!client) {
+      const { PollyClient } = require('@aws-sdk/client-polly');
+      client = new PollyClient({ region: this.pollyRegion });
+      this._pollyClients.set(this.pollyRegion, client);
+    }
+    return client;
+  }
+
+  // Which way Polly is reached right now: 'aws' (this machine's own sign-in)
+  // or 'hosted' (openmeetings.ai). Auto asks the SDK once whether it can find
+  // credentials, and remembers; on a machine with no AWS at all that costs
+  // about a second, once.
+  async pollyMode() {
+    if (this.pollySource === 'aws') return 'aws';
+    const hosted = !!(this.hostedPolly && this.pollyRelay);
+    if (this.pollySource === 'hosted') return 'hosted';
+    if (!hosted) return 'aws'; // nothing else to try: let AWS say what is missing
+    if (!this._pollyOwnCreds) {
+      const client = this._pollyClient();
+      this._pollyOwnCreds = (async () => {
+        try {
+          const probe = client.config?.credentials;
+          if (typeof probe !== 'function') return false;
+          const creds = await Promise.race([
+            probe(),
+            new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), 4000)),
+          ]);
+          return !!creds?.accessKeyId;
+        } catch {
+          return false;
+        }
+      })();
+    }
+    return (await this._pollyOwnCreds) ? 'aws' : 'hosted';
+  }
+
+  // Through openmeetings.ai: same mp3, but the account's allowance pays and
+  // the site holds the AWS credentials. Only generative and neural are
+  // offered there; anything else asks for generative.
+  async _pollyHosted(text) {
+    if (!this.pollyRelay) throw new Error(hostedPollyMessage({ status: 401 }));
+    const engine = this.pollyEngine === 'neural' ? 'neural' : 'generative';
+    const r = await this.pollyRelay({ text, voice: this.pollyVoice, engine });
+    if (r?.status === 200 && r.buffer) return r.buffer;
+    // Out of allowance or signed out: stop auto choosing Polly until main.js
+    // hears otherwise from the site, so the next line goes straight to the
+    // built-in voice instead of failing first.
+    if (r?.status === 401 || r?.status === 402) this.hostedPolly = null;
+    throw new Error(hostedPollyMessage(r));
   }
 
   // Voicebox (voicebox.sh) — local TTS server. Generation is async: POST /generate
@@ -646,4 +733,5 @@ if (typeof globalThis !== 'undefined') {
   globalThis.TTSProvider = TTSProvider;
   globalThis.applyTtsPronunciationFixes = applyTtsPronunciationFixes; // for tests (#383)
   globalThis.pollyErrorMessage = pollyErrorMessage; // for tests
+  globalThis.hostedPollyMessage = hostedPollyMessage; // for tests
 }

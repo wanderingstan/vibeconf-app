@@ -3737,7 +3737,7 @@ const localServer = new globalThis.LocalServer({
       tts.updateConfig?.({ voiceboxProfileId: value });
     } else if (key === 'voiceboxEngine') {
       tts.updateConfig?.({ voiceboxEngine: value });
-    } else if (key === 'pollyVoice' || key === 'pollyEngine' || key === 'pollyRegion') {
+    } else if (key === 'pollyVoice' || key === 'pollyEngine' || key === 'pollyRegion' || key === 'pollySource') {
       tts.updateConfig?.({ [key]: value });
     } else if (VOICE_SETTING_KEYS.includes(key)) {
       // ElevenLabs voice_settings, live (#594). Same reasoning as the voice keys
@@ -5808,6 +5808,64 @@ async function websiteRequest(pathname, { method = 'GET', headers = {}, body = n
   });
 }
 
+// websiteRequest for a binary answer (audio): { status, buffer, json }. The
+// body, when the answer isn't 200, is read as JSON for its `error`/`code`.
+async function websiteRequestBinary(pathname, { method = 'GET', body = null, timeoutMs = 20000 } = {}) {
+  const baseUrl = getWebsiteUrl();
+  const { net } = require('electron');
+  const cookies = await session.defaultSession.cookies.get({ url: baseUrl, name: 'vc_session' });
+  const cookie = cookies.length ? `vc_session=${cookies[0].value}` : (store.get('vcSessionToken') ? `vc_session=${store.get('vcSessionToken')}` : '');
+  return new Promise((resolve) => {
+    const request = net.request({ method, url: `${baseUrl}${pathname}` });
+    if (cookie) request.setHeader('Cookie', cookie);
+    if (body) request.setHeader('Content-Type', 'application/json');
+    const timer = setTimeout(() => { request.abort(); resolve({ status: 0, buffer: null, json: null, error: 'timed out' }); }, timeoutMs);
+    const chunks = [];
+    request.on('response', (response) => {
+      response.on('data', (c) => chunks.push(Buffer.from(c)));
+      response.on('end', () => {
+        clearTimeout(timer);
+        const buf = Buffer.concat(chunks);
+        if (response.statusCode === 200) {
+          resolve({ status: 200, buffer: buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength), json: null });
+          return;
+        }
+        let json = null;
+        try { json = JSON.parse(buf.toString()); } catch { /* not JSON */ }
+        resolve({ status: response.statusCode, buffer: null, json });
+      });
+    });
+    request.on('error', (err) => { clearTimeout(timer); resolve({ status: 0, buffer: null, json: null, error: err.message }); });
+    if (body) request.write(JSON.stringify(body));
+    request.end();
+  });
+}
+
+// Free Amazon voices through openmeetings.ai (vibeconf-app#1027). The site
+// holds the AWS credentials and meters a monthly allowance per account; the
+// app only ever sends text and its own sign-in.
+function hostedPollyRequest({ text, voice, engine }) {
+  return websiteRequestBinary('/api/tts/speak', { method: 'POST', body: { text, voice, engine } });
+}
+
+// Ask the site whether this account has hosted voices left. Until it says yes
+// (signed in, the site deployed, allowance remaining) nothing changes: auto
+// voice selection stays on ElevenLabs or the built-in voice. Best-effort.
+async function checkHostedPolly() {
+  try {
+    const r = await websiteRequest('/api/tts/usage');
+    const u = r.status === 200 ? r.json : null;
+    const available = !!(u && Array.isArray(u.voices) && u.spentMicros < u.limitMicros);
+    tts.hostedPolly = available ? u : null;
+    if (available) listPollyVoicesNow().catch(() => {}); // the picker's roster, if Polly goes through the site
+    if (u) {
+      console.log(`[polly] hosted voices: $${(u.spentMicros / 1e6).toFixed(2)} of $${(u.limitMicros / 1e6).toFixed(2)} used this month${available ? '' : ' (used up)'}`);
+    }
+  } catch {
+    tts.hostedPolly = null;
+  }
+}
+
 // Give the room back when the call ends, so it closes promptly instead of
 // lingering to its TTL. Hygiene, not a prerequisite: missing it doesn't block
 // the next call — the server reaper collects it. Safe to call twice.
@@ -6216,7 +6274,7 @@ function openGoogleLogin(opts = {}) {
           broadcastAuthChanged();
           // #273: a fresh sign-in may belong to a trusted email with a gift
           // waiting — check right away rather than at next launch.
-          if (data?.authenticated) checkTtsGrant();
+          if (data?.authenticated) { checkTtsGrant(); checkHostedPolly(); }
         }).catch(err => {
           console.error('[electron] Login cookie error:', err);
         });
@@ -7535,10 +7593,17 @@ function pollyVoiceFor(name) {
   return matches.find((v) => v.engine === want) || matches[0];
 }
 function listPollyVoicesNow() {
-  return require('./voice-catalog.js').listPollyVoices({ region: tts.pollyRegion }).then((vs) => {
+  return pollyHostedRoster().then((hosted) => hosted
+    || require('./voice-catalog.js').listPollyVoices({ region: tts.pollyRegion })).then((vs) => {
     if (vs.length) pollyVoiceList = vs;
     return vs;
   });
+}
+// The hosted voices, when Polly goes through openmeetings.ai rather than this
+// machine's own AWS sign-in; null otherwise (then AWS lists them).
+async function pollyHostedRoster() {
+  if (!tts.hostedPolly || (await tts.pollyMode()) !== 'hosted') return null;
+  return require('./voice-catalog.js').pollyEntries(tts.hostedPolly.voices);
 }
 
 // Fetch voice profiles from a locally running Voicebox instance's GET /profiles.
@@ -10274,7 +10339,7 @@ app.whenReady().then(async () => {
   // desktopCapturer, so there is nothing to probe or prompt for here.
 
   // Load saved config
-  const savedConfig = store.getMultiple(['ttsApiKey', 'ttsVoiceId', 'botName', 'syncBaseUrl', 'macosVoice', 'ttsProvider', 'voiceboxUrl', 'voiceboxProfileId', 'voiceboxEngine', 'pollyVoice', 'pollyEngine', 'pollyRegion', ...VOICE_SETTING_KEYS]);
+  const savedConfig = store.getMultiple(['ttsApiKey', 'ttsVoiceId', 'botName', 'syncBaseUrl', 'macosVoice', 'ttsProvider', 'voiceboxUrl', 'voiceboxProfileId', 'voiceboxEngine', 'pollyVoice', 'pollyEngine', 'pollyRegion', 'pollySource', ...VOICE_SETTING_KEYS]);
   if (savedConfig.ttsApiKey) {
     tts.updateConfig({ apiKey: savedConfig.ttsApiKey });
     stt.updateConfig({ apiKey: savedConfig.ttsApiKey });
@@ -10284,9 +10349,13 @@ app.whenReady().then(async () => {
   if (savedConfig.voiceboxUrl) tts.updateConfig({ voiceboxUrl: savedConfig.voiceboxUrl });
   if (savedConfig.voiceboxProfileId) tts.updateConfig({ voiceboxProfileId: savedConfig.voiceboxProfileId });
   if (savedConfig.voiceboxEngine) tts.updateConfig({ voiceboxEngine: savedConfig.voiceboxEngine });
-  for (const k of ['pollyVoice', 'pollyEngine', 'pollyRegion']) {
+  for (const k of ['pollyVoice', 'pollyEngine', 'pollyRegion', 'pollySource']) {
     if (savedConfig[k]) tts.updateConfig({ [k]: savedConfig[k] });
   }
+  tts.pollyRelay = hostedPollyRequest;
+  // The allowance resets monthly and a 402 switches hosted voices off until
+  // the site says otherwise, so look again now and then, not only at launch.
+  setInterval(() => { checkHostedPolly(); }, 6 * 60 * 60 * 1000).unref?.();
   // Only a Polly bot asks AWS for the roster at startup; others ask when the
   // picker or list_voices does, so a machine without AWS never logs a failure.
   if (savedConfig.ttsProvider === 'polly') listPollyVoicesNow().catch(() => {});
@@ -10395,6 +10464,7 @@ app.whenReady().then(async () => {
       // #273: an already-logged-in launch is exactly when a grant made since
       // the last run needs to surface — nothing else re-checks it.
       checkTtsGrant();
+      checkHostedPolly();
     } else {
       console.log('[electron] Not logged in — user can click Log in button');
     }
@@ -15256,6 +15326,7 @@ function setupIPC() {
     } catch { /* non-fatal */ }
     await session.defaultSession.cookies.remove(baseUrl, 'vc_session');
     clearGiftedTtsKey(); // #273: a gift belongs to the account that's leaving
+    tts.hostedPolly = null; // and so do the hosted voices
     broadcastAuthChanged();
     return { loggedOut: true };
   });
@@ -16756,7 +16827,7 @@ function setupIPC() {
     if (config.voiceboxEngine) {
       store.set('voiceboxEngine', config.voiceboxEngine);
     }
-    for (const k of ['pollyVoice', 'pollyEngine', 'pollyRegion']) {
+    for (const k of ['pollyVoice', 'pollyEngine', 'pollyRegion', 'pollySource']) {
       if (config[k]) store.set(k, config[k]);
     }
   });

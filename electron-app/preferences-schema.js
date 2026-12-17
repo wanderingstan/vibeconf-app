@@ -612,7 +612,7 @@ const PREFERENCES = {
     type: 'string',
     default: '',
     description:
-      'Amazon Polly voice id (e.g. "Joanna", "Matthew", "Ruth"), used when ttsProvider is "polly". ' +
+      'Amazon Polly voice id (e.g. "Stephen", the default, "Joanna", "Ruth"), used when ttsProvider is "polly". ' +
       'Use list_voices and set_voice rather than editing this directly.',
   },
   pollyEngine: {
@@ -620,9 +620,19 @@ const PREFERENCES = {
     default: '',
     enum: ['', 'neural', 'generative', 'long-form', 'standard'],
     description:
-      'Which Polly engine renders pollyVoice. "neural" (the default) is the fastest good one, about ' +
-      '0.3s to first audio; "generative" sounds more natural and takes about 0.45s; "long-form" ' +
-      'is for narration and too slow for conversation. Not every voice has every engine.',
+      'Which Polly engine renders pollyVoice. "generative" (the default) sounds most natural, about ' +
+      '0.45s to first audio; "neural" is a little faster (about 0.3s) and half the price; "long-form" ' +
+      'is for narration and too slow for conversation. Not every voice has every engine. The free ' +
+      'hosted voices offer generative and neural only.',
+  },
+  pollySource: {
+    type: 'string',
+    default: '',
+    enum: ['', 'aws', 'hosted'],
+    description:
+      'How Polly is reached. "aws" = this machine\'s own AWS sign-in. "hosted" = the free Amazon ' +
+      'voices from openmeetings.ai (needs a sign-in there; a monthly allowance applies). Empty = ' +
+      'the machine\'s own AWS sign-in if it has one, otherwise hosted.',
   },
   pollyRegion: {
     type: 'string',

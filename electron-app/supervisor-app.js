@@ -236,7 +236,7 @@ async function fleetStatus() {
 // the website session token is APP-LEVEL (config-scope.js), shared by every
 // profile, so it lives in the base config this process already reads.
 async function fetchUpcomingEvents() {
-  const baseUrl = (store.get('websiteUrl') || store.get('syncBaseUrl') || 'https://vibeconferencing.com').replace(/\/$/, '');
+  const baseUrl = (store.get('websiteUrl') || store.get('syncBaseUrl') || 'https://openmeetings.ai').replace(/\/$/, '');
   const token = store.get('vcSessionToken');
   if (!token) return { events: [], signedIn: false };
   try {
@@ -253,11 +253,11 @@ async function fetchUpcomingEvents() {
   }
 }
 
-// Who is signed in to vibeconferencing.com, for the sidebar's footer. The login
+// Who is signed in to openmeetings.ai, for the sidebar's footer. The login
 // is app-level (one sign-in covers every bot), and its token is in the base
 // config this process reads, so no bot needs to be running to answer.
 function websiteBase() {
-  return (store.get('websiteUrl') || store.get('syncBaseUrl') || 'https://vibeconferencing.com').replace(/\/$/, '');
+  return (store.get('websiteUrl') || store.get('syncBaseUrl') || 'https://openmeetings.ai').replace(/\/$/, '');
 }
 
 async function fetchAccount() {
@@ -501,7 +501,7 @@ async function scanTick() {
           type: 'warning',
           title: 'Permission needed to detect Google Meet',
           message: 'Open Meetings needs Automation permission to find your active Google Meet call.',
-          detail: 'Open System Settings → Privacy & Security → Automation, then enable the checkbox under Vibeconferencing for your browser (Google Chrome / Brave / Safari).',
+          detail: 'Open System Settings → Privacy & Security → Automation, then enable the checkbox under Open Meetings for your browser (Google Chrome / Brave / Safari).',
           buttons: ['Open System Settings', 'Later'],
           defaultId: 0,
           cancelId: 1,
@@ -595,7 +595,7 @@ async function botRequest(name, pathname, body) {
     if (res.status === 404) return { ok: false, error: 'this bot\'s build is too old for this; update it' };
     const json = await res.json().catch(() => ({}));
     if (!res.ok || json.success === false) {
-      const why = { 'signed-out': 'not signed in to vibeconferencing.com', 'rate-limited': 'too many new calls, try again shortly' }[json.code];
+      const why = { 'signed-out': 'not signed in to openmeetings.ai', 'rate-limited': 'too many new calls, try again shortly' }[json.code];
       return { ok: false, error: why || json.detail || json.code || `HTTP ${res.status}` };
     }
     return { ok: true, ...json };
@@ -730,7 +730,7 @@ function startDirectory() {
     };
     const url = new URL(req.url, `http://127.0.0.1:${port}`);
     // The API explorer probes this directory to find the user's bots, from
-    // vibeconferencing.com or from a bot's own /docs page (docs-origins.js).
+    // openmeetings.ai or from a bot's own /docs page (docs-origins.js).
     // The running bots' origins are allowed so /docs on any port can ask.
     const botOrigins = botChildren.names().map((n) => botChildren.get(n)).map((c) => c && c.port).filter(Boolean).map((p) => `http://127.0.0.1:${p}`);
     require('./docs-origins.js').applyCors(req, res, { extra: botOrigins });

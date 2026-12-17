@@ -47,6 +47,7 @@ set -e
 # VIBECONF_REPO to point at a specific checkout.
 REPO="${VIBECONF_REPO:-${0:A:h:h}}"
 ELECTRON="$REPO/electron-app"
+source "$REPO/scripts/lib/vc-data-dir.zsh"
 NAMES=(Alice Bob Charlie Dizzy)           # display names by index (Alice=-1, Bob=-2)
 # One macOS `say` voice per bot, parallel to NAMES.
 #
@@ -293,15 +294,16 @@ fi
 PKG=0          # 1 = launch a packaged .app by path (dmg or built); 0 = source
 APP=""
 if (( DMG )); then
-  APP="/Applications/Vibeconferencing.app"
+  APP="/Applications/Open Meetings.app"
+  [[ -d "$APP" ]] || APP="/Applications/Vibeconferencing.app"   # an auto-updated Mac keeps the old file name
   [[ -d "$APP" ]] || { echo "✗ Installed app not found at $APP — install the DMG first (or use --built / drop the flag for source)"; exit 1; }
   PKG=1
   echo "▶ Spawning $N test bot(s) from the INSTALLED app (--dmg): $APP"
 elif (( BUILT )); then
-  # Newest electron-builder output for THIS checkout: dist/mac*/Vibeconferencing.app
+  # Newest electron-builder output for THIS checkout: dist/mac*/Open Meetings.app
   # (mac-arm64 / mac / mac-universal). (N)=nullglob so no match → empty (no error
   # under set -e); om = order by mtime, newest first → [1] is the latest build.
-  built=("$ELECTRON"/dist/mac*/Vibeconferencing.app(Nom))
+  built=("$ELECTRON"/dist/mac*/"Open Meetings.app"(Nom))
   APP="${built[1]}"
   [[ -n "$APP" && -d "$APP" ]] || { echo "✗ No built app under $ELECTRON/dist/mac*/ — run 'pnpm dist:fast' in electron-app first (or use --dmg / drop the flag for source)"; exit 1; }
   PKG=1
@@ -397,7 +399,7 @@ for i in $(seq 1 $N); do
   # test bots would inherit the real ElevenLabs key and burn quota on every
   # scripted utterance (pre-#366 they had no key and fell back to `say`
   # implicitly). Idempotent merge — preserves whatever else is in the config.
-  PROFDIR="$HOME/Library/Application Support/Vibeconferencing/profiles/$profile"
+  PROFDIR="$(vc_data_dir)/profiles/$profile"   # old folder until the app moves it (#1006)
   mkdir -p "$PROFDIR"
   # Also seed onboardingComplete=true: the first-run setup wizard is a
   # focus-stealing modal, and once it can appear for ANY un-onboarded profile

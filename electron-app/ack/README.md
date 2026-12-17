@@ -13,7 +13,7 @@ Two implementations, swappable via store key `ackProvider`:
 
 ## Configuring `openai-compat`
 
-The store keys live outside `preferences-schema.js` so the agent can't read or change them (no MCP `set_preference` access). Edit `~/Library/Application Support/Vibeconferencing/config.json` (or `…/profiles/<name>/config.json` for a profiled instance) while the app is closed:
+The store keys live outside `preferences-schema.js` so the agent can't read or change them (no MCP `set_preference` access). Edit `~/Library/Application Support/Open Meetings/config.json` (or `…/profiles/<name>/config.json` for a profiled instance) while the app is closed:
 
 ```json
 {

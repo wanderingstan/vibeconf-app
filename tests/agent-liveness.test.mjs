@@ -15,7 +15,7 @@ import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
 
 const require = createRequire(import.meta.url);
-const { classifyAgent, agentIsAbsent, AGENT_AWAY_MS } = require('../electron-app/agent-liveness.js');
+const { classifyAgent, agentIsAbsent, AGENT_AWAY_MS, requestIsAgentActivity, AGENT_CLIENT_HEADER, AGENT_CLIENT_VALUE } = require('../electron-app/agent-liveness.js');
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const server = readFileSync(join(root, 'electron-app/local-server.js'), 'utf8');
 const main = readFileSync(join(root, 'electron-app/main.js'), 'utf8');
@@ -111,16 +111,17 @@ test('the absent face only applies during a call', () => {
   // normal resting condition rather than a fault worth a face.
   const fn = server.slice(server.indexOf('agentAbsentInCall()'));
   const body = fn.slice(0, fn.indexOf('\n  }'));
-  assert.match(body, /this\.callStatus === 'in-call'/);
+  assert.match(body, /this\.callStatus !== 'in-call'\) return false/);
   assert.match(body, /agentIsAbsent\(this\.agentState\(\)\)/);
 });
 
 test('main polls, because an absence fires no event', () => {
   assert.match(main, /setInterval\(pollAgentLiveness/);
   assert.match(main, /action: 'set-agent-absent'/);
-  // Only on change — not a message every tick.
+  // Only on change, not a message every tick. A change of reason counts
+  // (#955: quiet -> blocked when the permission hook lands).
   const fn = main.slice(main.indexOf('function pollAgentLiveness'));
-  assert.match(fn.slice(0, fn.indexOf('\n}')), /if \(absent === _agentAbsent\) return;/);
+  assert.match(fn.slice(0, fn.indexOf('\n}')), /if \(absent === _agentAbsent && reason === _agentAbsentReason\) return;/);
 });
 
 test('losing the agent raises a real app error, not just a face', () => {
@@ -143,7 +144,8 @@ test('losing the agent raises a real app error, not just a face', () => {
 
 test('the avatar shows 🫥, ranked above deaf', () => {
   assert.match(inject, /case 'set-agent-absent':/);
-  assert.match(inject, /agentAbsentEmoji = this\.agentAbsent \? '\\u\{1FAE5\}' : null/);
+  // 🫥, or 🙅 when it is blocked on a permission prompt (#955).
+  assert.match(inject, /agentAbsentEmoji = this\.agentAbsent\n\s+\? \(this\.agentAbsentReason === 'blocked' \? '\\u\{1F645\}' : '\\u\{1FAE5\}'\)/);
   // "Can't hear you" presumes someone is home to hear. If nothing is driving,
   // that is the more basic truth.
   const chain = inject.slice(inject.indexOf('const emoji =\n        notOnLine'));
@@ -170,9 +172,9 @@ test('the warning claims only as much as we actually know', () => {
   const fn = main.slice(main.indexOf('function pollAgentLiveness'));
   const body = fn.slice(0, fn.indexOf('\n}\n'));
   assert.match(body, /agentAbsenceReason\(\)/);
-  assert.match(body, /reason === 'dropped'/);
+  assert.match(body, /why === 'dropped'/);
   // Only the dropped case is allowed to assert the terminal exited.
-  const dropped = body.slice(body.indexOf("reason === 'dropped'"), body.indexOf("reason === 'never'"));
+  const dropped = body.slice(body.indexOf("why === 'dropped'"), body.indexOf("why === 'never'"));
   assert.match(dropped, /disconnected/);
   // The ambiguous case must name the innocent explanations too.
   // Anchored on the MESSAGE, not the first mention of the phrase: the comments
@@ -223,4 +225,58 @@ test('a departing agent does not play the arrival animation', () => {
   const guard = rise.slice(0, rise.indexOf('const peeking'));
   assert.match(guard, /emoji === '\\u\{1FAE5\}' && !this\.agentAbsent/,
     'the rise must be skipped when the face means the agent is gone');
+});
+
+// #987: a dead agent stayed "alive" because the supervisor's 60 s probe, the
+// global hooks and the board page all count as activity, so the agent-gone
+// leave never fired.
+test('only the agent\'s own calls count as agent activity (#987)', () => {
+  for (const url of ['/api/sync/no-room', '/api/sync/abc123', '/api/panel/state',
+    '/api/agent-stop', '/api/agent-notification', '/api/agent-session?x=1',
+    '/board/tok/state', '/board/tok/']) {
+    assert.equal(requestIsAgentActivity(url), false, url);
+  }
+  for (const url of ['/api/chat', '/api/call/start', '/api/preferences',
+    '/api/call-screenshot', '/api/working-memory']) {
+    assert.equal(requestIsAgentActivity(url), true, url);
+  }
+});
+
+test('the request stamp goes through requestIsAgentActivity (#987)', () => {
+  assert.match(server, /if \(requestIsAgentActivity\(req\.url, req\.headers\)\) \{\s*this\.lastAgentActivityAt = Date\.now\(\);\s*this\.agentSocketLost = false;/);
+});
+
+// The agent's own main calls are on /api/sync/<room> too: wait_for_speech is a
+// GET with ?wait=, speak a POST. #987 first excluded the whole prefix, so the
+// agent looked alive only while a wait was open and the face went 🫥 in every
+// gap between its calls (hosted test call, 2026-12-16).
+const AGENT = { [AGENT_CLIENT_HEADER]: AGENT_CLIENT_VALUE };
+test('the agent\'s wait_for_speech and speak on /api/sync count (#987)', () => {
+  // Marked by the MCP server: any path but the no-room probe.
+  for (const url of ['/api/sync/abc123', '/api/sync/abc123?since=1&wait=55&bot=Bob', '/api/preferences']) {
+    assert.equal(requestIsAgentActivity(url, AGENT), true, url);
+  }
+  // Header names arrive lower-cased from node's http; a value is compared case-blind.
+  assert.equal(requestIsAgentActivity('/api/sync/abc123', { [AGENT_CLIENT_HEADER]: 'Agent' }), true);
+  // Unmarked (an older MCP server): the wait_for_speech long-poll still counts.
+  assert.equal(requestIsAgentActivity('/api/sync/abc123?since=1&wait=55&bot=Bob'), true);
+  assert.equal(requestIsAgentActivity('/api/sync/abc123?wait=55'), true);
+});
+
+test('what keeps polling a dead agent\'s bot still does not count (#987)', () => {
+  // The supervisor's and the hosted gateway's status reads: unmarked, no wait.
+  assert.equal(requestIsAgentActivity('/api/sync/abc123'), false);
+  assert.equal(requestIsAgentActivity('/api/sync/abc123?wait=0'), false);
+  // The MCP server probes EVERY bot's no-room endpoint to find the one in a
+  // call: marked, but must not make the other bots look driven.
+  assert.equal(requestIsAgentActivity('/api/sync/no-room', AGENT), false);
+  assert.equal(requestIsAgentActivity('/api/sync/no-room?wait=55', AGENT), false);
+  // Hooks and the board page, even if something marked them.
+  assert.equal(requestIsAgentActivity('/api/agent-stop', {}), false);
+});
+
+test('the MCP server marks its local calls as the agent\'s (#987)', () => {
+  assert.match(mcp, /"X-Open-Meetings-Client": "agent"/);
+  assert.equal(AGENT_CLIENT_HEADER, 'x-open-meetings-client');
+  assert.equal(AGENT_CLIENT_VALUE, 'agent');
 });

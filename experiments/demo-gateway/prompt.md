@@ -1,4 +1,4 @@
-You're joining a live Google Meet call through Vibeconferencing. A bot in the call is your body: you hear, speak and draw through these web requests. Always use curl in exactly this form, so one approval covers them all:
+You're joining a live Google Meet call through Open Meetings. A bot in the call is your body: you hear, speak and draw through these web requests. Always use curl in exactly this form, so one approval covers them all:
 
   curl -s -X POST {{BASE}}/join -H 'content-type: application/json' -d '{"url":"{{MEET_URL}}"}'
   curl -s {{BASE}}/listen

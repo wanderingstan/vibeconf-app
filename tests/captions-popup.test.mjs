@@ -23,17 +23,43 @@ const START = src.indexOf("// ── Captions: Meet's old toggle and its new pop
 const END = src.indexOf('// The last-resort aria-label match for the JOIN button.');
 assert.ok(START > 0 && END > START, 'could not slice the caption helpers');
 
-function newMeet({ on = false, label = 'Captions and translation', icon = 'translate_cc' } = {}) {
-  const page = { on, open: false, toolbarClicks: 0, toggleClicks: 0 };
-  const toolbar = {
-    getAttribute: (a) => ({ 'aria-pressed': String(page.on), 'aria-expanded': String(page.open), 'aria-label': label })[a] ?? null,
-    querySelector: (s) => (s === 'i' ? { textContent: icon } : null),
-    click: () => { page.toolbarClicks++; page.open = !page.open; },
+// A button with real attributes. `attrs` are copied from Meet's DOM.
+function fakeButton(attrs, onClick) {
+  return {
+    getAttribute: (a) => (a in attrs ? attrs[a] : null),
+    hasAttribute: (a) => a in attrs,
+    click: onClick,
   };
-  const toggle = { click: () => { page.toggleClicks++; page.on = !page.on; } };
+}
+
+// The pop-up's three buttons, as the session log's DOM sample shows them
+// (bot2 on vibeconf-stan, 2026-12-16 10:59:55, "Captions and translation"
+// dialog): the toggle carries no aria-haspopup; the translation and settings
+// buttons open further UI.
+const SAMPLE_BUTTONS = [
+  { 'aria-label': 'Turn on captions', 'aria-keyshortcuts': 'c shift+c', jsname: 'RrG0hf' },
+  { 'aria-label': 'Turn on speech translation', 'aria-haspopup': 'menu' },
+  { 'aria-label': 'Open speech translation settings', 'aria-haspopup': 'dialog' },
+];
+
+function newMeet({ on = false, label = 'Captions and translation', icon = 'translate_cc',
+  autoOpened = false, dialogTitle = label } = {}) {
+  // `open` is whether the pop-up is on screen; `expanded` is what the toolbar
+  // button says. Meet's own auto-opened pop-up leaves the button unexpanded.
+  const page = { on, open: autoOpened, expanded: false, toolbarClicks: 0, toggleClicks: 0, escapes: 0 };
+  const toolbar = {
+    getAttribute: (a) => ({ 'aria-pressed': String(page.on), 'aria-expanded': String(page.expanded), 'aria-label': label })[a] ?? null,
+    querySelector: (s) => (s === 'i' ? { textContent: icon } : null),
+    click: () => { page.toolbarClicks++; page.open = !page.open; page.expanded = page.open; },
+  };
+  const buttons = SAMPLE_BUTTONS.map((attrs, i) => fakeButton(
+    i === 0 ? { ...attrs, 'aria-label': page.on ? 'Turn off live captions' : 'Turn on captions' } : attrs,
+    i === 0 ? () => { page.toggleClicks++; page.on = !page.on; } : () => { throw new Error('clicked ' + attrs['aria-label']); },
+  ));
   const dialog = {
-    getAttribute: (a) => (a === 'aria-label' ? label : null),
-    querySelector: (s) => (s === 'button:not([aria-haspopup])' ? toggle : null),
+    getAttribute: (a) => (a === 'aria-label' ? dialogTitle : a === 'role' ? 'dialog' : null),
+    querySelectorAll: (s) => (s === 'button' ? buttons : []),
+    dispatchEvent: (e) => { if (e.type === 'keydown' && e.key === 'Escape') { page.escapes++; page.open = false; page.expanded = false; } },
   };
   const document = {
     querySelectorAll: (s) => {
@@ -43,11 +69,12 @@ function newMeet({ on = false, label = 'Captions and translation', icon = 'trans
     },
     querySelector: (s) => (s === `button[aria-label="${MEET.captions.toolbarLabelEn}"]` && label === MEET.captions.toolbarLabelEn ? toolbar : null),
   };
-  const helpers = new Function('MEET', 'document', 'findByAriaLabel', 'console', 'setTimeout', `
+  class KeyboardEvent { constructor(type, init) { this.type = type; Object.assign(this, init); } }
+  const helpers = new Function('MEET', 'document', 'findByAriaLabel', 'console', 'setTimeout', 'KeyboardEvent', `
     ${src.slice(START, END)}
-    return { captionsState, captionsToggleAvailable, setCaptions, findCaptionsToolbarButton };
-  `)(MEET, document, () => null, { log() {}, warn() {} }, setTimeout);
-  return { page, ...helpers };
+    return { captionsState, captionsToggleAvailable, setCaptions, findCaptionsToolbarButton, findCaptionsPopup, closeCaptionsPopup };
+  `)(MEET, document, () => null, { log() {}, warn() {} }, setTimeout, KeyboardEvent);
+  return { page, dialog, ...helpers };
 }
 
 test('the toolbar button\'s aria-pressed is the captions state', () => {
@@ -90,4 +117,41 @@ test('every caption check in the provider goes through the helpers', () => {
   const direct = rest.split('\n').filter((l) => /MEET\.captions\.(enable|disable)Label|MEET\.captions\.onSelector/.test(l)
     && !/inCallUI|findByAriaLabel\(MEET\.captions\.(enable|disable)LabelEn\) \|\|$/.test(l));
   assert.deepEqual(direct.filter((l) => !/^\s+findByAriaLabel\(MEET\.captions\.(enable|disable)LabelEn\) \|\|$/.test(l)), []);
+});
+
+// 2026-12-16, bot2 on vibeconf-stan: Meet opened the "Captions and translation"
+// pop-up by itself on admission. setCaptions saw the toolbar button
+// unexpanded, clicked it (closing Meet's pop-up), and logged "captions pop-up
+// opened but its toggle was not found"; the pop-up was then reported to the
+// agent as an unhandled Meet dialog. An open pop-up is used as it is.
+test('Meet\'s own auto-opened pop-up: use its "Turn on captions", then close it', async () => {
+  const m = newMeet({ on: false, autoOpened: true });
+  assert.ok(m.findCaptionsPopup(), 'the auto-opened pop-up is recognised');
+  assert.equal(await m.setCaptions(true), true);
+  assert.equal(m.page.on, true);
+  assert.equal(m.page.toggleClicks, 1, 'the "Turn on captions" button was clicked');
+  assert.equal(m.page.toolbarClicks, 0, 'the toolbar button was not clicked, which would have closed the pop-up first');
+  assert.equal(m.page.open, false, 'the pop-up is closed afterwards');
+  assert.equal(m.page.escapes, 1, 'closed with Escape, since the toolbar button never said it was expanded');
+});
+
+test('the pop-up is recognised by its captions toggle even under another title', async () => {
+  const m = newMeet({ on: false, autoOpened: true, dialogTitle: 'Subtítulos y traducción' });
+  assert.ok(m.findCaptionsPopup());
+  assert.equal(await m.setCaptions(true), true);
+  assert.equal(m.page.on, true);
+  assert.equal(m.page.open, false);
+});
+
+test('the dialog sweeper treats the captions pop-up as known, and closes it once captions are on', () => {
+  // dismissBlockingModals must ask about the pop-up before its unknown-dialog
+  // report, or Meet's auto-opened pop-up reaches the agent as "unhandled".
+  const body = src.slice(src.indexOf('function dismissBlockingModals('));
+  const known = body.indexOf('captionsPopup === document.querySelector(MEET.modals.anyDialog)');
+  const report = body.indexOf("sendStatus('Notice: an unhandled Meet dialog appeared");
+  assert.ok(known > 0 && known < report, 'the captions pop-up is checked before the unhandled-dialog notice');
+
+  const m = newMeet({ on: true, autoOpened: true });
+  assert.equal(m.closeCaptionsPopup(), true);
+  assert.equal(m.page.open, false);
 });

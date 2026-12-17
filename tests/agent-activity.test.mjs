@@ -50,7 +50,7 @@ test('stream events produce the SAME display lines as a transcript would', () =>
   // the same shape the transcript stores — so there is one normaliser, not two
   // parsers to keep in step. That equivalence is the whole basis of the design.
   const { src, state } = collect();
-  src.push(frame({ type: 'assistant', message: { content: [{ type: 'tool_use', name: 'mcp__vibeconferencing__get_room_info', input: {} }] } }));
+  src.push(frame({ type: 'assistant', message: { content: [{ type: 'tool_use', name: 'mcp__openmeetings__get_room_info', input: {} }] } }));
   src.push(frame({ type: 'assistant', message: { content: [{ type: 'text', text: 'Hello there' }] } }));
   assert.deepEqual(state.lines, ['🔧 get_room_info', '🗣 Hello there']);
 });
@@ -127,7 +127,7 @@ function readFileSyncSafe(rel) {
 test("an app-launched agent's own hook must not wipe its own feed", () => {
   // The realistic two-source case, and the one that would have bitten
   // immediately: a headlessly-spawned agent fires the PostToolUse hook ITSELF —
-  // it makes mcp__vibeconferencing__ calls, which is exactly what the hook
+  // it makes mcp__openmeetings__ calls, which is exactly what the hook
   // matches. That POST lands in setAgentSession with a transcript path, and
   // StreamActivitySource.bind() resets. Without a guard the feed would clear
   // itself one tool call in and then stay empty, which looks exactly like an

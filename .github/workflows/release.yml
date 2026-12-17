@@ -58,9 +58,9 @@
 # What gets signed, notarized and stapled is the .app INSIDE. Verify that
 # instead, and only that:
 #
-#     spctl -a -vvv electron-app/dist/mac-arm64/Vibeconferencing.app
+#     spctl -a -vvv "electron-app/dist/mac-arm64/Open Meetings.app"
 #         -> accepted, source=Notarized Developer ID
-#     xcrun stapler validate electron-app/dist/mac-arm64/Vibeconferencing.app
+#     xcrun stapler validate "electron-app/dist/mac-arm64/Open Meetings.app"
 #         -> The validate action worked!
 #
 # electron-builder notarizes the .app and only then wraps it in the .dmg, so the
@@ -73,8 +73,9 @@
 # Linux AppImage/deb need no signing.
 #
 # The Windows installer name must contain NO SPACES, which is why nsis
-# .artifactName is pinned to "${productName}-Setup-${version}.${ext}". Leave it
-# unset and electron-builder's default gives you three different names for one
+# .artifactName is pinned to "Open-Meetings-Setup-${version}.${ext}". Leave it
+# unset (or use ${productName}, which has had a space since the Open Meetings
+# rename) and electron-builder's default gives you three different names for one
 # file, and Windows self-update 404s:
 #
 #     on disk (electron-builder default)  Vibeconferencing Setup 1.2.3.exe
@@ -85,7 +86,8 @@
 # 404 — silently, so the app just never offers an update. Windows self-update
 # was broken this way from the first release through v0.8.0-beta4, found only
 # by running the Windows build and noticing no modal ever appeared. macOS and
-# Linux were never affected: their artifact names have no spaces to mangle.
+# Linux were never affected then, but productName "Open Meetings" has a space,
+# so mac, dmg and appImage pin their artifactName too (package.json build).
 #
 # If you ever see the mismatch on a published release, renaming the asset fixes
 # it without a re-upload (sha512 covers content, not filename):
@@ -93,7 +95,7 @@
 #     id=$(gh api repos/wanderingstan/vibeconf-app/releases/tags/vX --jq \
 #          '.assets[]|select(.name|endswith(".exe"))|.id')
 #     gh api -X PATCH repos/wanderingstan/vibeconf-app/releases/assets/$id \
-#          -f name='Vibeconferencing-Setup-X.exe'
+#          -f name='Open-Meetings-Setup-X.exe'
 #
 # Usage (clean semver — NO -beta suffix, and no -rc either; see THE TWO-TRACK
 # MODEL at the create-draft step):

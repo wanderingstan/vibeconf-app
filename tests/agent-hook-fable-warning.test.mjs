@@ -53,7 +53,7 @@ function extractHookScript() {
 function assistantJoinCallEntry(model) {
   return JSON.stringify({
     type: 'assistant',
-    message: { model, content: [{ type: 'tool_use', name: 'mcp__vibeconferencing__join_call', input: {} }] },
+    message: { model, content: [{ type: 'tool_use', name: 'mcp__openmeetings__join_call', input: {} }] },
   });
 }
 
@@ -70,7 +70,7 @@ test('AGENT_HOOK_CONTENT: warns once on join_call when the model is Fable', () =
   writeFileSync(hookPath, extractHookScript());
   writeFileSync(transcriptPath, assistantJoinCallEntry('claude-fable-5') + '\n');
 
-  const out = runHook(hookPath, { transcript_path: transcriptPath, session_id: 's1', tool_name: 'mcp__vibeconferencing__join_call' });
+  const out = runHook(hookPath, { transcript_path: transcriptPath, session_id: 's1', tool_name: 'mcp__openmeetings__join_call' });
   const parsed = JSON.parse(out);
   assert.match(parsed.systemMessage, /fable/i);
   assert.match(parsed.systemMessage, /Sonnet\/Opus/);
@@ -85,7 +85,7 @@ test('AGENT_HOOK_CONTENT: silent on join_call when the model is Sonnet', () => {
   writeFileSync(hookPath, extractHookScript());
   writeFileSync(transcriptPath, assistantJoinCallEntry('claude-sonnet-5') + '\n');
 
-  const out = runHook(hookPath, { transcript_path: transcriptPath, session_id: 's2', tool_name: 'mcp__vibeconferencing__join_call' });
+  const out = runHook(hookPath, { transcript_path: transcriptPath, session_id: 's2', tool_name: 'mcp__openmeetings__join_call' });
   assert.equal(out, '', 'a non-Fable join should produce no stdout at all');
 
   rmSync(dir, { recursive: true, force: true });
@@ -98,7 +98,7 @@ test('AGENT_HOOK_CONTENT: silent on a Fable session for non-join_call tools', ()
   writeFileSync(hookPath, extractHookScript());
   writeFileSync(transcriptPath, assistantJoinCallEntry('claude-fable-5') + '\n');
 
-  const out = runHook(hookPath, { transcript_path: transcriptPath, session_id: 's3', tool_name: 'mcp__vibeconferencing__speak' });
+  const out = runHook(hookPath, { transcript_path: transcriptPath, session_id: 's3', tool_name: 'mcp__openmeetings__speak' });
   assert.equal(out, '', 'the warning is scoped to the join_call moment, not every tool call');
 
   rmSync(dir, { recursive: true, force: true });
@@ -111,10 +111,10 @@ test('AGENT_HOOK_CONTENT: never crashes on malformed stdin, a missing transcript
 
   assert.doesNotThrow(() => execFileSync('node', [hookPath], { env: NO_SERVER, input: 'not json at all', timeout: 3000 }));
   assert.doesNotThrow(() => execFileSync('node', [hookPath], { env: NO_SERVER,
-    input: JSON.stringify({ tool_name: 'mcp__vibeconferencing__join_call' }), timeout: 3000,
+    input: JSON.stringify({ tool_name: 'mcp__openmeetings__join_call' }), timeout: 3000,
   }));
   assert.doesNotThrow(() => execFileSync('node', [hookPath], { env: NO_SERVER,
-    input: JSON.stringify({ transcript_path: join(dir, 'does-not-exist.jsonl'), tool_name: 'mcp__vibeconferencing__join_call' }),
+    input: JSON.stringify({ transcript_path: join(dir, 'does-not-exist.jsonl'), tool_name: 'mcp__openmeetings__join_call' }),
     timeout: 3000,
   }));
 

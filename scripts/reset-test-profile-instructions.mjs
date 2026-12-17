@@ -33,12 +33,12 @@ const TEST_PROFILE = /^test-/;
 
 function profilesRoot() {
   if (process.platform === 'darwin') {
-    return path.join(os.homedir(), 'Library', 'Application Support', 'Vibeconferencing', 'profiles');
+    return path.join(os.homedir(), 'Library', 'Application Support', 'Open Meetings', 'profiles');
   }
   if (process.platform === 'win32') {
-    return path.join(process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming'), 'Vibeconferencing', 'profiles');
+    return path.join(process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming'), 'Open Meetings', 'profiles');
   }
-  return path.join(process.env.XDG_CONFIG_HOME || path.join(os.homedir(), '.config'), 'Vibeconferencing', 'profiles');
+  return path.join(process.env.XDG_CONFIG_HOME || path.join(os.homedir(), '.config'), 'Open Meetings', 'profiles');
 }
 
 function reset(profile) {

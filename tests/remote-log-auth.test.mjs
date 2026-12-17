@@ -72,7 +72,7 @@ test('an unauthorized read says which credentials were offered', () => {
   // consulted. Naming what was actually sent points at the real gap.
   assert.match(server, /unauthorized — sent:/);
   assert.match(server, /no credentials/);
-  assert.match(server, /Log in to vibeconferencing\.com/);
+  assert.match(server, /Log in to openmeetings\.ai/);
 });
 
 test('the write path still sends both credentials, as the reference behaviour', () => {

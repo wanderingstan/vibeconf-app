@@ -32,13 +32,13 @@ usage() {
   cat <<'USAGE'
 hot-swap-app.sh <app.app> <meet-code> <bot-name> [port]
 
-  Replace the running Vibeconferencing with a freshly built one, in place,
+  Replace the running Open Meetings app with a freshly built one, in place,
   without the bot losing the call it is in.
 
   MUST be launched detached, by the agent it is about to kill:
 
       nohup scripts/hot-swap-app.sh \
-        electron-app/dist/mac-arm64/Vibeconferencing.app \
+        "electron-app/dist/mac-arm64/Open Meetings.app" \
         abc-defg-hij Jimmy 7865 > /dev/null 2>&1 &
       disown
 
@@ -62,7 +62,7 @@ echo "-- port $PORT held by pid ${OLD:-none}"
 [ -n "$OLD" ] && ps -o command= -p "$OLD" 2>/dev/null | cut -c1-160
 
 echo "-- asking it to quit"
-osascript -e 'tell application "Vibeconferencing" to quit' 2>&1
+osascript -e 'tell application id "com.vibeconferencing.agent" to quit' 2>&1
 for i in $(seq 1 30); do [ -z "$(port_owner)" ] && { echo "-- port free after $((i/2))s"; break }; sleep 0.5; done
 
 # Still held: a dev run has no app-level quit handler to hit, so signal the pid.

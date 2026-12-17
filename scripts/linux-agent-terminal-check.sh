@@ -18,7 +18,7 @@ MODE="${1:-}"
 PROFILE="nightly-linux"
 SRC="$HOME/vibeconf-app"
 ELECTRON="$HOME/electron-dist/electron"
-ACFG="$HOME/.config/Vibeconferencing/config.json"
+ACFG="$HOME/.config/Open Meetings/config.json"
 # 7866, NOT the default 7865. The primary app owns 7865, and on a box where one
 # is service-managed (vibeconf-app.service on the test instance) it holds that
 # port across reboots and process kills — so a lane pinned to 7865 can never get

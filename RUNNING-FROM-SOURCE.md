@@ -110,7 +110,7 @@ For a profiled Codex app instance or custom port, install the Codex MCP config f
 npm run install:codex-mcp -- --base-url=http://127.0.0.1:7866 --bot-name=Codex
 ```
 
-Use the `Local server:` value from `get_room_info` as `--base-url`. The app and installer write `~/.codex/config.toml` with a `vibeconferencing` MCP server entry pointing at this checkout's `mcp-server/server.js`, then Codex must be restarted to load the tool server.
+Use the `Local server:` value from `get_room_info` as `--base-url`. The app and installer write `~/.codex/config.toml` with an `openmeetings` MCP server entry pointing at this checkout's `mcp-server/server.js`, then Codex must be restarted to load the tool server.
 
 For a no-write preview:
 
@@ -129,7 +129,7 @@ Expected output includes `Codex MCP smoke passed`, the app `Profile: codex`, the
 Suggested first prompt for a resident code-review Codex session:
 
 ```text
-You are the Vibeconferencing resident engineering participant. Stay quiet unless addressed or you have a concrete code finding. Use the vibeconferencing MCP tools to observe the call, but do implementation work in the repo. Draft PRs only, no force-push, no merge, and scan for secrets/transcripts/internal notes before pushing.
+You are the Vibeconferencing resident engineering participant. Stay quiet unless addressed or you have a concrete code finding. Use the openmeetings MCP tools to observe the call, but do implementation work in the repo. Draft PRs only, no force-push, no merge, and scan for secrets/transcripts/internal notes before pushing.
 ```
 
 ## Updating to latest
@@ -149,7 +149,7 @@ If `pnpm install` updates Electron itself, you may need to redo the binary insta
 ## Caveats vs. the signed DMG
 
 - **No code signing / notarization.** macOS will treat this like any other unsigned app. You may need to right-click → Open the first time, or grant permissions in System Settings.
-- **Permissions are scoped to the dev binary path**, not `/Applications/Vibeconferencing.app`. So a fresh source checkout means re-granting Browser Automation, etc. (System Settings → Privacy & Security).
+- **Permissions are scoped to the dev binary path**, not `/Applications/Open Meetings.app`. So a fresh source checkout means re-granting Browser Automation, etc. (System Settings → Privacy & Security).
 - **MCP integration** with Claude Code points at `~/.claude/skills/join-call/`. The app's `ensureClaudeIntegration()` writes the skill files on first launch — make sure those paths reference your checkout's `mcp-server/server.js`, not a stale install.
 - **Running the signed DMG and `pnpm dev` simultaneously is advanced.** The second app instance will move to the next available local port, but an MCP client only controls the instance named by its `VIBECONF_BASE_URL`.
 
@@ -157,4 +157,4 @@ If `pnpm install` updates Electron itself, you may need to redo the binary insta
 
 When filing an issue, include:
 - `git log --oneline -1` from your checkout (the exact commit you're running)
-- The session log path from `get_room_info` → it'll be under `~/Library/Application Support/Vibeconferencing/logs/`
+- The session log path from `get_room_info` → it'll be under `~/Library/Application Support/Open Meetings/logs/`

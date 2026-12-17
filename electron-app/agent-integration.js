@@ -15,6 +15,7 @@ const { app } = require('electron');
 const fs = require('fs');
 const path = require('path');
 const { DEFAULT_PORT_BASE, layoutFromEnv, portLayout, portBaseEnv } = require('./port-layout.js');
+const { MCP_SERVER_NAME, LEGACY_MCP_SERVER_NAME, MCP_TOOL_MATCHER, withRenamedAllows } = require('./mcp-name.js');
 
 // How Claude Code should launch our stdio MCP server.
 //
@@ -58,7 +59,7 @@ function runningFromGitWorktree() {
   try { return fs.statSync(path.join(__dirname, '..', '.git')).isFile(); } catch { return false; }
 }
 
-// Agent-activity hook: a tiny PostToolUse hook, scoped to mcp__vibeconferencing__*
+// Agent-activity hook: a tiny PostToolUse hook, scoped to mcp__openmeetings__* (and the pre-rename mcp__vibeconferencing__*)
 // tools, that reports the DRIVING session's transcript path to this app's local
 // server. Scoping to our own MCP tools means only the session actually driving a
 // bot reports (no cross-session noise), and it works for BOTH launch paths
@@ -79,8 +80,10 @@ const AGENT_HOOK_CONTENT = `#!/usr/bin/env node
 // Auto-installed by Vibeconferencing — reports the Claude session's transcript
 // path to the local bot server for the debug-overlay agent-activity tail,
 // forwards Notification events (permission prompts, idle nudges), and warns
-// (once per join_call) when the joining model is Fable.
-// Never blocks or breaks the agent: swallows all errors, exits 0 fast.
+// (once per join_call) when the joining model is Fable. On Stop, asks the app
+// whether an app-started agent in a live call should go back to listening.
+// Never breaks the agent: swallows all errors, exits 0 fast, and any failure
+// lets it stop.
 const http = require('http');
 const fs = require('fs');
 // process.exit() can truncate a stdout write to a pipe that hasn't flushed yet
@@ -110,8 +113,24 @@ process.stdin.on('end', () => {
   } catch (e) { /* no token file — server may be running with auth off */ }
 
   if (d.hook_event_name === 'Notification') {
-    const body = JSON.stringify({ sessionId: d.session_id, message: d.message });
+    // notification_type (newer CLIs) tells a permission prompt from an idle
+    // nudge (#955); older ones send only the message, and the server copes.
+    const body = JSON.stringify({ sessionId: d.session_id, message: d.message, notificationType: d.notification_type || null });
     return postJson('/api/agent-notification', body, port, token);
+  }
+  // #955: the agent is about to ask a human to approve a tool. Reported, never
+  // decided: this hook prints nothing, so the prompt shows as it always did.
+  if (d.hook_event_name === 'PermissionRequest') {
+    const body = JSON.stringify({ sessionId: d.session_id, kind: 'permission', tool: d.tool_name || null, message: 'Waiting for permission to use ' + (d.tool_name || 'a tool') });
+    return postJson('/api/agent-notification', body, port, token);
+  }
+  // #780: the agent is ending its turn. In a live call the app may send it back
+  // to wait_for_speech. Only an app-started session carries VIBECONF_LOCAL_PORT,
+  // and only it may be held; the server decides the rest. Any failure lets the
+  // agent stop, as it would have without this hook.
+  if (d.hook_event_name === 'Stop') {
+    const body = JSON.stringify({ sessionId: d.session_id, appSpawned: !!process.env.VIBECONF_LOCAL_PORT });
+    return askStop(body, port, token);
   }
   const transcriptPath = d.transcript_path;
   if (!transcriptPath) return done();
@@ -132,13 +151,39 @@ function postJson(urlPath, body, port, token) {
   req.write(body); req.end();
 }
 
+function askStop(body, port, token) {
+  const headers = { 'content-type': 'application/json', 'content-length': Buffer.byteLength(body) };
+  if (token) headers.authorization = 'Bearer ' + token;
+  const req = http.request({
+    host: '127.0.0.1', port, path: '/api/agent-stop', method: 'POST',
+    headers,
+    timeout: 800,
+  }, (res) => {
+    let out = '';
+    res.on('data', (c) => { out += c; });
+    res.on('end', () => {
+      let r = {};
+      try { r = JSON.parse(out); } catch (e) {}
+      if (r && r.block === true && typeof r.reason === 'string') {
+        pendingWrite = new Promise((resolve) => {
+          process.stdout.write(JSON.stringify({ decision: 'block', reason: r.reason }), resolve);
+        });
+      }
+      done();
+    });
+  });
+  req.on('error', done);
+  req.on('timeout', () => { req.destroy(); done(); });
+  req.write(body); req.end();
+}
+
 // A PostToolUse hook's stdout JSON can carry a systemMessage shown to the user
 // in-terminal (not fed to the model, and non-blocking — the tool already ran).
 // Only checked on join_call itself, so this fires once per join, not once per
 // tool call.
 function maybeWarnSlowModel(d) {
   try {
-    if (d.tool_name !== 'mcp__vibeconferencing__join_call') return;
+    if (!/^mcp__(openmeetings|vibeconferencing)__join_call$/.test(d.tool_name || '')) return;
     const model = lastRealModel(d.transcript_path);
     if (model && model.toLowerCase().includes('fable')) {
       pendingWrite = new Promise((resolve) => {
@@ -278,10 +323,10 @@ function ensureAgentActivityHook({ defaultPort = layoutFromEnv().defaultBot } = 
 
     if (!Array.isArray(settings.hooks.PostToolUse)) settings.hooks.PostToolUse = [];
     const toolCurrent = settings.hooks.PostToolUse.find(isOurs);
-    if (!toolCurrent || toolCurrent.matcher !== 'mcp__vibeconferencing__.*' || toolCurrent.hooks?.[0]?.command !== desiredCmd) {
+    if (!toolCurrent || toolCurrent.matcher !== MCP_TOOL_MATCHER || toolCurrent.hooks?.[0]?.command !== desiredCmd) {
       settings.hooks.PostToolUse = settings.hooks.PostToolUse.filter((e) => !isOurs(e));
       settings.hooks.PostToolUse.push({
-        matcher: 'mcp__vibeconferencing__.*',
+        matcher: MCP_TOOL_MATCHER,
         hooks: [{ type: 'command', command: desiredCmd }],
       });
       changed = true;
@@ -301,9 +346,42 @@ function ensureAgentActivityHook({ defaultPort = layoutFromEnv().defaultBot } = 
       changed = true;
     }
 
+    // Stop (#780): an app-started agent that ends its turn mid-call is sent
+    // back to wait_for_speech. Same script; the server decides, and every
+    // session that is not driving a live call is let through untouched.
+    if (!Array.isArray(settings.hooks.Stop)) settings.hooks.Stop = [];
+    const stopCurrent = settings.hooks.Stop.find(isOurs);
+    if (!stopCurrent || stopCurrent.hooks?.[0]?.command !== desiredCmd) {
+      settings.hooks.Stop = settings.hooks.Stop.filter((e) => !isOurs(e));
+      settings.hooks.Stop.push({
+        hooks: [{ type: 'command', command: desiredCmd }],
+      });
+      changed = true;
+    }
+
+    // PermissionRequest (#955): a tool is waiting for a human's approval. The
+    // Notification hook also fires for that, but it cannot always tell a
+    // permission prompt from an idle "waiting for your input" nudge, and the
+    // two need different handling (one is a bot that cannot act).
+    if (!Array.isArray(settings.hooks.PermissionRequest)) settings.hooks.PermissionRequest = [];
+    const permCurrent = settings.hooks.PermissionRequest.find(isOurs);
+    if (!permCurrent || permCurrent.hooks?.[0]?.command !== desiredCmd) {
+      settings.hooks.PermissionRequest = settings.hooks.PermissionRequest.filter((e) => !isOurs(e));
+      settings.hooks.PermissionRequest.push({
+        hooks: [{ type: 'command', command: desiredCmd }],
+      });
+      changed = true;
+    }
+
+    // The MCP server was renamed (mcp-name.js): a user who allowed
+    // mcp__vibeconferencing__* tools gets the same allows for the new name,
+    // or every call would stop at a permission prompt after the update.
+    const renamedAllow = withRenamedAllows(settings.permissions?.allow);
+    if (renamedAllow) { settings.permissions.allow = renamedAllow; changed = true; }
+
     if (changed) {
       fs.writeFileSync(settingsPath, JSON.stringify(settings, null, 2) + '\n');
-      console.log(`[electron] Installed agent-activity PostToolUse + Notification hooks (port from session env, default ${defaultPort})`);
+      console.log(`[electron] Installed agent-activity PostToolUse + Notification + PermissionRequest + Stop hooks (port from session env, default ${defaultPort})`);
     }
   } catch (err) {
     console.warn('[electron] Failed to install agent-activity hook:', err.message);
@@ -322,7 +400,7 @@ function ensureClaudeIntegration({ defaultPort, botName } = {}) {
   const mcpServerRoot = bundledMcpServerRoot();
   const mcpServerPath = bundledMcpServerPath();
   const appLaunchCmd = isPackaged
-    ? 'open -a Vibeconferencing'
+    ? 'open -b com.vibeconferencing.agent'
     : `cd ${__dirname} && npx electron .`;
 
   // ~/.claude.json is durable config; only point it at a server that can
@@ -359,7 +437,10 @@ function ensureClaudeIntegration({ defaultPort, botName } = {}) {
   // `defaultPort` is already this user's block's default bot (port-layout.js).
   const localBaseUrl = `http://127.0.0.1:${defaultPort}`;
   const configuredBotName = botName;
-  const currentMcp = claudeJson.mcpServers.vibeconferencing;
+  const currentMcp = claudeJson.mcpServers[MCP_SERVER_NAME];
+  // The server was registered as 'vibeconferencing' before the rename: drop that
+  // entry when writing the new one, so the user doesn't get two tool sets.
+  const hasLegacyMcp = !!claudeJson.mcpServers[LEGACY_MCP_SERVER_NAME];
   const nodeLauncher = mcpNodeLauncher();
   const desiredMcp = buildClaudeMcpEntry({
     launcher: nodeLauncher, mcpServerPath, botName: configuredBotName, defaultPort, portBase: layoutFromEnv().base,
@@ -381,8 +462,9 @@ function ensureClaudeIntegration({ defaultPort, botName } = {}) {
   } else if (isTempWorktree && existingServerOk && currentMcp.args[0] !== mcpServerPath) {
     console.warn('[electron] running from a git worktree — keeping existing MCP server path',
       currentMcp.args[0], 'instead of repointing durable config at', mcpServerPath);
-  } else if (needsUpdate) {
-    claudeJson.mcpServers.vibeconferencing = desiredMcp;
+  } else if (needsUpdate || hasLegacyMcp) {
+    claudeJson.mcpServers[MCP_SERVER_NAME] = needsUpdate ? desiredMcp : currentMcp;
+    delete claudeJson.mcpServers[LEGACY_MCP_SERVER_NAME];
     atomicWriteJson(claudeJsonPath, claudeJson, { expectedMtimeMs: claudeMtimeMs });
     console.log('[electron] Updated MCP config → local server at', localBaseUrl, 'botName:', configuredBotName);
     changed = true;
@@ -392,7 +474,7 @@ function ensureClaudeIntegration({ defaultPort, botName } = {}) {
 
   // --- Ensure global skill in ~/.claude/skills/join-call/ ---
   // Version-tracked: updates when app version changes
-  const SKILL_VERSION = '75';  // Bump this when updating the skill content below
+  const SKILL_VERSION = '79';  // Bump this when updating the skill content below
   // What each .version file holds: SKILL_VERSION, plus the port base when the
   // block is moved (skillVersionStamp), because the installed text carries the
   // ports (localizeSkillPorts).

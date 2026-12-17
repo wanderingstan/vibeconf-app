@@ -45,6 +45,11 @@ function resolveVoice({ ttsApiKey, ttsProvider, voiceboxProfileId, platform } = 
   // the point and warning about it is noise.
   if (configured === 'elevenlabs' && key) return ok('elevenlabs');
   if (configured === 'voicebox' && voicebox) return ok('voicebox');
+  // Polly's credentials live in the AWS SDK's chain, not in settings, so they
+  // can't be checked here without a network call. Chosen means usable; a
+  // missing sign-in shows up as a spoken-line failure that falls back to the
+  // built-in voice, the same as a dead ElevenLabs key.
+  if (configured === 'polly') return ok('polly');
   if (configured === 'macos-say' && builtIn) return ok('macos-say', { usingBuiltIn: true });
 
   // Otherwise resolve the way tts.js's 'auto' does — key first, then whatever

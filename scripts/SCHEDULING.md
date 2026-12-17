@@ -9,7 +9,7 @@ tracking.
 machine, so it's our only automated-test host — but we want automated testing to
 reflect the **average user**, who runs the packaged DMG, not from source. The
 harness drives bots over HTTP regardless of how the app launched, so `--dmg` points
-the fleet at `/Applications/Vibeconferencing.app` and tests the exact artifact
+the fleet at `/Applications/Open Meetings.app` and tests the exact artifact
 users get (catching packaging-only bugs like asar/build.files issues that never
 show from source). **Keep the installed app up to date** with the build you want to
 validate. Your manual testing also uses the DMG; from-source is for development.

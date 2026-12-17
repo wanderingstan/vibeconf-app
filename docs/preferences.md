@@ -31,7 +31,7 @@ cat > /tmp/bot.json <<'EOF'
 }
 EOF
 
-Vibeconferencing --config=/tmp/bot.json
+"/Applications/Open Meetings.app/Contents/MacOS/Open Meetings" --config=/tmp/bot.json
 ```
 
 Applied before anything reads a preference, validated against the same schema
@@ -62,8 +62,8 @@ A credential or a trust decision is refused with its reason: `vcSessionToken`,
 | App-level (API keys, login, update channel) | `<userData>/config.json` |
 | A profile's own settings | `<userData>/profiles/<name>/agent/config.json` |
 
-where `<userData>` is `~/Library/Application Support/Vibeconferencing` on macOS
-and `~/.config/Vibeconferencing` on Linux. Older profiles may still have a loose
+where `<userData>` is `~/Library/Application Support/Open Meetings` on macOS
+and `~/.config/Open Meetings` on Linux. Older profiles may still have a loose
 `profiles/<name>/config.json`; it is migrated into `agent/` on next launch and
 left in place as a safety net.
 

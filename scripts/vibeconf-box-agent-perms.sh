@@ -61,7 +61,8 @@ STAMP = datetime.datetime.now().strftime('%Y%m%dT%H%M%SZ')
 # What a bot legitimately needs. Without this, dontAsk denies everything and the
 # bot is unblocked but useless.
 BASELINE = [
-    "mcp__vibeconferencing__*",
+    "mcp__openmeetings__*",
+    "mcp__vibeconferencing__*",  # the server's name before the rename, for older app builds
     "Read", "Write", "Edit", "Glob", "Grep",
     "Bash",
     # The claude.ai Gmail connector. This is the reason the list exists: on
@@ -113,7 +114,7 @@ def apply(p, label):
 
 apply(os.path.expanduser('~/.claude/settings.json'), 'user level')
 
-base = os.path.expanduser('~/.config/Vibeconferencing/profiles')
+base = os.path.expanduser('~/.config/Open Meetings/profiles')
 if os.path.isdir(base):
     for prof in sorted(os.listdir(base)):
         for name in ('settings.json', 'settings.local.json'):
@@ -139,7 +140,7 @@ def show(p, label):
         print(f"    {label:44} {e}"); bad += 1
 
 show(os.path.expanduser('~/.claude/settings.json'), 'user ~/.claude/settings.json')
-base = os.path.expanduser('~/.config/Vibeconferencing/profiles')
+base = os.path.expanduser('~/.config/Open Meetings/profiles')
 if os.path.isdir(base):
     for prof in sorted(os.listdir(base)):
         for name in ('settings.json', 'settings.local.json'):

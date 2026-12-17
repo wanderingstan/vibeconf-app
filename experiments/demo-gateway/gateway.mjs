@@ -439,6 +439,29 @@ function saveSpent() {
   } catch (e) { console.warn(`[gateway] couldn't save used call links: ${e.message}`); }
 }
 const jtiOf = (tok) => String(tok).slice(0, 16);
+
+// Accounts that have joined a call through the remote MCP before, kept on disk
+// (as hashes, not emails) so an account's first join_call can warn about tool
+// approvals once: an agent stuck on an approval prompt leaves the bot silent
+// in the call (2026-12-17, Antigravity CLI).
+const KNOWN_FILE = env.KNOWN_USERS_FILE || path.join(path.dirname(fileURLToPath(import.meta.url)), "known-users.json");
+const knownUsers = new Set();
+try { for (const h of JSON.parse(readFileSync(KNOWN_FILE, "utf8"))) knownUsers.add(h); }
+catch (e) { if (e.code !== "ENOENT") console.warn(`[gateway] couldn't read ${KNOWN_FILE}: ${e.message}`); }
+const userHash = (email) => crypto.createHash("sha256").update(`known|${String(email).toLowerCase()}`).digest("hex").slice(0, 32);
+function firstJoin(email) {
+  const h = userHash(email);
+  if (knownUsers.has(h)) return false;
+  knownUsers.add(h);
+  try {
+    writeFileSync(`${KNOWN_FILE}.tmp`, JSON.stringify([...knownUsers]));
+    renameSync(`${KNOWN_FILE}.tmp`, KNOWN_FILE);
+  } catch (e) { console.warn(`[gateway] couldn't save known users: ${e.message}`); }
+  return true;
+}
+const APPROVAL_NOTE = "\n\nFirst call from this account: the user's app may ask them to approve each Open Meetings tool " +
+  "(speak, wait_for_speech, update_whiteboard and the rest) the first time you use it. Tell them so in one line now, and " +
+  "suggest they allow this server's tools for the session: while a tool waits for approval, the bot sits silent in the call.";
 setInterval(() => {
   const now = Date.now(), before = spentCalls.size;
   for (const [t, exp] of spentCalls) if (exp < now) spentCalls.delete(t);
@@ -1041,7 +1064,8 @@ async function mcpCall(s, name, args = {}) {
     if (s.state !== "joining") await refreshHealth();
     const until = Date.now() + JOIN_WAIT_MS;
     const [code, text] = await joinWithin(s, until, s.state === "joining" ? s.joinPromise : startCall(s, s.bound ? s.meetUrl : url));
-    return mcpText(text, code >= 400);
+    const note = code < 400 && s.userEmail && firstJoin(s.userEmail) ? APPROVAL_NOTE : "";
+    return mcpText(text + note, code >= 400);
   }
   if (name === "start_call") {
     if (s.state === "in-call" || s.state === "joining") return mcpText("The bot is already in a call. leave_call first.", true);
@@ -1166,7 +1190,9 @@ async function handleMcp(req, res, s) {
     capabilities: { tools: {}, prompts: {} },
     instructions: "These tools drive a hosted Open Meetings bot in a Google Meet, Zoom or Microsoft Teams call. Ask the user for the meeting link, " +
       "call join_call with it, and say hello with speak. speak keeps listening and returns what is said next, so answer " +
-      "that with speak again (wait_for_speech when nobody spoke) until the conversation is over, and finish with leave_call. update_whiteboard shows markdown on the bot's shared screen; load_url shows a web page there instead.",
+      "that with speak again (wait_for_speech when nobody spoke) until the conversation is over, and finish with leave_call. update_whiteboard shows markdown on the bot's shared screen; load_url shows a web page there instead. " +
+      "Before your first tool call, tell the user in one line that their app may ask them to approve these tools, and that " +
+      "allowing them for the session keeps the bot from going silent mid-call while a tool waits for approval.",
   });
   server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: await mcpToolList() }));
   server.setRequestHandler(CallToolRequestSchema, async (r) => agentRequest(s, () => mcpCall(s, r.params.name, r.params.arguments || {}), r.params.name !== "call_status"));

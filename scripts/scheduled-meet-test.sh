@@ -234,7 +234,7 @@ dispatch_canary() {
   echo "=== dispatching the calls conformance canary ===" | tee -a "$LOG"
   # Status captured directly: `gh … | tee || …` would test tee (see the lock below).
   local out rc
-  out="$(gh workflow run canary.yml --repo wanderingstan/vibeconf-app --ref main 2>&1)"; rc=$?
+  out="$(gh workflow run canary.yml --repo wanderingstan/openmeetings --ref main 2>&1)"; rc=$?
   [[ -n "$out" ]] && print -r -- "$out" | tee -a "$LOG"
   (( rc == 0 )) || echo "  ⚠️ canary dispatch failed (rc=$rc); run it by hand: gh workflow run canary.yml" | tee -a "$LOG"
 }
@@ -700,12 +700,12 @@ if [[ "${VIBECONF_NO_SELFUPDATE:-0}" != "1" ]]; then
   _app="/Applications/Open Meetings.app"
   [[ -d "$_app" ]] || [[ ! -d "/Applications/Vibeconferencing.app" ]] || _app="/Applications/Vibeconferencing.app"
   _installed=$(defaults read "$_app/Contents/Info.plist" CFBundleShortVersionString 2>/dev/null)
-  _tag=$(gh release list --repo wanderingstan/vibeconf-app --limit 1 --json tagName -q '.[0].tagName' 2>/dev/null)
+  _tag=$(gh release list --repo wanderingstan/openmeetings --limit 1 --json tagName -q '.[0].tagName' 2>/dev/null)
   _latest="${_tag#v}"
   echo "  installed=$_installed latest=$_latest" | tee -a "$LOG"
   if [[ -n "$_latest" && "$_installed" != "$_latest" ]]; then
     _dmg="/tmp/vibeconf-$_tag.dmg"; rm -f "$_dmg"
-    if gh release download "$_tag" --repo wanderingstan/vibeconf-app --pattern '*arm64.dmg' --output "$_dmg" 2>&1 | tee -a "$LOG" && [[ -f "$_dmg" ]]; then
+    if gh release download "$_tag" --repo wanderingstan/openmeetings --pattern '*arm64.dmg' --output "$_dmg" 2>&1 | tee -a "$LOG" && [[ -f "$_dmg" ]]; then
       # Version-gated, so the always-on production app is only restarted on nights a
       # new build actually drops. Quit it → replace the bundle → relaunch it.
       osascript -e 'quit app id "com.vibeconferencing.agent"' 2>/dev/null; sleep 3

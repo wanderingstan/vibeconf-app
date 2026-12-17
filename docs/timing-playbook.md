@@ -65,7 +65,7 @@ Not everything is tunable this way yet — the raw voice-detection layer
 (how it decides someone is making sound at all) is still hardcoded. If
 something feels off at that level rather than in the turn-taking above,
 note it in the log below rather than trying to chase it with these
-settings — see [issue #351](https://github.com/wanderingstan/vibeconf-app/issues/351)
+settings — see [issue #351](https://github.com/wanderingstan/openmeetings/issues/351)
 for the full list of what's tunable versus not.
 
 ## Suggested first session

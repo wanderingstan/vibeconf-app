@@ -12,7 +12,7 @@ page and the code disagree, fix one of them.
 
 | Where the tokens live | What it covers |
 | --- | --- |
-| `src/theme.ts` in [wanderingstan/vibeconferencing](https://github.com/wanderingstan/vibeconferencing) | the site (MUI theme, `FLUENT` tokens exported) |
+| `src/theme.ts` in [wanderingstan/openmeetings-web](https://github.com/wanderingstan/openmeetings-web) | the site (MUI theme, `FLUENT` tokens exported) |
 | `electron-app/renderer/panel.css` (`:root` block) | the app's windows; `about.html`, `app-settings.html`, `onboarding.html` repeat the same block inline |
 | `electron-app/renderer/fonts.css` | the vendored fonts |
 

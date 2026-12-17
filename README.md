@@ -13,7 +13,7 @@
   <p>
     <a href="https://vibeconferencing.com">Website</a>
     ·
-    <a href="https://github.com/wanderingstan/vibeconf-app/releases/latest">Download</a>
+    <a href="https://github.com/wanderingstan/openmeetings/releases/latest">Download</a>
     ·
     <a href="#how-people-use-it">How people use it</a>
     ·
@@ -80,7 +80,7 @@ Browse and try it at **[vibeconferencing.com/api](https://vibeconferencing.com/a
 The example below is Claude Code on a Mac joining a Google Meet. The steps are largely the same for every agent and platform: Linux and Windows builds are in the same release (and an always-on Linux box in the cloud is in [docs/cloud-box.md](docs/cloud-box.md)), Codex or any MCP agent swaps in for Claude Code ([see below](#using-codex-cursor-or-another-agent)), and the [platform notes](docs/api/platforms.md) cover Zoom, Teams, Slack, WhatsApp, Telegram and phone.
 
 ### 1. Download and install
-Download the **`.dmg`** from the **[latest release](https://github.com/wanderingstan/vibeconf-app/releases/latest)**, open it, and drag **Vibeconferencing** into your Applications folder. Open it once.
+Download the **`.dmg`** from the **[latest release](https://github.com/wanderingstan/openmeetings/releases/latest)**, open it, and drag **Vibeconferencing** into your Applications folder. Open it once.
 
 <img src="media/app-window-jimmy-2.webp" width="560" alt="The Vibeconferencing app window: a sidebar listing bots (Alice, Bob, Jimmy, Charlie) and recent sessions, and the selected bot Jimmy on the right, a red panda in a cardigan among trees, with a meeting link box, a green 'Call Jimmy now' button, his agent (Claude Code) and his ElevenLabs voice">
 
@@ -164,7 +164,7 @@ If a call goes wrong, the bot's info panel has a **📤 Share this call's log** 
 
 ## Contributing
 
-Found a bug? [Open an issue](https://github.com/wanderingstan/vibeconf-app/issues/new) with what you said, what the bot did, and your app version. Want to help? Issues labelled [`good-for-bot`](https://github.com/wanderingstan/vibeconf-app/issues?q=is%3Aopen+label%3Agood-for-bot) have been vetted by a human as safe for an autonomous coding agent to attempt, so you can point your own agent at one.
+Found a bug? [Open an issue](https://github.com/wanderingstan/openmeetings/issues/new) with what you said, what the bot did, and your app version. Want to help? Issues labelled [`good-for-bot`](https://github.com/wanderingstan/openmeetings/issues?q=is%3Aopen+label%3Agood-for-bot) have been vetted by a human as safe for an autonomous coding agent to attempt, so you can point your own agent at one.
 
 ## More docs
 

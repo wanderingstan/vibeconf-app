@@ -36,7 +36,7 @@ function createAppUpdater({
   warn = (...a) => console.warn('[updates]', ...a),
   getAutoUpdater = () => require('electron-updater').autoUpdater,
   getElectron = () => require('electron'),
-  repo = process.env.VIBECONF_UPDATE_REPO || 'wanderingstan/vibeconf-app',
+  repo = process.env.VIBECONF_UPDATE_REPO || 'wanderingstan/openmeetings',
   platform = process.platform,
   env = process.env,
 } = {}) {

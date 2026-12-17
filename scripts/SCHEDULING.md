@@ -352,7 +352,7 @@ outright unless preflight is green. That label check matters more than it looks 
 so a rename (or a new repo added without the label) would read as "nothing to do"
 forever.
 
-`wanderingstan/vibeconf-app#565` is a deliberate **canary**: a `good-for-bot` issue
+`wanderingstan/openmeetings#565` is a deliberate **canary**: a `good-for-bot` issue
 that explicitly asks an agent to do nothing and report back. It gives the pool a
 non-zero member before any real issue is tagged, and it is what the **first real
 dispatch should be pointed at** — it tests the property that matters most, whether

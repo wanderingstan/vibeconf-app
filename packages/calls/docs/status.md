@@ -11,14 +11,14 @@ ships on the package from v0.8.69 (a candidate, 2026-11-02), and
 
 | Phase | What | Gate in the design | Where it landed |
 | --- | --- | --- | --- |
-| 0 | The wire contract: `main.js` drives every call through `CallClient` | Meet and Slack E2E green, no behavior change | [#928](https://github.com/wanderingstan/vibeconf-app/pull/928) |
-| 1 | One join path for every platform; WhatsApp, Telegram and Twilio become providers | All seven platforms join through one function | [#932](https://github.com/wanderingstan/vibeconf-app/pull/932) |
-| 2 | `page-inject.js` split: the media core stays, the avatar and realtime voice become app plugins over `window.__vibeconfMedia` | Avatar and whiteboard work through the surfaces | [#933](https://github.com/wanderingstan/vibeconf-app/pull/933) |
-| 3 | `packages/calls` is the package; the app depends on it | `pnpm dist` signs and notarizes; Electron only in `hosts/electron` | [#934](https://github.com/wanderingstan/vibeconf-app/pull/934) |
-| 3b | Meet's provider stops talking IPC, like the others | (added) | [#935](https://github.com/wanderingstan/vibeconf-app/pull/935) |
-| 4 | Conformance suite, Playwright host | The same suite passes for Meet on both hosts | [#936](https://github.com/wanderingstan/vibeconf-app/pull/936) |
-| 4b | Zoom's and Teams' sessions move into the library | (added) | [#937](https://github.com/wanderingstan/vibeconf-app/pull/937) |
-| 4c | Slack's huddle session moves in; Playwright learns its two windows | (added) | [#938](https://github.com/wanderingstan/vibeconf-app/pull/938) |
+| 0 | The wire contract: `main.js` drives every call through `CallClient` | Meet and Slack E2E green, no behavior change | [#928](https://github.com/wanderingstan/openmeetings/pull/928) |
+| 1 | One join path for every platform; WhatsApp, Telegram and Twilio become providers | All seven platforms join through one function | [#932](https://github.com/wanderingstan/openmeetings/pull/932) |
+| 2 | `page-inject.js` split: the media core stays, the avatar and realtime voice become app plugins over `window.__vibeconfMedia` | Avatar and whiteboard work through the surfaces | [#933](https://github.com/wanderingstan/openmeetings/pull/933) |
+| 3 | `packages/calls` is the package; the app depends on it | `pnpm dist` signs and notarizes; Electron only in `hosts/electron` | [#934](https://github.com/wanderingstan/openmeetings/pull/934) |
+| 3b | Meet's provider stops talking IPC, like the others | (added) | [#935](https://github.com/wanderingstan/openmeetings/pull/935) |
+| 4 | Conformance suite, Playwright host | The same suite passes for Meet on both hosts | [#936](https://github.com/wanderingstan/openmeetings/pull/936) |
+| 4b | Zoom's and Teams' sessions move into the library | (added) | [#937](https://github.com/wanderingstan/openmeetings/pull/937) |
+| 4c | Slack's huddle session moves in; Playwright learns its two windows | (added) | [#938](https://github.com/wanderingstan/openmeetings/pull/938) |
 | 5 | Release | 14 green canary nights in a row | Alpha on npm; launch under way (below) |
 
 Every gate was met. Phases 3b, 4b and 4c weren't in the plan: each moved a

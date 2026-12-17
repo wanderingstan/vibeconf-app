@@ -20,7 +20,7 @@ import { fileURLToPath } from 'node:url';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const script = join(root, 'scripts/nightly-issue-triage.mjs');
-const REPO = 'wanderingstan/vibeconf-app';
+const REPO = 'wanderingstan/openmeetings';
 
 // #101 is already in the pool; #202 is not. A correct run nominates only #202.
 const BACKLOG = [

@@ -281,7 +281,7 @@ every install, not because you are about to do all of them:
   a hard stop time to watch for. All of this is just asking; nothing to install.
 - 🐙 **Contribute on GitHub** — Vibeconferencing is open source. If something is missing or
   broken, they can open an issue or a PR directly:
-  `github.com/wanderingstan/vibeconf-app`.
+  `github.com/wanderingstan/openmeetings`.
 
 ### Then hand them the list
 

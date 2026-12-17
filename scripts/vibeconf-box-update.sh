@@ -24,7 +24,7 @@ set -uo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 BOX="${1:-${VIBECONF_BOX:-vibeconf-stan}}"
 VERSION="${2:-}"
-REPO="wanderingstan/vibeconf-app"
+REPO="wanderingstan/openmeetings"
 
 if [ -z "$VERSION" ]; then
   VERSION=$(gh release list --repo "$REPO" --limit 1 --json tagName --jq '.[0].tagName') \

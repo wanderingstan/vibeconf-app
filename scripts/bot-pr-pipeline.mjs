@@ -76,7 +76,7 @@ const ATTEMPTED = 'bot-attempted';
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const REPOS = (process.env.VIBECONF_TRIAGE_REPOS
-  || 'wanderingstan/vibeconf-app,wanderingstan/vibeconferencing').split(',').map((s) => s.trim()).filter(Boolean);
+  || 'wanderingstan/openmeetings,wanderingstan/openmeetings-web').split(',').map((s) => s.trim()).filter(Boolean);
 
 const JSON_OUT = process.argv.includes('--json');
 const EXECUTE = process.argv.includes('--execute');
@@ -105,8 +105,8 @@ const ONLY = (argOf('only', '') || '').split(',').map((x) => Number(x.trim())).f
 // checkout. Guessing this wrong is how an agent opens a PR against the wrong repo.
 function checkouts() {
   const map = {
-    'wanderingstan/vibeconf-app': REPO_ROOT,
-    'wanderingstan/vibeconferencing': join(homedir(), 'Developer', 'vibeconferencing'),
+    'wanderingstan/openmeetings': REPO_ROOT,
+    'wanderingstan/openmeetings-web': join(homedir(), 'Developer', 'vibeconferencing'),
   };
   for (const pair of (process.env.VIBECONF_BOT_PR_CHECKOUTS || '').split(',').map((s) => s.trim()).filter(Boolean)) {
     const eq = pair.indexOf('=');

@@ -3,7 +3,7 @@
   "productName": "Open Meetings",
   "version": "0.8.75",
   "description": "AI agents as real participants in your video calls",
-  "homepage": "https://github.com/wanderingstan/vibeconf-app",
+  "homepage": "https://github.com/wanderingstan/openmeetings",
   "author": "Stan James <stan@wanderingstan.com>",
   "main": "main.js",
   "scripts": {
@@ -24,7 +24,7 @@
       {
         "provider": "github",
         "owner": "wanderingstan",
-        "repo": "vibeconf-app"
+        "repo": "openmeetings"
       }
     ],
     "productName": "Open Meetings",

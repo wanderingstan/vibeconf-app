@@ -130,7 +130,7 @@ def layers(T):
     # ── Left: who calls it ──
     c.eyebrow(60, 130, 'YOUR CODE', 'Anything that makes HTTP requests')
     callers = [('Claude', 'Claude Code', 'via the bundled MCP server'), ('Codex', 'Codex', 'via the bundled MCP server'),
-               (None, 'curl', 'raw HTTP'), (None, 'Your app', 'any language'), (None, 'The explorer', 'vibeconferencing.com/api')]
+               (None, 'curl', 'raw HTTP'), (None, 'Your app', 'any language'), (None, 'The explorer', 'openmeetings.ai/api')]
     lx, lw, ly0, step = 60, 210, 160, 72
     lys = []
     for i, (ic, name, sub) in enumerate(callers):

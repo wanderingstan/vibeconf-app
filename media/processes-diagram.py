@@ -116,7 +116,7 @@ def render(T):
     a(f'<rect width="{W}" height="{H}" fill="{T["bg"]}"/>')
 
     # ── Title ──
-    text(60, 54, 'vibeconferencing: processes', 30, 800, family=SYNE, spacing=-0.6)
+    text(60, 54, 'Open Meetings: processes', 30, 800, family=SYNE, spacing=-0.6)
     text(60, 80, 'One app window, one process per bot, one agent per call. Every solid box is its own process: its own memory, its own crash.', 14, fill=T['soft'])
 
     # Layout: agents on the left, the app (main process + its bot children) in the
@@ -136,7 +136,7 @@ def render(T):
 
     # ── The app: one region, one main process, N bot processes ──
     a(f'<rect x="{RX}" y="{RY}" width="{RW}" height="{RB - RY}" rx="10" fill="none" stroke="{T["line"]}" stroke-width="2"/>')
-    eyebrow(RX + 16, RY - 10, 'VIBECONFERENCING.APP', None)
+    eyebrow(RX + 16, RY - 10, 'OPEN MEETINGS.APP', None)
     AX, AY, AW, AH = RX + 16, RY + 14, RW - 32, 146
     box(AX, AY, AW, AH, stroke_w=2)
     a(f'<g transform="translate({AX + 20},{AY + 16}) scale(0.125)"><circle cx="64" cy="64" r="56" fill="#D97757"/><rect x="136" y="8" width="112" height="112" rx="6" fill="#7B68EE"/><rect x="8" y="136" width="112" height="112" rx="6" fill="#E95678"/><circle cx="192" cy="192" r="56" fill="#45D4CF"/></g>')

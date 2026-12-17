@@ -80,6 +80,8 @@
 //   BOTS                       pool, "Bob=http://127.0.0.1:7870,Carl=http://127.0.0.1:7871"
 //                              (or VIBECONF_BASE_URL + VIBECONF_BOT_NAME for one bot)
 //   PUBLIC_BASE                e.g. https://3-17-181-198.sslip.io: the remote MCP's URL and OAuth issuer
+//   KEEP_LOGS_FOR              whose call logs outlive the 30-day cleanup: emails, @domains, MCP_TOKENS labels
+//   KEPT_LOGS_DIR              where those are saved (default ~/demo-gateway/kept-logs)
 //   SESSION_BASE               e.g. https://gw.openmeetings.ai: session URLs in prompts (default PUBLIC_BASE)
 //   CALL_MINUTES               default per-call cap, default 15
 //   MCP_DIR                    folder holding server.js and its node_modules
@@ -95,7 +97,7 @@ import path from "node:path";
 import crypto from "node:crypto";
 import { pathToFileURL } from "node:url";
 import os from "node:os";
-import { readFileSync, writeFileSync, renameSync, existsSync } from "node:fs";
+import { readFileSync, writeFileSync, renameSync, existsSync, mkdirSync } from "node:fs";
 import dns from "node:dns/promises";
 import net from "node:net";
 import { fileURLToPath } from "node:url";
@@ -126,6 +128,10 @@ const SESSION_BASE = (env.SESSION_BASE || PUBLIC_BASE).replace(/\/$/, "");
 // the file in next to this one; in the repo it's two folders up.
 const { TOOL_ANNOTATIONS } = await import(existsSync(new URL("./tool-annotations.mjs", import.meta.url))
   ? "./tool-annotations.mjs" : "../../mcp-server/tool-annotations.js");
+// The call summary and who is in the call, as the bot's own get_room_info
+// reports them (without its local, owner-only section). Copied in the same way.
+const { callRoster, inTheCallLine, callSummary } = await import(existsSync(new URL("./participants.mjs", import.meta.url))
+  ? "./participants.mjs" : "../../mcp-server/participants.js");
 const SUPERVISOR = env.VIBECONF_SUPERVISOR_URL || "http://127.0.0.1:7864";
 const CALL_MINUTES = Number(env.CALL_MINUTES || 15);
 
@@ -138,8 +144,8 @@ const ENDED_KEEP_MS = 60 * 60_000;
 // still pasting the prompt) than after everyone has left.
 const ALONE_BEFORE_ANYONE_MS = Number(env.ALONE_BEFORE_ANYONE_MS || 5 * 60_000);
 const ALONE_AFTER_LEFT_MS = Number(env.ALONE_AFTER_LEFT_MS || 60_000);
-// Where the bot's shared board lives (vibeconferencing.com/room/<meet code>).
-const WEBSITE_URL = (env.WEBSITE_URL || "https://vibeconferencing.com").replace(/\/$/, "");
+// Where the bot's shared board lives (openmeetings.ai/room/<meet code>).
+const WEBSITE_URL = (env.WEBSITE_URL || "https://openmeetings.ai").replace(/\/$/, "");
 const ALONE_POLL_MS = Number(env.ALONE_POLL_MS || 10_000); // keep ended sessions this long, to answer "ended" instead of 404
 const MEET_URL = /^https:\/\/meet\.google\.com\/[a-z]{3}-[a-z]{4}-[a-z]{3}(\?[^\s]*)?$/;
 // The room id the app files a call under: the Meet code, zoom-<meeting number>,
@@ -241,16 +247,91 @@ function localToken(bot) {
     return readFileSync(path.join(os.homedir(), ".vibeconferencing", "local-tokens", `${bot.port}.token`), "utf8").trim();
   } catch { return ""; }
 }
-// Who's in the room, from the same sync endpoint. Returns null when unknown.
-async function roomPeople(bot, roomId) {
+// Logs kept past the 30-day cleanup (#1012). The privacy page promises call
+// logs are deleted after 30 days; prune-logs.sh does that. The team's own
+// calls are the exception: KEEP_LOGS_FOR lists who they are, each entry a
+// Google email (alice@example.com), a whole domain (@example.com) or an
+// MCP_TOKENS label (Stan). The bot's session log is one file per app launch,
+// shared by every call the bot took, so it can't be kept whole for one
+// person: when a matching session's call ends, the gateway asks the bot for
+// that call's slice and saves it under KEPT_LOGS_DIR, which the cleanup never
+// touches.
+const KEEP_LOGS_FOR = (env.KEEP_LOGS_FOR || "").split(",").map((e) => e.trim().toLowerCase()).filter(Boolean);
+const KEPT_LOGS_DIR = env.KEPT_LOGS_DIR || path.join(os.homedir(), "demo-gateway", "kept-logs");
+// Who a session belongs to: the signed-in Google email, else the MCP_TOKENS label.
+function sessionOwner(s) {
+  if (s.userEmail) return String(s.userEmail).toLowerCase();
+  const m = /^mcp (.+)$/.exec(s.label || "");
+  return m ? m[1].toLowerCase() : null;
+}
+function keepsLogs(who, list = KEEP_LOGS_FOR) {
+  if (!who) return false;
+  return list.some((e) => (e.startsWith("@") ? who.endsWith(e) : who === e));
+}
+async function botCallId(bot) {
+  try {
+    const r = await fetch(`${bot.baseUrl}/api/sync/no-room`, {
+      headers: { Authorization: `Bearer ${localToken(bot)}` },
+      signal: AbortSignal.timeout(3000),
+    });
+    return (await r.json())?.callId || null;
+  } catch { return null; }
+}
+// Save one call's slice of the bot's log, for a session keepsLogs() matched.
+async function keepCallLog(s, bot, callId) {
+  const who = sessionOwner(s);
+  try {
+    const r = await fetch(`${bot.baseUrl}/api/call-log?callId=${encodeURIComponent(callId)}`, {
+      headers: { Authorization: `Bearer ${localToken(bot)}` },
+      signal: AbortSignal.timeout(10_000),
+    });
+    const j = await r.json();
+    if (!j?.success || !j.lineCount) throw new Error(j?.error || "empty slice");
+    const dir = path.join(KEPT_LOGS_DIR, who.replace(/[^a-z0-9@._-]/g, "_"));
+    mkdirSync(dir, { recursive: true });
+    const file = path.join(dir, `${callId.replace(/[^A-Za-z0-9._-]/g, "_")}.log`);
+    writeFileSync(file, j.content + "\n");
+    console.log(`[gateway] session ${tokenId(s.token)} call log kept (${j.lineCount} lines)`);
+  } catch (e) {
+    console.log(`[gateway] session ${tokenId(s.token)} couldn't keep its call log (${e.message})`);
+  }
+}
+
+// The bot's view of the room, from the same sync endpoint. Returns null when unknown.
+async function roomSync(bot, roomId) {
   try {
     const r = await fetch(`${bot.baseUrl}/api/sync/${roomId}`, {
       headers: { Authorization: `Bearer ${localToken(bot)}` },
       signal: AbortSignal.timeout(3000),
     });
-    const list = (await r.json())?.participants;
-    return Array.isArray(list) ? list : null;
+    return await r.json();
   } catch { return null; }
+}
+
+// Who's in the room. Returns null when unknown.
+async function roomPeople(bot, roomId) {
+  const list = (await roomSync(bot, roomId))?.participants;
+  return Array.isArray(list) ? list : null;
+}
+
+// "In the call: Ana, Nano (you, this bot)." for the agent, or "" when unknown.
+// For join_call / call_status replies; get_room_info has the full list.
+async function whoIsHere(s) {
+  const bot = s.bot;
+  if (!bot || s.state !== "in-call") return "";
+  const data = await roomSync(bot, roomOf(s.meetUrl));
+  const line = data && inTheCallLine(callRoster(data, bot.name));
+  return line ? ` ${line}` : "";
+}
+
+// The hosted get_room_info: the call summary only, built from the bot's own
+// view of the call. Never the desktop tool's output, whose second half is
+// about the machine the bot runs on.
+async function roomInfo(s) {
+  const bot = s.bot;
+  const data = await roomSync(bot, roomOf(s.meetUrl));
+  if (!data?.success) return mcpText(`${statusText(s)}\n\nCouldn't read the call's state just now. Try again in a few seconds.`, true);
+  return mcpText(`${statusText(s)}\n\n${callSummary({ roomId: roomOf(s.meetUrl), data, selfName: bot.name })}`);
 }
 
 // Leave a call nobody else is in. Only trusts a participant list that includes
@@ -358,6 +439,29 @@ function saveSpent() {
   } catch (e) { console.warn(`[gateway] couldn't save used call links: ${e.message}`); }
 }
 const jtiOf = (tok) => String(tok).slice(0, 16);
+
+// Accounts that have joined a call through the remote MCP before, kept on disk
+// (as hashes, not emails) so an account's first join_call can warn about tool
+// approvals once: an agent stuck on an approval prompt leaves the bot silent
+// in the call (2026-12-17, Antigravity CLI).
+const KNOWN_FILE = env.KNOWN_USERS_FILE || path.join(path.dirname(fileURLToPath(import.meta.url)), "known-users.json");
+const knownUsers = new Set();
+try { for (const h of JSON.parse(readFileSync(KNOWN_FILE, "utf8"))) knownUsers.add(h); }
+catch (e) { if (e.code !== "ENOENT") console.warn(`[gateway] couldn't read ${KNOWN_FILE}: ${e.message}`); }
+const userHash = (email) => crypto.createHash("sha256").update(`known|${String(email).toLowerCase()}`).digest("hex").slice(0, 32);
+function firstJoin(email) {
+  const h = userHash(email);
+  if (knownUsers.has(h)) return false;
+  knownUsers.add(h);
+  try {
+    writeFileSync(`${KNOWN_FILE}.tmp`, JSON.stringify([...knownUsers]));
+    renameSync(`${KNOWN_FILE}.tmp`, KNOWN_FILE);
+  } catch (e) { console.warn(`[gateway] couldn't save known users: ${e.message}`); }
+  return true;
+}
+const APPROVAL_NOTE = "\n\nFirst call from this account: the user's app may ask them to approve each Open Meetings tool " +
+  "(speak, wait_for_speech, update_whiteboard and the rest) the first time you use it. Tell them so in one line now, and " +
+  "suggest they allow this server's tools for the session: while a tool waits for approval, the bot sits silent in the call.";
 setInterval(() => {
   const now = Date.now(), before = spentCalls.size;
   for (const [t, exp] of spentCalls) if (exp < now) spentCalls.delete(t);
@@ -436,9 +540,10 @@ function startCall(s, url) {
     // visitor's first words land before the bot can hear them.
     const hearing = await waitForCaptions(bot, roomOf(url), 10_000);
     const mins = Math.round(s.callMs / 60_000);
+    const here = await whoIsHere(s);
     return [200, (hearing
       ? "You're in the call now and can hear it."
-      : "You're in the call now, but hearing may take a few more seconds.") +
+      : "You're in the call now, but hearing may take a few more seconds.") + here +
       ` Say a short hello (${cmd(s, "say")}): it keeps listening and returns what people say next, so answer that the same way. The call lasts ${mins} minute${mins === 1 ? "" : "s"}.` + about(s)];
   })().catch(async (e) => {
     await endCall(s, `join error: ${e.message}`, { retryable: true });
@@ -463,6 +568,8 @@ async function endCall(s, reason, { retryable = false } = {}) {
   // retry it. A bound call with no agent yet (the website's /try) would sit
   // "on its way" forever, while the empty Meet can't even be restarted.
   const final = s.bound && !(retryable && s.agentConnected);
+  // The call id has to be read while the bot is still in the call.
+  const keptCallId = keepsLogs(sessionOwner(s)) ? await botCallId(bot) : null;
   s.bot = null; s.callEndsAt = null; s.shared = false; s.showingPage = false; s.agentConnected = false;
   s.state = final ? "ended" : "idle";
   if (final) { s.endedReason = reason; retire(s); }
@@ -476,6 +583,7 @@ async function endCall(s, reason, { retryable = false } = {}) {
     const st = await callStatus(bot);
     if (!["in-call", "joining", "in-lobby"].includes(st)) break;
   }
+  if (keptCallId) await keepCallLog(s, bot, keptCallId);
   bot.session = null;
 }
 
@@ -503,7 +611,7 @@ function renderPrompt(s) {
       "First ask me for the Meet link (the one in join is just an example). Then start with join,");
 }
 
-const DISCLAIMER_SPOKEN = "Hi! I'm a demo bot from Vibeconferencing, waiting for your AI agent to take over my voice. " +
+const DISCLAIMER_SPOKEN = "Hi! I'm a demo bot from Open Meetings, waiting for your AI agent to take over my voice. " +
   "This call is transcribed so the agent can follow it. To connect yours, see the chat or my shared screen.";
 
 // The board page shows a dead end if it loads before its room exists, and never
@@ -564,7 +672,7 @@ async function greet(s, bot) {
     "",
     "---",
     "",
-    `*Vibeconferencing demo. This call is transcribed so an AI agent can follow it, and it ends after ${mins} minutes.*`,
+    `*Open Meetings demo. This call is transcribed so an AI agent can follow it, and it ends after ${mins} minutes.*`,
   ].join("\n");
   if (!still()) return;
   const code = roomOf(s.meetUrl);
@@ -581,7 +689,7 @@ async function greet(s, bot) {
     }
   }
   // Two messages, so the line stands alone and copies cleanly.
-  if (still()) await tool(bot, "send_chat", { text: "Vibeconferencing demo: this call is transcribed so an AI agent can follow it. To connect your agent, paste the prompt from the page where you started this call, or give your agent the next line:" });
+  if (still()) await tool(bot, "send_chat", { text: "Open Meetings demo: this call is transcribed so an AI agent can follow it. To connect your agent, paste the prompt from the page where you started this call, or give your agent the next line:" });
   if (still()) await tool(bot, "send_chat", { text: connectLine(s) });
   // Listen in short slices, so the agent never waits long for the greeter to let go.
   while (still()) {
@@ -684,15 +792,15 @@ function send(res, status, body) {
 // --- visitor endpoints ------------------------------------------------------
 // Context for the agent, in its join reply: what it's using, in case anyone in
 // the call asks. Facts it may pass on, not instructions to sell.
-const ABOUT = "\n\nAbout the tool you're using, in case anyone asks: this is a short demo of Vibeconferencing " +
-  "(https://vibeconferencing.com), a free, open-source app that gives AI agents a body in video calls. The full version " +
+const ABOUT = "\n\nAbout the tool you're using, in case anyone asks: this is a short demo of Open Meetings " +
+  "(https://openmeetings.ai), a free, open-source app that gives AI agents a body in video calls. The full version " +
   "installs on the user's own computer and connects to agents like you through MCP. It joins their own calls on Google Meet, " +
   "Zoom, Microsoft Teams, WhatsApp, Telegram and ordinary phone calls, and adds screen sharing, recording, a choice of voices, " +
   "and more. If someone wants their agent in their own calls, point them to the website.";
-const ABOUT_MCP = "\n\nAbout the tool you're using, in case anyone asks: this is the hosted version of Vibeconferencing " +
-  "(https://vibeconferencing.com), a free, open-source app that gives AI agents a body in video calls. Here the bot runs " +
+const ABOUT_MCP = "\n\nAbout the tool you're using, in case anyone asks: this is the hosted version of Open Meetings " +
+  "(https://openmeetings.ai), a free, open-source app that gives AI agents a body in video calls. Here the bot runs " +
   "on a server, so it can't see the user's screen or use their logins. The desktop app runs on the user's own computer " +
-  "and adds Zoom, Microsoft Teams, WhatsApp, Telegram and phone calls, recording, and more.";
+  "and adds Slack huddles, WhatsApp, Telegram and phone calls, recording, and more.";
 const about = (s) => (s.viaMcp ? ABOUT_MCP : ABOUT);
 
 const NOT_IN_CALL = [409, "The bot isn't in a call. POST join first."];
@@ -903,7 +1011,7 @@ async function mcpToolList() {
     {
       name: "join_call",
       description: "Send the hosted bot into a Google Meet, Zoom or Microsoft Teams call. Pass the meeting link. Returns once the bot is in the call " +
-        "(up to two minutes), or says why it couldn't get in. Then say hello with speak, which returns what's said next. " +
+        "(up to two minutes), with who is in it, or says why it couldn't get in. Then say hello with speak, which returns what's said next. " +
         "There is one shared bot, so it may be busy: try again in a few minutes.",
       inputSchema: { type: "object", properties: { url: { type: "string", description: "The meeting link: Google Meet (https://meet.google.com/abc-defg-hij), Zoom (https://zoom.us/j/...) or Teams (https://teams.microsoft.com/... or https://teams.live.com/meet/...)" } }, required: ["url"] },
     },
@@ -922,7 +1030,15 @@ async function mcpToolList() {
     },
     {
       name: "call_status",
-      description: "Where the bot stands: not in a call, joining, or in the call (and how long is left).",
+      description: "Where the bot stands: not in a call, joining, or in the call (how long is left, and who is in it: each person by name, " +
+        "marking which one is you, the bot, and which are other bots).",
+      inputSchema: { type: "object", properties: {} },
+    },
+    {
+      name: "get_room_info",
+      description: "The call in detail, once the bot is in: who is in it (each person by name, marking which one is you, the bot, " +
+        "which are other bots, and who is speaking now), who is screen sharing and what the bot's share shows, unread chat, " +
+        "the whiteboard (its links and the start of its text), call status and mode. For a quick check while joining, use call_status.",
       inputSchema: { type: "object", properties: {} },
     },
   ];
@@ -938,7 +1054,7 @@ const mcpText = (text, isError = false) => ({ content: [{ type: "text", text }],
 async function mcpCall(s, name, args = {}) {
   if (!rateOk(s, "mcp", MCP_PER_MIN)) return mcpText("Too many requests, slow down.", true);
   s.viaMcp = true;
-  if (name === "call_status") return mcpText(statusText(s));
+  if (name === "call_status") return mcpText(statusText(s) + await whoIsHere(s));
   if (name === "join_call") {
     await agentArrived(s);
     if (s.state === "in-call") return mcpText("Already in the call." + about(s));
@@ -948,7 +1064,8 @@ async function mcpCall(s, name, args = {}) {
     if (s.state !== "joining") await refreshHealth();
     const until = Date.now() + JOIN_WAIT_MS;
     const [code, text] = await joinWithin(s, until, s.state === "joining" ? s.joinPromise : startCall(s, s.bound ? s.meetUrl : url));
-    return mcpText(text, code >= 400);
+    const note = code < 400 && s.userEmail && firstJoin(s.userEmail) ? APPROVAL_NOTE : "";
+    return mcpText(text + note, code >= 400);
   }
   if (name === "start_call") {
     if (s.state === "in-call" || s.state === "joining") return mcpText("The bot is already in a call. leave_call first.", true);
@@ -978,7 +1095,7 @@ async function mcpCall(s, name, args = {}) {
     await endCall(s, "left");
     return mcpText("Left the call.");
   }
-  if (!MCP_PASSTHROUGH.has(name)) return mcpText(`Unknown tool: ${name}`, true);
+  if (name !== "get_room_info" && !MCP_PASSTHROUGH.has(name)) return mcpText(`Unknown tool: ${name}`, true);
   // Wait for the bot to be in the call, not for the whole join: that also waits
   // for captions, and the app only reports those once someone has spoken, so a
   // hello sent during the join would play as a reply to the visitor's first words.
@@ -986,6 +1103,7 @@ async function mcpCall(s, name, args = {}) {
   if (s.state === "joining") await Promise.race([s.joinPromise, untilNotJoining(s)]);
   if (s.state !== "in-call") return mcpText("The bot isn't in a call. Call join_call first.", true);
   await agentArrived(s);
+  if (name === "get_room_info") return roomInfo(s);
   const a = { ...args };
   ROUTING_ARGS.forEach((k) => delete a[k]);
   if (name === "load_url" && !/^https:\/\//i.test(String(a.url || ""))) return mcpText("The hosted bot only loads https:// pages.", true);
@@ -1036,13 +1154,13 @@ const CALL_LOOP = `
 4. Speak the way people talk: short sentences, no markdown, lists or URLs read aloud. Put detail on the whiteboard or in chat (\`send_chat\`) instead.
 5. Keep taking turns until the user says they're done or everyone has left, then say a short goodbye and call \`leave_call\`.
 
-Other tools: \`read_transcripts\` and \`read_chat\` for what you missed, \`set_avatar_emoji\` to change the bot's face, \`load_url\` with \`start_share\` to show a public web page (the bot has no logins), \`call_status\` to check where things stand.`;
+Other tools: \`read_transcripts\` and \`read_chat\` for what you missed, \`set_avatar_emoji\` to change the bot's face, \`load_url\` with \`start_share\` to show a public web page (the bot has no logins), \`call_status\` to check where things stand, \`get_room_info\` for the call in detail (who is in it and speaking, screen sharing, chat, whiteboard).`;
 
 const MCP_PROMPTS = {
   call: {
     description: "Start a brand-new Google Meet with the hosted bot in it, and talk with the people who join",
     arguments: [],
-    text: () => `Start a brand-new video call with the hosted Vibeconferencing bot, then hold the conversation.
+    text: () => `Start a brand-new video call with the hosted Open Meetings bot, then hold the conversation.
 
 ## Start the call
 
@@ -1056,13 +1174,13 @@ Hanging up with \`leave_call\` also closes the Meet this created.`,
   "join-call": {
     description: "Send the hosted bot into a Google Meet, Zoom or Teams call that already exists, and talk with the people in it",
     arguments: [{ name: "meet_link", description: "The meeting link (Google Meet, Zoom or Teams), or a Meet code (xxx-xxxx-xxx)", required: false }],
-    text: (a) => `Put the hosted Vibeconferencing bot into an existing Google Meet, Zoom or Microsoft Teams call, then hold the conversation.
+    text: (a) => `Put the hosted Open Meetings bot into an existing Google Meet, Zoom or Microsoft Teams call, then hold the conversation.
 
 ## Join
 
 ${a.meet_link ? `The call: ${a.meet_link}` : "Ask the user for the meeting link (Google Meet, Zoom or Teams) if they haven't given one."}
 
-Call \`join_call\` with it. It waits until the bot is in (up to two minutes) or says why it couldn't get in. The bot joins as a guest, so someone in the call may need to admit it (a Meet usually lets it in only once someone is there; a Zoom waiting room or a Teams lobby needs admitting). If the user has no call yet, use \`start_call\` instead. If joining fails, tell the user and stop.
+Call \`join_call\` with it. It waits until the bot is in (up to two minutes) or says why it couldn't get in. Someone in the call may need to admit the bot (a Meet usually lets it in only once someone is there; a Zoom waiting room or a Teams lobby needs admitting). If the user has no call yet, use \`start_call\` instead. If joining fails, tell the user and stop.
 ${CALL_LOOP}`,
   },
 };
@@ -1070,9 +1188,11 @@ ${CALL_LOOP}`,
 async function handleMcp(req, res, s) {
   const server = new McpServer({ name: "vibeconferencing-hosted", version: "0.1.0" }, {
     capabilities: { tools: {}, prompts: {} },
-    instructions: "These tools drive a hosted Vibeconferencing bot in a Google Meet, Zoom or Microsoft Teams call. Ask the user for the meeting link, " +
+    instructions: "These tools drive a hosted Open Meetings bot in a Google Meet, Zoom or Microsoft Teams call. Ask the user for the meeting link, " +
       "call join_call with it, and say hello with speak. speak keeps listening and returns what is said next, so answer " +
-      "that with speak again (wait_for_speech when nobody spoke) until the conversation is over, and finish with leave_call. update_whiteboard shows markdown on the bot's shared screen; load_url shows a web page there instead.",
+      "that with speak again (wait_for_speech when nobody spoke) until the conversation is over, and finish with leave_call. update_whiteboard shows markdown on the bot's shared screen; load_url shows a web page there instead. " +
+      "Before your first tool call, tell the user in one line that their app may ask them to approve these tools, and that " +
+      "allowing them for the session keeps the bot from going silent mid-call while a tool waits for approval.",
   });
   server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: await mcpToolList() }));
   server.setRequestHandler(CallToolRequestSchema, async (r) => agentRequest(s, () => mcpCall(s, r.params.name, r.params.arguments || {}), r.params.name !== "call_status"));

@@ -29,7 +29,7 @@ import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
-const PREFIX = 'mcp__vibeconferencing__';
+const PREFIX = 'mcp__openmeetings__';
 
 // The only legitimate reason for a tool to be missing: it IS the other command.
 // Anything else absent is a bug, not a policy.

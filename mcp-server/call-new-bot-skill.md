@@ -3,7 +3,7 @@ name: call-new-bot
 description: Turn THIS Claude session into a bot and bring it into a call — creates a new bot that resumes this session, then joins the call already in progress (or a fresh Meet if there is none)
 argument-hint: "[meet code | Meet URL | Slack huddle URL | Zoom/Teams link] [BotName]  — both optional; no call given = join the call in progress, else start a new Meet"
 disable-model-invocation: true
-allowed-tools: Bash Read mcp__vibeconferencing__list_call_instances mcp__vibeconferencing__get_room_info mcp__vibeconferencing__list_preferences mcp__vibeconferencing__set_preference mcp__vibeconferencing__suggest_bot_names
+allowed-tools: Bash Read mcp__openmeetings__list_call_instances mcp__openmeetings__get_room_info mcp__openmeetings__list_preferences mcp__openmeetings__set_preference mcp__openmeetings__suggest_bot_names
 ---
 
 Call a new bot **into existence** from the session you are in right now.

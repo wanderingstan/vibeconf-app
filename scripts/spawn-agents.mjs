@@ -63,12 +63,12 @@ function killAgents() {
   console.log('✓ agents stopped (bodies are torn down separately by the fleet script)');
 }
 
-// Write a per-bot MCP config pinning the vibeconferencing server to THIS bot's
+// Write a per-bot MCP config pinning the openmeetings server to THIS bot's
 // port — same shape as main.js:2180. Returns the config path.
 function writeMcpConfig(bot) {
   const cfg = {
     mcpServers: {
-      vibeconferencing: {
+      openmeetings: {
         command: 'node',
         args: [MCP_SERVER],
         env: {

@@ -139,6 +139,40 @@ const PREFERENCES = {
       + 'is driving the bot, since there would be nobody to do the work. Set 0 to turn the phase '
       + 'off and tear down the moment the bot leaves.',
   },
+  noAgentLeaveSeconds: {
+    type: 'number',
+    default: 180,
+    min: 0,
+    max: 3600,
+    description:
+      'If the app started an agent for a call and that agent never begins listening '
+      + '(it is signed out, its sign-in expired, or it failed to launch), the bot leaves '
+      + 'after this many seconds instead of sitting in the meeting saying nothing. It posts '
+      + 'a short line in the chat first. Set 0 to keep it in the call.',
+  },
+  agentGoneLeaveMinutes: {
+    type: 'number',
+    default: 5,
+    min: 0,
+    max: 240,
+    description:
+      'If the agent driving the bot disconnects mid-call (its process exited) and does not '
+      + 'come back, the bot leaves after this many minutes. An agent that is only quiet, '
+      + 'for example waiting on a permission prompt, never triggers this. Set 0 to keep it '
+      + 'in the call.',
+  },
+  agentHealthCheckHours: {
+    type: 'number',
+    default: 4,
+    min: 0,
+    max: 48,
+    description:
+      'How often, in hours, the app checks that the agent driving this bot can really answer: '
+      + 'a one-word prompt to Claude Code (about $0.0003 each). It also runs a few minutes '
+      + 'before a calendar meeting the bot will auto-join. A signed-out or expired agent is '
+      + 'shown in the app and the bot stops joining calls until it is signed in again, instead '
+      + 'of joining and sitting there mute. Set 0 to turn the scheduled check off.',
+  },
   botAloneLimitMinutes: {
     type: 'number',
     default: 10,
@@ -215,8 +249,19 @@ const PREFERENCES = {
       'be a real/working address) to have this bot automatically join that ' +
       "meeting. Alternatively, put `#vibeconf:<this bot's name>` in the " +
       "event's title or description. Requires the user to be logged into " +
-      'vibeconferencing.com with Calendar access connected. See ' +
+      'openmeetings.ai with Calendar access connected. See ' +
       'startCalendarPolling in main.js.',
+  },
+  ownerAlertEmails: {
+    type: 'boolean',
+    default: true,
+    label: 'Email me when this bot needs me',
+    description:
+      'When the bot needs its owner (an account signed out, its agent signed out, '
+      + 'a call it had to leave), also email the address you signed in to the '
+      + 'website with, so you hear about it away from this machine (#965). At most '
+      + 'one email per bot and kind of problem every 6 hours. Needs the app signed '
+      + 'in to the website; the desktop notification shows either way.',
   },
   sessionPerCalendarInvitees: {
     type: 'boolean',
@@ -471,7 +516,7 @@ const PREFERENCES = {
   ttsProvider: {
     type: 'string',
     default: '',
-    enum: ['', 'elevenlabs', 'macos-say', 'voicebox'],
+    enum: ['', 'elevenlabs', 'macos-say', 'voicebox', 'polly'],
     description:
       'Which text-to-speech engine renders the bot\'s voice. Empty = pick automatically ' +
       '(ElevenLabs when a key is set, otherwise the built-in OS voice). Set indirectly ' +
@@ -560,6 +605,31 @@ const PREFERENCES = {
     description:
       'Which engine renders the Voicebox profile (e.g. "kokoro"). Set alongside ' +
       'voiceboxProfileId by set_voice; a profile id without its engine will not speak.',
+  },
+  // Amazon Polly. Credentials are NOT a preference: the AWS SDK finds them on
+  // the machine (`aws login`, a profile, or an EC2 instance role).
+  pollyVoice: {
+    type: 'string',
+    default: '',
+    description:
+      'Amazon Polly voice id (e.g. "Joanna", "Matthew", "Ruth"), used when ttsProvider is "polly". ' +
+      'Use list_voices and set_voice rather than editing this directly.',
+  },
+  pollyEngine: {
+    type: 'string',
+    default: '',
+    enum: ['', 'neural', 'generative', 'long-form', 'standard'],
+    description:
+      'Which Polly engine renders pollyVoice. "neural" (the default) is the fastest good one, about ' +
+      '0.3s to first audio; "generative" sounds more natural and takes about 0.45s; "long-form" ' +
+      'is for narration and too slow for conversation. Not every voice has every engine.',
+  },
+  pollyRegion: {
+    type: 'string',
+    default: '',
+    description:
+      'AWS region Polly is called in. Empty = us-east-1, which has every engine. On an AWS box, ' +
+      'the box\'s own region saves a little network time if it has the engine you want.',
   },
   realtimeVoice: {
     type: 'boolean',
@@ -866,7 +936,7 @@ const PREFERENCES = {
     pattern: /^(|https?:\/\/.+)$/,
     description:
       'Override the website host the app talks to (auth, sync, room URLs). ' +
-      'Empty = use the production default (https://vibeconferencing.com). ' +
+      'Empty = use the production default (https://openmeetings.ai). ' +
       'Set to a Vercel preview like https://vibeconferencing-git-BRANCH-lets-vibe.vercel.app ' +
       'to test against a feature branch. Takes precedence over syncBaseUrl. ' +
       'Must be a full http:// or https:// URL with no trailing slash. ' +

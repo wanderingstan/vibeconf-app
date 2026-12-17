@@ -1576,6 +1576,11 @@ button.card-tool.tool-info { display: none; }
 body[data-call-state="in-call"] button.card-tool.tool-brain,
 body[data-call-state="in-call"] button.card-tool.tool-info,
 html.joining button.card-tool.tool-info { display: inline-flex; }
+/* #555: the way out of a join that never finishes. */
+button.cancel-join { display: none; }
+html.joining button.cancel-join { display: inline-flex; }
+/* In the app window it sits under Add / Call now (setupHostedLayout), full width. */
+.hosted-buttons button.cancel-join { justify-content: center; }
 /* Show / Hide share, bottom-left of the card, opposite the inspectors and in
    the same on-art chip. */
 .hosted .bot-hero button.card-share {

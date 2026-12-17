@@ -1,4 +1,4 @@
-// sync-client.js — the app's reader of vibeconferencing.com's /api/sync room
+// sync-client.js — the app's reader of openmeetings.ai's /api/sync room
 // state: the shared whiteboard, the presence roster, and any bot-role entries
 // for this bot to speak.
 //
@@ -13,7 +13,7 @@ class SyncClient {
   static READ_FAILURE_THRESHOLD = 5;
 
   constructor(config = {}) {
-    this.baseUrl = config.baseUrl || 'https://vibeconferencing.com';
+    this.baseUrl = config.baseUrl || 'https://openmeetings.ai';
     this.botName = config.botName || 'AI Assistant';
     this.roomId = config.roomId || null;
     this.lastPollTime = null; // ISO timestamp for incremental polling
@@ -36,6 +36,15 @@ class SyncClient {
     this.lastWhiteboardVersion = null;
     this.spokenEntryIds = new Set(); // track entries we've already spoken
     this.getAuthCookie = config.getAuthCookie || null; // async () => "cookie_value" or null
+    // #976: told whether the website will host this room. false means it
+    // refused (not signed in), and the app draws the board itself.
+    // callback(roomId, hosted)
+    this.onRoomHosted = config.onRoomHosted || null;
+  }
+
+  _reportHosted(hosted) {
+    if (!this.onRoomHosted) return;
+    try { this.onRoomHosted(this.roomId, hosted); } catch (err) { console.warn('[sync] onRoomHosted failed:', err.message); }
   }
 
   updateConfig(config) {
@@ -57,7 +66,7 @@ class SyncClient {
     return match ? match[1] : null;
   }
 
-  // Create a room on vibeconferencing.com for this Meet code
+  // Create a room on openmeetings.ai for this Meet code
   async ensureRoom() {
     if (!this.roomId) {
       console.error('[sync] No room ID set');
@@ -79,6 +88,7 @@ class SyncClient {
 
       if (resp.ok) {
         console.log('[sync] Room created:', this.roomId);
+        this._reportHosted(true);
         return true;
       }
 
@@ -87,12 +97,15 @@ class SyncClient {
       // Room already exists — that's fine
       if (resp.status === 409 || data.error?.includes('already exists')) {
         console.log('[sync] Room already exists:', this.roomId);
+        this._reportHosted(true);
         return true;
       }
 
       // Auth required
       if (resp.status === 401) {
-        console.warn('[sync] Not authenticated. User needs to log in to', this.baseUrl);
+        console.warn('[sync] Not authenticated. User needs to log in to', this.baseUrl,
+          '(the app draws this room\'s whiteboard itself)');
+        this._reportHosted(false);
         return false;
       }
 

@@ -66,7 +66,7 @@ npm run install:codex-mcp -- \
   --bot-name=Codex
 ```
 
-This writes a `vibeconferencing` MCP entry into `~/.codex/config.toml` pointing at port 7866. Restart Codex CLI so it picks up the new MCP server.
+This writes an `openmeetings` MCP entry into `~/.codex/config.toml` pointing at port 7866. Restart Codex CLI so it picks up the new MCP server.
 
 To verify the wiring before joining a real call:
 

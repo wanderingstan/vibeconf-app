@@ -30,15 +30,15 @@ test('builds the Codex mcp_servers block Codex expects', () => {
       VIBECONF_BASE_URL: 'http://127.0.0.1:7865',
     },
   });
-  assert.match(block, /\[mcp_servers\.vibeconferencing\]/);
+  assert.match(block, /\[mcp_servers\.openmeetings\]/);
   assert.match(block, /command = "\/Applications\/Vibeconferencing\.app\/Contents\/MacOS\/Vibeconferencing"/);
   assert.match(block, /args = \["\/app\/mcp-server\/server\.js"\]/);
   assert.match(block, /startup_timeout_sec = 120/);
-  assert.match(block, /\[mcp_servers\.vibeconferencing\.env\]/);
+  assert.match(block, /\[mcp_servers\.openmeetings\.env\]/);
   assert.match(block, /VIBECONF_BASE_URL = "http:\/\/127\.0\.0\.1:7865"/);
 });
 
-test('install preserves unrelated TOML and writes one vibeconferencing block', () => {
+test('install preserves unrelated TOML and writes one openmeetings block', () => {
   const configPath = path.join(tmpHome(), 'config.toml');
   fs.writeFileSync(configPath, '# user stuff\nmodel = "gpt-5"\n\n[mcp_servers.other]\ncommand = "other"\n');
   const result = installCodexMcpConfig({
@@ -51,7 +51,7 @@ test('install preserves unrelated TOML and writes one vibeconferencing block', (
   assert.equal(result.changed, true);
   assert.match(toml, /model = "gpt-5"/);
   assert.match(toml, /\[mcp_servers\.other\]/);
-  assert.equal((toml.match(/\[mcp_servers\.vibeconferencing\]/g) || []).length, 1);
+  assert.equal((toml.match(/\[mcp_servers\.openmeetings\]/g) || []).length, 1);
   assert.match(toml, /VIBECONF_BOT_NAME = "Codex"/);
 });
 
@@ -73,7 +73,7 @@ test('reinstall is idempotent, then updates in place with a backup', () => {
   const toml = fs.readFileSync(configPath, 'utf-8');
   assert.equal(result.changed, true);
   assert.match(toml, /VIBECONF_BOT_NAME = "Codex2"/);
-  assert.equal((toml.match(/\[mcp_servers\.vibeconferencing\]/g) || []).length, 1);
+  assert.equal((toml.match(/\[mcp_servers\.openmeetings\]/g) || []).length, 1);
   assert.ok(fs.readdirSync(home).some((f) => f.includes('.bak.')), 'expected a backup for an existing config');
 });
 
@@ -81,11 +81,11 @@ test('remove strips only our server and direct subtables', () => {
   const existing = `[mcp_servers.other]
 command = "other"
 
-[mcp_servers.vibeconferencing]
+[mcp_servers.openmeetings]
 command = "node"
 args = ["/old/server.js"]
 
-[mcp_servers.vibeconferencing.env]
+[mcp_servers.openmeetings.env]
 VIBECONF_BASE_URL = "http://127.0.0.1:7865"
 
 [mcp_servers.other.env]
@@ -94,7 +94,7 @@ TOKEN = "x"
   const next = removeCodexServerBlock(existing);
   assert.match(next, /\[mcp_servers\.other\]/);
   assert.match(next, /\[mcp_servers\.other\.env\]/);
-  assert.doesNotMatch(next, /vibeconferencing/);
+  assert.doesNotMatch(next, /openmeetings/);
 });
 
 test('uninstall removes our block from config.toml and keeps the rest', () => {
@@ -102,26 +102,26 @@ test('uninstall removes our block from config.toml and keeps the rest', () => {
   fs.writeFileSync(configPath, `[mcp_servers.other]
 command = "other"
 
-[mcp_servers.vibeconferencing]
+[mcp_servers.openmeetings]
 command = "node"
 args = ["/old/server.js"]
 
-[mcp_servers.vibeconferencing.env]
+[mcp_servers.openmeetings.env]
 VIBECONF_BASE_URL = "http://127.0.0.1:7865"
 `);
   const result = uninstallCodexMcpConfig({ configPath });
   const toml = fs.readFileSync(configPath, 'utf-8');
   assert.equal(result.changed, true);
   assert.match(toml, /\[mcp_servers\.other\]/);
-  assert.doesNotMatch(toml, /vibeconferencing/);
+  assert.doesNotMatch(toml, /openmeetings/);
 });
 
 test('currentCodexMcpServerPath extracts the existing server path for worktree guard', () => {
-  const toml = `[mcp_servers.vibeconferencing]
+  const toml = `[mcp_servers.openmeetings]
 command = "node"
 args = ["/stable/mcp-server/server.js"]
 
-[mcp_servers.vibeconferencing.env]
+[mcp_servers.openmeetings.env]
 VIBECONF_BASE_URL = "http://127.0.0.1:7865"
 `;
   assert.equal(currentCodexMcpServerPath(toml), '/stable/mcp-server/server.js');

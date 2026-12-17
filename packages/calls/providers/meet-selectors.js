@@ -349,6 +349,12 @@ const MEET = {
       'lets you in',
       'let you in',
     ],
+    // #554: the lobby text once nobody is left who can admit us (the host and
+    // everyone else left). Lowercase, matched case-insensitively. Meet keeps
+    // the knock open another ~10 minutes after this appears.
+    noHostTexts: [
+      'no one can join a meeting unless invited or admitted by the host',
+    ],
   },
 
   // -------------------------------------------------------------------------

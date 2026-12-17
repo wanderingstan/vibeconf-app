@@ -141,7 +141,8 @@ test('stderr is logged, never parsed as activity', () => {
   const spawn = readFileSync(join(root, 'electron-app/agent-spawn.js'), 'utf8');
   const block = spawn.slice(spawn.indexOf("child.stderr.on('data'"));
   assert.doesNotMatch(block.slice(0, 300), /source\.push/);
-  assert.match(spawn, /child\.stdout\.on\('data', \(chunk\) => source\.push\(chunk\)\)/);
+  // stdout is also kept as a bounded tail so an exit can say why (#706).
+  assert.match(spawn, /child\.stdout\.on\('data', \(chunk\) => \{ keepTail\(chunk\); source\.push\(chunk\); \}\)/);
 });
 
 test('stdin is closed immediately — an open pipe costs 3s per launch', () => {

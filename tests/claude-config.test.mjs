@@ -54,12 +54,12 @@ test('REGRESSION: adding our server preserves every other MCP server', () => {
   // simulate ensureClaudeIntegration: read safely, add ours, write atomically.
   const { config, readable } = readClaudeConfigSafe(p);
   assert.equal(readable, true);
-  config.mcpServers.vibeconferencing = { command: 'node', args: ['/x/server.js'] };
+  config.mcpServers.openmeetings = { command: 'node', args: ['/x/server.js'] };
   atomicWriteJson(p, config);
   const after = JSON.parse(fs.readFileSync(p, 'utf-8'));
   assert.ok(after.mcpServers.theirServerA, 'other server A survives');
   assert.ok(after.mcpServers.theirServerB, 'other server B survives');
-  assert.ok(after.mcpServers.vibeconferencing, 'ours is added');
+  assert.ok(after.mcpServers.openmeetings, 'ours is added');
 });
 
 test('atomicWriteJson writes valid JSON and leaves no temp file behind', () => {

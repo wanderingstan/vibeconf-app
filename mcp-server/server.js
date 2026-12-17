@@ -4,7 +4,7 @@
  * MCP Server for Vibeconferencing Agent
  *
  * Lets AI agents (Claude Code, etc.) interact with a Google Meet call
- * through the vibeconferencing.com sync API. The Chrome extension
+ * through the openmeetings.ai sync API. The Chrome extension
  * handles the Meet-side (virtual camera, mic, captions, TTS).
  *
  * Tools:
@@ -33,6 +33,7 @@ import { resolveInstance, joinNameFromRouting } from "./instance-routing.js";
 import { formatCallClock } from './call-time.js';
 import { parseMeetRoomId } from "./meet-room.js";
 import { describeNoCall } from "./detected-calls.js";
+import { callRoster, inTheCallLine, callSummary } from "./participants.js";
 import { resolvePortBase, portLayout } from "./port-layout.js";
 import { findLocalImages, rewriteLocalImages } from "./whiteboard-images.js";
 import { TOOL_ANNOTATIONS } from "./tool-annotations.js";
@@ -66,7 +67,7 @@ const PINNED_PORT = (() => {
 // Backend (Vercel) base — used for REMOTE session logs shipped by other machines
 // (get_session_log with an `instance` arg / list_log_instances). Distinct from
 // BASE_URL, which is this machine's local Electron app.
-const WEBSITE_URL = (process.env.VIBECONF_WEBSITE_URL || "https://vibeconferencing.com").replace(/\/$/, "");
+const WEBSITE_URL = (process.env.VIBECONF_WEBSITE_URL || "https://openmeetings.ai").replace(/\/$/, "");
 const LOGS_TOKEN = process.env.VIBECONF_LOGS_TOKEN || "";
 
 // Remote-log READS authorize by the logged-in user, the same way #386 made
@@ -85,7 +86,7 @@ const LOGS_TOKEN = process.env.VIBECONF_LOGS_TOKEN || "";
 // case, not the exception.
 //
 // NOT a fix for bots: a bot profile has no vc_session, because nobody logs bot
-// profiles into vibeconferencing.com. Their remote logging is separately broken
+// profiles into openmeetings.ai. Their remote logging is separately broken
 // and needs its own answer.
 // The app's data folder. "Open Meetings" since the Dec 2026 rename; an older
 // build still writes "Vibeconferencing" (the app leaves that path as a link to
@@ -157,6 +158,9 @@ function vfetch(url, opts = {}) {
     if (u.hostname === "127.0.0.1" || u.hostname === "localhost") {
       const tok = _localToken(u.port || "80");
       if (tok) opts = { ...opts, headers: { ...(opts.headers || {}), Authorization: `Bearer ${tok}` } };
+      // Marks this as the agent's own call, which is what the app counts as
+      // proof the agent is alive (agent-liveness.js requestIsAgentActivity).
+      opts = { ...opts, headers: { ...(opts.headers || {}), "X-Open-Meetings-Client": "agent" } };
     }
   } catch { /* non-URL input — pass through untouched */ }
   return _nativeFetch(url, opts);
@@ -295,7 +299,7 @@ function warnIfPinMisleads(routed, instances) {
   warnedAboutPin = true;
   const pinned = instances.find((i) => i.port === PINNED_PORT);
   console.error(
-    `[vibeconferencing] This session's MCP config points at port ${PINNED_PORT}`
+    `[openmeetings] This session's MCP config points at port ${PINNED_PORT}`
     + (pinned ? ` (profile "${pinned.profile}")` : " (not running)")
     + `, but it is running in profile "${routed.instance.profile}"'s folder`
     + ` — using :${routed.instance.port}. A terminal started by hand inherits the`
@@ -415,7 +419,7 @@ const SERVER_INSTRUCTIONS = [
 ].join("\n\n");
 
 const server = new McpServer({
-  name: "vibeconferencing",
+  name: "openmeetings",
   version: "0.1.0",
 }, { instructions: SERVER_INSTRUCTIONS });
 
@@ -543,7 +547,7 @@ server.tool(
       const why = data.error === 'unauthorized'
         ? `unauthorized — sent: ${[_sessionCookie() ? 'vc_session (app login)' : null,
             LOGS_TOKEN ? 'x-vibe-logs-token' : null].filter(Boolean).join(' + ') || 'no credentials'}.`
-          + ' Log in to vibeconferencing.com in the app to authorize reads as your user.'
+          + ' Log in to openmeetings.ai in the app to authorize reads as your user.'
         : (data.error || "Unknown error");
       return { content: [{ type: "text", text: `Error: ${why}` }] };
     }
@@ -692,6 +696,12 @@ async function listenForSpeech({ roomId, silence_seconds, timeout_seconds }) {
         + "write one up. If there is a follow-up to do, it is with whoever did not come.",
       "left-alone": "Auto-left the call: everyone else left and the bot was alone" + waited + ".",
       "call-ended": "Auto-left the call: it ended (the room emptied out or the call was closed).",
+      // #555: someone cancelled the join before the bot got in.
+      "aborted": "The join was cancelled before the bot got into the call"
+        + (data.autoLeftDetail ? ` (${data.autoLeftDetail})` : "") + ". There was no meeting, so there is nothing to write up.",
+      // #749: the app left because no agent was driving the bot.
+      "no-agent": "Left the call: no agent started listening in time, so the bot was sitting in the meeting mute.",
+      "agent-gone": "Left the call: the agent driving the bot disconnected and did not come back.",
     }[data.autoLeftReason] || "Auto-left the call: everyone else left and the bot was alone.";
     return {
       content: [{
@@ -1105,6 +1115,16 @@ server.tool(
 // next restart", and was silently ignored forever. Don't reintroduce a file
 // write here; add the key to preferences-schema.js instead.
 
+// Amazon Polly's English voices, from the app (which has the AWS SDK and
+// would be the one speaking). [] when the machine has no AWS credentials.
+async function listPollyVoices() {
+  try {
+    const resp = await vfetch(`${BASE_URL}/api/polly-voices`);
+    const data = await resp.json();
+    return Array.isArray(data?.voices) ? data.voices : [];
+  } catch { return []; }
+}
+
 async function getPrefs() {
   try {
     const resp = await vfetch(`${BASE_URL}/api/preferences`);
@@ -1348,27 +1368,6 @@ server.tool(
   },
 );
 
-// "Screen sharing:" line for get_room_info.
-//
-// Reads the people pane, which lists every share as its own entry, rather than
-// the toolbar's single "<name> is presenting" slot. Measured live with three
-// shares up at once: the toolbar named only the most recent, and named nobody
-// while the bot was presenting.
-function formatScreenShares(status, data) {
-  const shares = Array.isArray(data?.screenShares) ? data.screenShares : [];
-  if (!shares.length) {
-    // Fall back to the toolbar signal rather than asserting "no": on a Meet
-    // build where the people-pane markup has moved, silence is better than a
-    // confident wrong answer.
-    if (status.sharing) return 'Screen sharing: yes (by you)';
-    if (status.presenterName) return `Screen sharing: yes, by ${status.presenterName}`;
-    return 'Screen sharing: nobody';
-  }
-  const names = shares.map((s) => s.name).filter(Boolean);
-  return `Screen sharing: ${names.length} — ${names.join(', ')}`
-    + (status.sharing ? ' (one of them is you)' : '');
-}
-
 // --- list_visual_assets ---
 server.tool(
   "list_visual_assets",
@@ -1441,10 +1440,11 @@ server.tool(
 
     // Current voice, derived from the active provider.
     const usingVb = prefs.ttsProvider === 'voicebox' && prefs.voiceboxProfileId;
+    const usingPolly = prefs.ttsProvider === 'polly';
     const osLabel = process.platform === 'win32' ? 'Windows' : process.platform === 'darwin' ? 'macOS' : 'system';
     const usingSys = !usingVb && (prefs.ttsProvider === 'macos-say' || !isElevenLabsActive());
     const sysVoiceName = prefs.macosVoice || (process.platform === 'win32' ? 'the system default' : 'Daniel');
-    sections.push(`Current voice: ${usingVb ? `Voicebox profile ${prefs.voiceboxProfileId}` : usingSys ? `${sysVoiceName} (built-in ${osLabel})` : 'ElevenLabs (see below)'}`);
+    sections.push(`Current voice: ${usingPolly ? `Amazon Polly ${prefs.pollyVoice || 'Joanna'} (${prefs.pollyEngine || 'neural'})` : usingVb ? `Voicebox profile ${prefs.voiceboxProfileId}` : usingSys ? `${sysVoiceName} (built-in ${osLabel})` : 'ElevenLabs (see below)'}`);
 
     // Voicebox (local TTS) — listed first when the server is up (#340), matching
     // the settings picker's ordering.
@@ -1455,6 +1455,12 @@ server.tool(
         sections.push(`=== Voicebox voices (local) ===\n${lines.join('\n')}\nTo use one, call set_voice with its name or id.`);
       }
     } catch { /* voicebox not running — skip */ }
+
+    const polly = await listPollyVoices();
+    if (polly.length) {
+      const lines = polly.map((v) => `Polly ${v.id} (${v.engine}) — ${v.locale} ${v.gender.toLowerCase()}`);
+      sections.push(`=== Amazon Polly voices ===\n${lines.join('\n')}\nneural is fastest (about 0.3s to first audio); generative sounds more natural (about 0.45s). To use one, call set_voice with e.g. "Polly Joanna (neural)".`);
+    }
 
     if (isElevenLabsActive()) {
       try {
@@ -1504,7 +1510,7 @@ server.tool(
 // --- set_voice ---
 server.tool(
   "set_voice",
-  "Change the bot's text-to-speech voice. Use list_voices to see options. Pass the EXACT voice name — a built-in OS voice (e.g. 'Ava (Premium)' on macOS, 'Microsoft Zira Desktop' on Windows), an ElevenLabs voice name/ID, or a Voicebox profile name/id. Matched in that order; the chosen voice becomes primary (its provider is forced, so e.g. a built-in voice wins even with an ElevenLabs key set). Takes effect immediately and is saved to this bot's profile, so it persists after the call and across restarts.",
+  "Change the bot's text-to-speech voice. Use list_voices to see options. Pass the EXACT voice name — a built-in OS voice (e.g. 'Ava (Premium)' on macOS, 'Microsoft Zira Desktop' on Windows), an ElevenLabs voice name/ID, an Amazon Polly voice ('Polly Joanna (neural)'), or a Voicebox profile name/id. Matched built-in, Polly, Voicebox, ElevenLabs; the chosen voice becomes primary (its provider is forced, so e.g. a built-in voice wins even with an ElevenLabs key set). Takes effect immediately and is saved to this bot's profile, so it persists after the call and across restarts.",
   {
     voice: z.string().describe("Exact voice name. Built-in OS voice (macOS 'Ava (Premium)' / 'Samantha', Windows 'Microsoft Zira Desktop') or ElevenLabs voice name/ID."),
   },
@@ -1527,6 +1533,24 @@ server.tool(
           { key: 'ttsProvider', value: 'macos-say' }, // force the built-in voice as primary
         ]);
         return { content: [{ type: "text", text: `Voice changed to the built-in ${osLabel} voice "${sysMatch.name}". It's now your primary voice (ElevenLabs disabled until you switch back), effective immediately and saved to this bot's profile.` }] };
+      }
+
+      // Then Amazon Polly: "Polly Joanna", "Polly Ruth (generative)". The
+      // "Polly" prefix is required: Polly has a Brian, an Amy, a Matthew, and a
+      // bare name must keep meaning the ElevenLabs voice it always meant.
+      const pm = /^polly[: ]\s*([A-Za-z-]+)(?:\s*\((?:[^,)]*,\s*)?(neural|generative)\))?$/i.exec(voice.trim());
+      if (pm) {
+        const polly = await listPollyVoices();
+        const forId = polly.filter((v) => v.id.toLowerCase() === pm[1].toLowerCase());
+        const pick = forId.find((v) => v.engine === (pm[2] || 'neural').toLowerCase()) || forId[0];
+        if (pick) {
+          await setPrefs([
+            { key: 'pollyVoice', value: pick.id },
+            { key: 'pollyEngine', value: pick.engine },
+            { key: 'ttsProvider', value: 'polly' },
+          ]);
+          return { content: [{ type: "text", text: `Voice changed to Amazon Polly "${pick.id}" (${pick.engine}). It's now your primary voice, effective immediately and saved to this bot's profile.` }] };
+        }
       }
 
       // Then a Voicebox profile (by name or id) — local TTS, forces provider (#340).
@@ -1781,7 +1805,7 @@ server.tool(
       // it — caught live on the 2026-08-13 call, then named as the general
       // failure by a bot that hit it from the other side an hour earlier.
       // `status.sharing` / `status.presenterName` are the same room-wide
-      // presenting signal `get_room_info` already surfaces (formatScreenShares),
+      // presenting signal `get_room_info` already surfaces (screenSharingLine),
       // read fresh here rather than trusting stale local state.
       let presenceNote = "";
       try {
@@ -1797,7 +1821,7 @@ server.tool(
           // Compare pages, not query strings: the share loads the board with
           // surface=share, whiteboardUrl carries surface=viewer.
           const page = (u) => { try { const x = new URL(u); return x.origin + x.pathname; } catch { return u || ""; } };
-          const onBoard = !shareUrl || [status.whiteboardUrl, status.roomUrl].some((u) => u && page(u) === page(shareUrl));
+          const onBoard = !shareUrl || [status.whiteboardUrl, status.roomUrl, status.localBoardUrl].some((u) => u && page(u) === page(shareUrl));
           if (!onBoard) {
             presenceNote = ` But you're currently presenting something else (${shareUrl}), not this board — `
               + `the room can't see this update until your share points back at the whiteboard.`;
@@ -2064,11 +2088,11 @@ server.tool(
       }
 
       const REASONS = {
-        "signed-out": "Not signed in to vibeconferencing.com. Sign in from the app's panel, then try again.",
+        "signed-out": "Not signed in to openmeetings.ai. Sign in from the app's panel, then try again.",
         "rate-limited": "Too many calls started recently — try again in a few minutes.",
         upstream: "Google couldn't create the room. Try again.",
         "bad-request": "The app sent a malformed request — this is a bug worth reporting.",
-        offline: "Couldn't reach vibeconferencing.com. Check the network.",
+        offline: "Couldn't reach openmeetings.ai. Check the network.",
       };
       const why = REASONS[data.code] || `Couldn't start a call (${data.code || "unknown"}).`;
       return { content: [{ type: "text", text: why }] };
@@ -3220,7 +3244,7 @@ server.tool(
 // --- get_room_info ---
 server.tool(
   "get_room_info",
-  "Get the current state of the Google Meet call: participants, who is speaking, screen sharing status, detected Meet URLs, errors. When not in a call, shows detected Meet URLs from browser tabs. This is your primary tool for understanding what's happening in the call, and the FIRST thing to call when asked to join one: with no arguments it returns the call URLs the app found in the user's browser, ready for join_call. Don't scan the browsers yourself.",
+  "Get the current state of the call: who is in it (each participant by name, marking which one is you, this bot, and which are other bots, plus who is speaking now), screen sharing status, chat, the whiteboard and its links. After that, an 'On this machine' section: local server, profile, session log, calendar context, bot versions, errors. When not in a call, shows detected Meet URLs from browser tabs. This is your primary tool for understanding what's happening in the call, and the FIRST thing to call when asked to join one: with no arguments it returns the call URLs the app found in the user's browser, ready for join_call. Don't scan the browsers yourself.",
   {
     room_id: z.string().optional().describe("Room/Meet code. Uses VIBECONF_ROOM_ID env var if not provided."),
   },
@@ -3234,9 +3258,10 @@ server.tool(
     // reachable:false is NOT the same as "found nothing" (see detected-calls.js).
     let base = { reachable: false };
     try {
-      const resp = await vfetch(`${BASE_URL}/api/sync/no-room`);
+      const resp = await vfetch(`${BASE_URL}/api/sync/no-room?scan=1`);
       const data = await resp.json();
       base = {
+        detectionStarting: !!data.detectionStarting,
         reachable: true,
         urls: data.detectedMeetUrls || [],
         localServerUrl: data.status?.localServerUrl || null,
@@ -3250,6 +3275,11 @@ server.tool(
         }
         roomId = data.roomId;
         ROOM_ID = data.roomId;
+      } else if (!data.roomId && !room_id) {
+        // #778: the app is idle. The env default is whatever room an earlier
+        // launch was in; asking about it is how phantom calls were made. With
+        // no room given, the answer is "not in a call" plus what was detected.
+        roomId = null;
       }
     } catch {
       // Local server unreachable — fall through with whatever roomId we have
@@ -3263,19 +3293,27 @@ server.tool(
         askSupervisorForCalls(),
         base.reachable ? null : discoverInstances().catch(() => []),
       ]);
-      const text = describeNoCall({ baseUrl: BASE_URL, base, supervisor, instances });
+      let text = describeNoCall({ baseUrl: BASE_URL, base, supervisor, instances });
+      // #975: the app was still in first-run setup and only now started looking.
+      if (base.detectionStarting && !(base.urls || []).length) {
+        text += "\n\nThe app only just started looking for calls in the browser (it waits for first-run setup otherwise). macOS may ask the user to let it control the browser. Call get_room_info again in a few seconds.";
+      }
       return { content: [{ type: "text", text }] };
     }
 
     const resp = await vfetch(`${BASE_URL}/api/sync/${roomId}`);
     const data = await resp.json();
 
+    if (!data.success && data.notInCall) {
+      // #778: idle app, explicit room: same answer as no room at all.
+      const text = describeNoCall({ baseUrl: BASE_URL, base, supervisor: await askSupervisorForCalls(), instances: null });
+      return { content: [{ type: "text", text }] };
+    }
     if (!data.success) {
       return { content: [{ type: "text", text: `Error: ${data.error || "Unknown error"}` }] };
     }
 
     const status = data.status || {};
-    const participants = data.participants || [];
     const detectedUrls = data.detectedMeetUrls || [];
 
     // #366-followup: peers' sharing state lives on the REMOTE presence hash
@@ -3294,76 +3332,25 @@ server.tool(
       }
     } catch { /* best-effort — see comment above */ }
 
-    // Members from sync API (includes bots). Build a set of registered bot
-    // names (case-insensitive) so we can annotate the Meet participant list
-    // with (bot) for cross-instance bots like Coltrane (#162).
-    const allMembers = data.members || [];
-    const botNames = new Set(
-      allMembers
-        .filter((m) => m.role === 'bot' && m.name)
-        .map((m) => m.name.toLowerCase())
-    );
-
-    // Build participant list with speaking + bot indicators
-    const participantLines = participants.length > 0
-      ? participants.map(p => {
-          const tags = [];
-          if (botNames.has((p.name || '').toLowerCase())) tags.push('bot');
-          if (p.speaking) tags.push('speaking');
-          const suffix = tags.length ? ` (${tags.join(', ')})` : '';
-          return `  - ${p.name}${suffix}`;
-        }).join('\n')
-      : '  (none detected)';
-
-    const formatVersions = (versions = {}) => {
-      const parts = [];
-      if (versions.app) parts.push(`app ${versions.app}`);
-      if (versions.mcp) parts.push(`mcp ${versions.mcp}`);
-      if (versions.node) parts.push(`node ${versions.node}`);
-      return parts.length ? ` — ${parts.join(', ')}` : '';
-    };
-
-    // Registered bot members (full list, includes bots not currently visible
-    // in the Meet participant tiles — e.g. still joining)
-    const members = allMembers
-      .map((m) => `  - ${m.name} (${m.role})${formatVersions(m.versions)}`)
-      .join("\n");
-
-    const botAppVersions = new Map();
-    for (const m of allMembers) {
-      if (m.role === 'bot' && m.versions?.app) botAppVersions.set(m.name, m.versions.app);
-    }
-    const uniqueAppVersions = new Set(botAppVersions.values());
-
-    const wb = data.whiteboard?.content || "(empty)";
-    const errors = (status.errors || []).map(e => `  - ${e.message} (${e.timestamp})`).join("\n");
-
+    // The call itself: the same text the hosted gateway's get_room_info gives
+    // (mcp-server/participants.js). Everything after it is about THIS machine.
     const sections = [];
     if (noteMismatch) sections.push(noteMismatch, '');
-    sections.push(...[
-      `Room: ${roomId}`,
-      // The call id is what names this call's artifact folder (calls/<call-id>/),
-      // so the bot's CLAUDE.md can tell it where to save transcripts, summaries
-      // and recordings. It was in the payload but never printed, which made every
-      // "get_room_info for the call id" instruction quietly unfollowable.
-      // Absent between calls — the id is minted on join and cleared on leave.
-      data.callId ? `Call id: ${data.callId} (artifacts for this call belong in calls/${data.callId}/)` : null,
-      `Call status: ${status.callStatus || 'unknown'}`,
-      `Mode: ${status.mode || 'active'} (active=responds freely, passive=only when named, silent=listens but never speaks)`,
-      status.localServerUrl ? `Local server: ${status.localServerUrl} (MCP base URL for this app instance)` : null,
-      status.localProfile ? `Profile: ${status.localProfile}` : null,
-      // Everyone sharing, not just the bot. This used to read "Screen sharing:
-      // no" while somebody was mid-presentation, which is not a gap but a wrong
-      // answer. The people-pane list can hold several at once; the toolbar
-      // (presenterName) names one, latest-wins, and says nothing at all while
-      // the bot itself is presenting.
-      formatScreenShares(status, data),
-    ].filter(Boolean));
+    sections.push(callSummary({ roomId, data, selfName: status.botName || BOT_NAME, peerSharing }));
+
+    const local = [];
+    if (status.localServerUrl) local.push(`Local server: ${status.localServerUrl} (MCP base URL for this app instance)`);
+    if (status.localProfile) local.push(`Profile: ${status.localProfile}`);
+    // The call id names this call's artifact folder, so the bot's CLAUDE.md can
+    // tell it where to save transcripts, summaries and recordings.
+    if (data.callId) local.push(`Call artifacts: calls/${data.callId}/ (where this call's transcripts, summaries and recordings belong)`);
+    if (status.sessionLogPath) {
+      local.push(`Session log: ${status.sessionLogPath} (call get_session_log to read recent lines for post-mortem debugging)`);
+    }
 
     // Calendar auto-join (#299): only present when this join was matched from
-    // a Google Calendar event — gives the agent the meeting's actual title/
-    // description/start time up front, instead of walking into the call cold
-    // and having to ask what it's for.
+    // a Google Calendar event. Gives the agent the meeting's actual title,
+    // description and start time up front, instead of walking in cold.
     const cal = status.calendarEventContext;
     if (cal && (cal.summary || cal.description)) {
       const calLines = [`Calendar context: this call was auto-joined from a calendar invite.`];
@@ -3371,27 +3358,7 @@ server.tool(
       if (cal.start) calLines.push(`  Start: ${cal.start}`);
       if (cal.end) calLines.push(`  End: ${cal.end}`);
       if (cal.description) calLines.push(`  Description: ${cal.description}`);
-      sections.push(calLines.join('\n'));
-    }
-
-    if (status.whiteboardUrl) {
-      sections.push(`Whiteboard URL (just the board, no room UI): ${status.whiteboardUrl} (share this in chat so participants can view the whiteboard)`);
-    }
-    if (status.roomUrl) {
-      sections.push(`Full room URL (whole room UI): ${status.roomUrl}`);
-    }
-    const shareUrl = status.screenShareUrl || status.whiteboardLoadedUrl; // #177 rename; tolerate old field
-    if (shareUrl) {
-      sections.push(`Currently sharing: ${shareUrl} (what's rendering in the screen share now, post-load_url / scroll_share)`);
-    }
-    if (peerSharing.length > 0) {
-      // WHO is presenting is already visible via Meet's own UI (presenterName,
-      // above) — this is WHAT: content another bot announced it's sharing,
-      // which Meet's UI has no way to tell you.
-      sections.push(
-        `Peer bots sharing:\n` +
-        peerSharing.map((m) => `  - ${m.name}: ${m.screenShareUrl || '(url not announced)'}`).join('\n')
-      );
+      local.push(calLines.join('\n'));
     }
 
     // #244: surface the current avatar background so the bot can recall it
@@ -3402,53 +3369,42 @@ server.tool(
       if (ab.caption) bits.push(`"${ab.caption}"`);
       if (ab.imageRef) bits.push(`image: ${ab.imageRef}`);
       bits.push(`${ab.length} chars of SVG`);
-      sections.push(
+      local.push(
         `Avatar background: custom (${bits.join(', ')})` +
-        (ab.caption ? '' : ' — set avatarBackgroundCaption to label it for later recall')
+        (ab.caption ? '' : '; set avatarBackgroundCaption to label it for later recall')
       );
     }
 
-    if (status.someoneElsePresenting) {
-      sections.push(`Someone else presenting: ${status.presenterName || 'yes'}`);
-    }
-
-    if (status.chatUnread) {
-      sections.push('Chat: unread message(s) — use read_chat to see them');
-    }
-
-    if (status.sessionLogPath) {
-      sections.push(`Session log: ${status.sessionLogPath} (call get_session_log to read recent lines for post-mortem debugging)`);
-    }
-
-    sections.push('');
-    sections.push('## Participants (in call)');
-    sections.push(participantLines);
-
-    if (members) {
-      sections.push('');
-      sections.push('## Bot Members');
-      sections.push(members || '  (none)');
-      if (uniqueAppVersions.size > 1) {
-        sections.push('');
-        sections.push(`Version mismatch: ${[...botAppVersions.entries()].map(([name, version]) => `${name} app ${version}`).join(', ')}`);
+    // Registered bot members (full list, includes bots not currently visible
+    // in the Meet participant tiles, e.g. still joining), with versions.
+    const allMembers = data.members || [];
+    const formatVersions = (versions = {}) => {
+      const parts = [];
+      if (versions.app) parts.push(`app ${versions.app}`);
+      if (versions.mcp) parts.push(`mcp ${versions.mcp}`);
+      if (versions.node) parts.push(`node ${versions.node}`);
+      return parts.length ? `: ${parts.join(', ')}` : '';
+    };
+    if (allMembers.length) {
+      local.push('', '## Bot Members');
+      local.push(allMembers.map((m) => `  - ${m.name} (${m.role})${formatVersions(m.versions)}`).join('\n'));
+      const botAppVersions = new Map();
+      for (const m of allMembers) {
+        if (m.role === 'bot' && m.versions?.app) botAppVersions.set(m.name, m.versions.app);
+      }
+      if (new Set(botAppVersions.values()).size > 1) {
+        local.push('', `Version mismatch: ${[...botAppVersions.entries()].map(([name, version]) => `${name} app ${version}`).join(', ')}`);
       }
     }
 
-    sections.push('');
-    sections.push('## Whiteboard');
-    sections.push(wb.slice(0, 500));
-
     if (detectedUrls.length > 0 && status.callStatus === 'idle') {
-      sections.push('');
-      sections.push('## Detected Meet URLs');
-      sections.push(detectedUrls.map(u => `  - ${u}`).join('\n'));
+      local.push('', '## Detected Meet URLs', detectedUrls.map((u) => `  - ${u}`).join('\n'));
     }
 
-    if (errors) {
-      sections.push('');
-      sections.push('## Recent Errors');
-      sections.push(errors);
-    }
+    const errors = (status.errors || []).map((e) => `  - ${e.message} (${e.timestamp})`).join('\n');
+    if (errors) local.push('', '## Recent Errors', errors);
+
+    if (local.length) sections.push('', '## On this machine', ...local);
 
     return { content: [{ type: "text", text: sections.join('\n') }] };
   }
@@ -3699,8 +3655,14 @@ server.tool(
           }
           const st = (data.results.join.status === 'joining' || data.results.join.status === 'navigating')
             ? 'still joining' : 'already in';
+          let here = null;
+          try {
+            const now = await (await vfetch(`${BASE_URL}/api/sync/${room_id}`)).json();
+            here = inTheCallLine(callRoster(now, BOT_NAME));
+          } catch { /* the roster is a courtesy; the join answer stands without it */ }
           return { content: [{ type: "text", text: [
             `The bot is ${st} call ${room_id} as "${BOT_NAME}"${routedNote} — nothing to do, and nothing was disturbed.`,
+            ...(here ? [here] : []),
             ``,
             `Do NOT greet again if you already have. Go straight back to the loop: \`wait_for_speech\`, answer with \`speak\` (which keeps listening and returns what is said next), and repeat.`,
             ``,
@@ -3720,6 +3682,8 @@ server.tool(
               `Joining Meet call ${room_id} as "${joinedBotName}"${routedNote}. The app is navigating to the call and will admit itself shortly.`,
               ``,
               `**Joining is not complete until you have started the conversation loop.**`,
+              ``,
+              `Once the bot is in, \`get_room_info\` lists who is in the call (marking you and any other bots).`,
               ``,
               `1. Once admitted (the bot can speak), call \`speak\` with a brief greeting so participants hear that you're on the line — e.g. "Hi, I'm ${joinedBotName}. I've joined the call and I'm listening." Keep it to one sentence.`,
               `2. Then loop. \`speak\` (the greeting included) keeps listening by default and returns what is said next, so answer THAT with \`speak\` again; if it needs no answer, or nobody spoke, call \`wait_for_speech\`. Before going off to do work, acknowledge with \`speak({ listen_after: false })\` and call \`wait_for_speech\` when the work is done. Repeat until asked to leave or the call ends.`,

@@ -43,6 +43,7 @@ function harness(opts = {}) {
     attribute: opts.attribute || (() => 'Stan James'),
     keywords: () => ['Melinda', 'Stan James'],
     engineLanguage: (t) => (t ? t.split('-')[0] : null),
+    voices: opts.voices,
   });
   const events = [];
   for (const ev of Object.values(SOURCE_EVENTS)) src.on(ev, (p) => events.push([ev, p]));
@@ -201,4 +202,35 @@ test('1:1 attribution: the one other human, else a neutral label (never a guess)
   assert.equal(oneToOneSpeaker([me, { name: 'Stan James' }, { name: 'Anya' }]), UNATTRIBUTED_SPEAKER);
   assert.equal(oneToOneSpeaker([me]), UNATTRIBUTED_SPEAKER);
   assert.equal(oneToOneSpeaker(null), UNATTRIBUTED_SPEAKER);
+});
+
+// SPIKE (#839): several voices on one stream, named per segment by voice.
+test('voice labelling names each settled turn on a shared stream; partials keep the stream name', async () => {
+  const asked = [];
+  const names = ['Speaker 1', 'Speaker 2'];
+  const voices = { name: async (stream, audio) => { asked.push(audio.length / RATE); return names[asked.length - 1]; } };
+  const h = harness({ voices, attribute: () => 'Caller' });
+  h.src.start();
+  h.feed('mic', silence(1000));
+  h.feed('mic', tone(2500));
+  await h.settle();
+  assert.equal(lastTurns(h.events)?.[0]?.speaker, 'Caller', 'a partial is shown under the stream name');
+  h.feed('mic', silence(1500));
+  h.feed('mic', tone(2500));
+  h.feed('mic', silence(1500));
+  await h.settle();
+  const turns = lastTurns(h.events);
+  assert.deepEqual(turns.map((t) => t.speaker), ['Speaker 1', 'Speaker 2']);
+  assert.equal(asked.length, 2, 'one embedding per settled segment, none for partials');
+});
+
+test('a voice labeller that fails or has no answer leaves the stream name', async () => {
+  const voices = { name: async () => { throw new Error('model missing'); } };
+  const h = harness({ voices, attribute: () => 'Caller' });
+  h.src.start();
+  h.feed('mic', silence(1000));
+  h.feed('mic', tone(2500));
+  h.feed('mic', silence(1500));
+  await h.settle();
+  assert.equal(lastTurns(h.events)?.[0]?.speaker, 'Caller');
 });

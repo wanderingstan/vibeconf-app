@@ -139,10 +139,14 @@ class AudioTranscription extends CaptionSource {
    * @param {() => string[]} [io.keywords]               names to bias toward
    * @param {(tag: string) => string|null} [io.engineLanguage]  BCP-47 → engine code
    * @param {Function} [io.gateFactory]  (callbacks) => SpeechGate; for tests
+   * @param {{name: (stream: string, audio: Float32Array) => Promise<string|null>}} [io.voices]
+   *   SPIKE (#839): name a settled segment by its voice, for a stream that
+   *   carries several people (one mic, a "Merged audio" tile). Overrides
+   *   `attribute` for that turn when it returns a name. See speaker-tracker.js.
    * @param {Function} [io.log]
    */
   constructor({ ipcMain, startTap, stopTap, engine, attribute = () => 'unknown', keywords = () => [],
-    engineLanguage = (t) => t || null, gateFactory = null, log = () => {} }) {
+    engineLanguage = (t) => t || null, gateFactory = null, voices = null, log = () => {} }) {
     super();
     this._ipcMain = ipcMain;
     this._startTap = startTap;
@@ -152,6 +156,7 @@ class AudioTranscription extends CaptionSource {
     this._keywords = keywords;
     this._engineLanguage = engineLanguage;
     this._gateFactory = gateFactory || ((cb) => new (require('./speech-gate.js').SpeechGate)(cb));
+    this._voices = voices;
     this._log = log;
     this._listener = null;
     this._streams = new Map();   // stream -> { gate, chain: Promise }
@@ -227,6 +232,12 @@ class AudioTranscription extends CaptionSource {
       if (!final && ticket !== st.ticket) return; // superseded partial
       let text = '';
       let engineMs = 0;
+      // Voice labelling runs beside transcription on the settled segment only:
+      // a partial's audio is a prefix of the final's, so labelling it too would
+      // cost an embedding per partial for a label the final replaces anyway.
+      const voice = final && this._voices
+        ? this._voices.name(stream, seg.audio).catch((err) => { this._log(`[stt] voice labelling failed (${stream}): ${err.message}`); return null; })
+        : null;
       try {
         const r = await this._engine.transcribe(seg.audio, {
           language: this._engineLanguage(this._language),
@@ -245,6 +256,8 @@ class AudioTranscription extends CaptionSource {
         this._log(`[stt] final ${stream}: ${secs}s of speech, engine ${engineMs} ms, ready ${Math.max(0, Date.now() - seg.endAt)} ms after it ended: "${text}"`);
       }
       if (!text) { if (final) this._drop(turn); return; }
+      const name = voice && await voice;
+      if (name) turn.speaker = name;
       turn.text = text;
       turn.final = final;
       if (!this._turns.includes(turn)) this._turns.push(turn);

@@ -5355,10 +5355,10 @@ function isBoardUrl(url) {
 // board or some other URL. Announce our own sharing state on the room's
 // presence channel so other bots can read it via get_room_info without
 // guessing. Fire-and-forget and best-effort on purpose:
-//   - No roomId (never joined via vibeconferencing.com, or between calls) —
+//   - No roomId (never joined via openmeetings.ai, or between calls) —
 //     nothing to announce to, and that's not a failure.
 //   - No auth is required for /api/sync (unlike /api/logs) — a bot that
-//     isn't logged into a vibeconferencing.com account still gets through.
+//     isn't logged into an openmeetings.ai account still gets through.
 //   - A failed POST is logged and dropped, never retried — the #386 outage
 //     that happened from retrying a rate-limited endpoint is exactly the
 //     failure mode to not repeat for a path that fires on every share toggle.
@@ -5614,7 +5614,7 @@ const WINDOW_WIDTH = 380;
 //   2. `websiteUrl` preference               (persisted override)
 //   3. `syncBaseUrl` if it's an https URL    (back-compat with existing setups)
 //   4. production default
-const DEFAULT_WEBSITE = 'https://vibeconferencing.com';
+const DEFAULT_WEBSITE = 'https://openmeetings.ai';
 function getWebsiteUrl() {
   const envUrl = process.env.VIBECONF_WEBSITE_URL;
   if (envUrl && /^https?:\/\//i.test(envUrl)) return envUrl;
@@ -5633,7 +5633,7 @@ function getWebsiteUrl() {
 // admit prompt, no host required — then sends the bot into it.
 //
 // MAIN PROCESS ONLY. A renderer fetch sends an Origin header and the backend
-// only allows https://vibeconferencing.com, so it would 403.
+// only allows https://openmeetings.ai, so it would 403.
 //
 // The response is a BEARER CAPABILITY: holding meetingUri/meetingCode is
 // permission to enter the room. The server never logs them and neither do we —
@@ -5895,7 +5895,7 @@ async function checkAuth() {
 
 // ── ElevenLabs key gifting (#273) ───────────────────────────────────────────
 // Trusted people can be pre-assigned a working ElevenLabs key on the website,
-// keyed by their vibeconferencing.com account email. This is the app's half.
+// keyed by their openmeetings.ai account email. This is the app's half.
 //
 // Stateless by design — no separate "did they accept or decline" flag to get
 // stuck or contradict itself (an earlier draft tracked one and it caused
@@ -6064,7 +6064,7 @@ function setVcSessionCookie(baseUrl, token) {
   });
 }
 
-// #366: one login for all profiles. The vibeconferencing.com auth is a
+// #366: one login for all profiles. The openmeetings.ai auth is a
 // vc_session cookie in this instance's defaultSession (per-profile on disk),
 // so sharing it means mirroring through the app-level store on every launch:
 //   • logout tombstone first: if THIS profile still holds a token the user
@@ -6090,7 +6090,7 @@ async function syncSharedLoginCookie() {
 
     if (local && tombstone && local === tombstone) {
       await session.defaultSession.cookies.remove(baseUrl, 'vc_session');
-      console.log('[auth] Dropped logged-out vibeconferencing.com token (logout tombstone, #366)');
+      console.log('[auth] Dropped logged-out openmeetings.ai token (logout tombstone, #366)');
       if (shared && shared !== tombstone) await setVcSessionCookie(baseUrl, shared);
       return;
     }
@@ -6110,12 +6110,12 @@ async function syncSharedLoginCookie() {
       } else if (action === 'seed-cookie' && shared) {
         await session.defaultSession.cookies.remove(baseUrl, 'vc_session');
         await setVcSessionCookie(baseUrl, shared);
-        console.log(`[auth] Using the shared vibeconferencing.com login — ${reason} (#366)`);
+        console.log(`[auth] Using the shared openmeetings.ai login — ${reason} (#366)`);
       }
       // Neither valid locally nor shared → leave it; the normal auth UI applies.
     } else if (shared && shared !== tombstone) {
       await setVcSessionCookie(baseUrl, shared);
-      console.log('[auth] Seeded vibeconferencing.com login from the shared app config (#366)');
+      console.log('[auth] Seeded openmeetings.ai login from the shared app config (#366)');
     }
   } catch (err) {
     console.warn('[auth] Shared-login sync failed (non-fatal):', err?.message);
@@ -6294,13 +6294,13 @@ const SESSION_PARTITION = 'persist:session';
 const MEET_HOME_URL = 'https://meet.google.com/';
 
 // Idle placeholder for the bot's view when NOT in a call — a page we control on
-// vibeconferencing.com (a branded landing / announcements page) instead of the
+// openmeetings.ai (a branded landing / announcements page) instead of the
 // Google Meet home. Uses getWebsiteUrl() so staging / a local dev site / an env
 // override all resolve correctly. Google-login detection does NOT depend on this
 // page: signed-in state is read from the cookie jar (isSignedInToGoogle) and the
 // bot's remembered identity is cached in store (meetAccountEmail / lastMeetName).
 function getIdleUrl() {
-  return `${(getWebsiteUrl() || 'https://vibeconferencing.com').replace(/\/+$/, '')}/bot-view`;
+  return `${(getWebsiteUrl() || 'https://openmeetings.ai').replace(/\/+$/, '')}/bot-view`;
 }
 
 // EVERY navigation of the Meet view to the idle page goes through here, and says
@@ -9991,7 +9991,7 @@ app.whenReady().then(async () => {
     }
   }
 
-  // #366: inherit (or donate) the shared vibeconferencing.com login before
+  // #366: inherit (or donate) the shared openmeetings.ai login before
   // anything checks auth. Awaited — cheap, and the panel's first auth check
   // should see the seeded cookie.
   await syncSharedLoginCookie();
@@ -10088,7 +10088,7 @@ app.whenReady().then(async () => {
       endpointBase: () => getWebsiteUrl(),
       instanceId,
       token: process.env.VIBECONF_LOGS_TOKEN || '',
-      // #386: send the vibeconferencing.com login (app-level vcSessionToken, the
+      // #386: send the openmeetings.ai login (app-level vcSessionToken, the
       // vc_session JWT mirror) so the backend authorizes log writes by USER — no
       // bundled secret. Read fresh each flush so login/logout takes effect live.
       sessionToken: () => (store && store.get('vcSessionToken')) || '',
@@ -10613,7 +10613,7 @@ app.whenReady().then(async () => {
   if (!onboardingPending || store.get('automationProbed')) startMeetDetection();
   else deferredStarts.push(startMeetDetection);
 
-  // --- Calendar auto-join (#299): poll vibeconferencing.com for this user's
+  // --- Calendar auto-join (#299): poll openmeetings.ai for this user's
   // upcoming Google Calendar events and auto-join any where this bot profile
   // has been "invited" — a placeholder guest email (calendarIdentityEmail
   // pref) or a `#vibeconf:<botName>` tag in the event title or description.
@@ -10752,7 +10752,7 @@ app.whenReady().then(async () => {
 
   // Near-term fix for "the bot that should join isn't even running": ANY
   // currently-running profile sees the SAME upcoming-events list (all
-  // profiles on this machine share one vibeconferencing.com login, so the
+  // profiles on this machine share one openmeetings.ai login, so the
   // event data isn't per-bot) — so on every poll tick, this profile also
   // checks events against every OTHER locally-configured profile's identity/
   // tag, not just its own, and launches (or focuses, if already running —
@@ -12027,7 +12027,7 @@ function navigateMeetView(url, via = 'navigateMeetView') {
 // relaunch, so --provider is just a launch shortcut. Both rebuild `meetView`
 // (same teardown pattern), now always on the single SESSION_PARTITION. ---
 
-// Derive + register the Slack room (code → local server + vibeconferencing.com
+// Derive + register the Slack room (code → local server + openmeetings.ai
 // sync + ensureRoom). Shared by the launch-time slack block and activateSlackProvider.
 function setupSlackRoom(slackUrl) {
   const { SLACK } = require('@vibeconferencing/calls/providers/slack-selectors');
@@ -12086,7 +12086,7 @@ function activateMeetProvider({ via = 'activateMeetProvider', forCall = false } 
   activatePlatform('meet', { via, forCall, load: false });
 }
 
-// Room code → local server + vibeconferencing.com sync + ensureRoom, for the
+// Room code → local server + openmeetings.ai sync + ensureRoom, for the
 // single-surface providers (Zoom, Teams). `label` is only for the log.
 function registerProviderRoom(label, room, url) {
   if (!room) {
@@ -13269,7 +13269,7 @@ function createMainWindow() {
     // Enable provider-aware command routing: DOM commands → the huddle popup.
     activePlatform = 'slack';
     slackSurface = surface;
-    // Room code → local server + vibeconferencing.com sync + ensureRoom. The
+    // Room code → local server + openmeetings.ai sync + ensureRoom. The
     // code is deterministic from the URL (team+channel), the Slack analogue of a
     // Meet code. Shared with the runtime activateSlackProvider path.
     setupSlackRoom(slackUrl);
@@ -15013,7 +15013,7 @@ function setupIPC() {
           headers: { 'Idempotency-Key': require('crypto').randomUUID() },
         });
         if (!(r.status === 200 && r.json?.meetingUri)) {
-          const why = { 401: 'not signed in to vibeconferencing.com', 429: 'too many calls started recently', 502: 'Google could not create the room' }[r.status]
+          const why = { 401: 'not signed in to openmeetings.ai', 429: 'too many calls started recently', 502: 'Google could not create the room' }[r.status]
             || (r.status === 0 ? `offline (${r.error})` : `status ${r.status}`);
           return { ok: false, error: `No call to join, and a new one could not be started: ${why}.` };
         }
@@ -15208,7 +15208,7 @@ function setupIPC() {
 
   // --- Meet identity (#170 / #282) ---
   // These IPCs let the panel sign the *bot* in to Google. Distinct from the
-  // user's vibeconferencing.com login above — this is the Meet display
+  // user's openmeetings.ai login above — this is the Meet display
   // identity. Single partition now (#282): "guest vs signed-in" is decided by
   // whether the partition holds Google cookies, not by which partition is active.
 
@@ -16345,7 +16345,7 @@ function setupIPC() {
     // can compare it in real time against the bot's Meet view.
     broadcastToRenderers('caption-feed', { turns });
     // Captions stay on this machine: they go to the local server only, never
-    // to vibeconferencing.com.
+    // to openmeetings.ai.
   });
 
   // Captions toggled on/off mid-call (deaf-bot detection). The scraper

@@ -24,13 +24,13 @@ test('the voice step links to the ElevenLabs key-permissions help page', () => {
   assert.match(html, /id="keyPermissionsLink"/);
   const js = readFileSync(join(root, 'electron-app/renderer/onboarding.js'), 'utf8');
   assert.match(js, /\$\('keyPermissionsLink'\)\?\.addEventListener\('click'/);
-  assert.match(js, /onboarding:open-url', 'https:\/\/vibeconferencing\.com\/onboarding\/elevenlabs-key-setup'/);
+  assert.match(js, /onboarding:open-url', 'https:\/\/openmeetings\.ai\/onboarding\/elevenlabs-key-setup'/);
 });
 
 test('steps include sign-in and are ordered welcome→done', () => {
   assert.equal(STEPS[0], 'welcome');
   assert.equal(STEPS[STEPS.length - 1], 'done');
-  assert.ok(STEPS.includes('signin'), 'has the vibeconferencing.com sign-in step');
+  assert.ok(STEPS.includes('signin'), 'has the openmeetings.ai sign-in step');
   assert.ok(STEPS.includes('permissions') && STEPS.includes('logging'));
   assert.ok(!STEPS.includes('bot'), 'bot name/emoji are now set live in the guided onboarding call, not the wizard');
   assert.ok(STEPS.includes('claude'), 'has the Claude Code install step');

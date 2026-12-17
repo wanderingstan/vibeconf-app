@@ -153,7 +153,7 @@ test('the copy-curl command targets something that will accept it', () => {
   // bot from somewhere else.
   assert.ok(!panelJs.includes("syncBaseUrl || 'http://127.0.0.1:7865'"),
     'the local fallback makes the copied command unusable');
-  assert.match(panelJs, /let syncBaseUrl = 'https:\/\/vibeconferencing\.com'/);
+  assert.match(panelJs, /let syncBaseUrl = 'https:\/\/openmeetings\.ai'/);
 });
 
 test('Debug Override sits at the foot of the right column', () => {

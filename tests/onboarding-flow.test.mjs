@@ -15,16 +15,18 @@ const {
   looksLikeElevenLabsKey, nextStep, prevStep, stepProgress,
 } = require('../electron-app/onboarding-flow.js');
 
-test('the voice step links to the ElevenLabs key-permissions help page', () => {
-  // The single most common way this step goes wrong: a key created with the
-  // wrong permissions saves fine and looks valid, but Text to Speech access
-  // missing means the bot can't speak, and Voices read access missing means
-  // there's nothing to pick from — either way it's silent about why.
+test('no ElevenLabs key step: signing in gives a voice out of the box (#1027)', () => {
+  // A key is an upgrade now, set in App Settings, not a first-run chore.
+  assert.ok(!STEPS.includes('voice'), 'the old voice-key step is gone');
+  assert.ok(STEPS.includes('language'), 'the language picker kept its own step');
+  assert.ok(STEPS.indexOf('signin') < STEPS.indexOf('language'));
   const html = readFileSync(join(root, 'electron-app/renderer/onboarding.html'), 'utf8');
-  assert.match(html, /id="keyPermissionsLink"/);
+  assert.doesNotMatch(html, /id="elKey"/);
+  // The sign-in step is now where the voice comes from, so it says so.
+  const signin = html.slice(html.indexOf('data-step="signin"'), html.indexOf('data-step="logging"'));
+  assert.match(signin, /natural-sounding voice for free/);
   const js = readFileSync(join(root, 'electron-app/renderer/onboarding.js'), 'utf8');
-  assert.match(js, /\$\('keyPermissionsLink'\)\?\.addEventListener\('click'/);
-  assert.match(js, /onboarding:open-url', 'https:\/\/openmeetings\.ai\/onboarding\/elevenlabs-key-setup'/);
+  assert.doesNotMatch(js, /ttsApiKey/, 'the wizard no longer reads or writes the key');
 });
 
 test('steps include sign-in and are ordered welcome→done', () => {

@@ -16,11 +16,12 @@ const TITLE = {
   // drives the bot, and naming it after one of the three answers made the other
   // two look like afterthoughts. The step KEY stays 'claude' — it is referenced
   // by SKIPPABLE, the skip-confirm and the section's data-step.
-  logging: 'Call logging', voice: 'Voice key', claude: 'Brains', done: 'All set',
+  logging: 'Call logging', language: 'Language', claude: 'Brains', done: 'All set',
 };
 // claude is skippable (you CAN finish without it, but the bot won't run until it's
-// installed) — the step says so; signin/voice are the other optional steps.
-const SKIPPABLE = new Set(['signin', 'voice', 'claude']);
+// installed) — the step says so; signin is the other optional step. Language is
+// not skippable: the wizard forces a real pick (see onboarding.html).
+const SKIPPABLE = new Set(['signin', 'claude']);
 let i = 0;
 
 const $ = (id) => document.getElementById(id);
@@ -38,7 +39,6 @@ function render() {
   if (step === 'permissions') loadPermissions();
   if (step === 'signin') loadAuth();
   if (step === 'claude') { loadClaude(); loadAgentBackend(); }
-  if (step === 'voice') loadVoiceGift();
   if (step === 'done') paintDoneStep();
 }
 
@@ -89,9 +89,8 @@ async function saveCurrent() {
   // Whatever is on screen is the choice.
   const step = steps[i];
   try {
-    if (step === 'voice') {
-      await api.invoke('set-config', 'ttsApiKey', ($('elKey').value || '').trim());
-      // '' is a real choice ("Don't change it"), so this is set unconditionally.
+    if (step === 'language') {
+      // Set unconditionally: every option in the wizard is a real language.
       await api.invoke('set-config', 'captionLanguage', $('captionLanguage').value);
     }
     if (step === 'claude') {
@@ -294,78 +293,7 @@ api.on('claude-ready', () => { if (steps[i] === 'claude') paintClaude({ installe
 // Re-check when returning from the Terminal (install finished / signed in).
 window.addEventListener('focus', () => { if (steps[i] === 'claude') loadClaude(); });
 
-// ── ElevenLabs key ───────────────────────────────────────────────────────
-// The key is a credential, not something spoken, so it stays a wizard field;
-// picking the actual voice now happens live in the guided onboarding call.
-// Persist via update-tts-config (same as the panel and App Settings), not a
-// bare set-config, so a key typed here also gets verified, announced, and
-// marked ttsApiKeySource:'byo' — without that mark, pasting your OWN key over
-// a gifted one here would leave it looking gifted, and logging out would wipe
-// a key you actually typed yourself (see clearGiftedTtsKey in main.js).
-let savedVoiceCfg = null;
-$('elKey').addEventListener('change', () => {
-  api.send('update-tts-config', { apiKey: ($('elKey').value || '').trim() });
-  // Repaint immediately from the already-fetched grant (no need to re-fetch —
-  // a local edit doesn't change what the SERVER granted, only whether it
-  // matches). A live clear stays empty rather than auto-refilling; see the
-  // note on paintElKeyGift below.
-  paintElKeyGift(lastTtsGrant, ($('elKey').value || '').trim());
-});
-// #273: same stateless rule as App Settings (see the note above applyGrant in
-// main.js) — an empty field is filled in automatically the moment this STEP
-// is shown (not on a live edit, so clearing the field to type your own key
-// isn't fought); a field holding something else gets a one-click offer.
-// Signin comes before this step in the wizard, so by the time someone reaches
-// it they're either signed in (a grant may exist) or skipped signin (no grant
-// — this just quietly does nothing).
-let lastTtsGrant = null;
-function paintElKeyGift(grant, currentKey) {
-  const isGiftActive = !!grant?.granted && currentKey === grant.apiKey;
-  const notice = $('elKeyGiftedNotice');
-  if (notice) notice.style.display = isGiftActive ? '' : 'none';
-  const section = $('elKeyGiftSection');
-  if (!section) return;
-  const offerable = !!grant?.granted && !isGiftActive;
-  section.style.display = offerable ? '' : 'none';
-  if (offerable) {
-    $('elKeyGiftDesc').textContent = currentKey
-      ? "You've been gifted a voice key — use it instead?"
-      : "You've been gifted a voice key — zero setup, ready to speak.";
-    $('elKeyGiftBtn').textContent = currentKey ? 'Use gifted key' : 'Use it';
-  }
-}
-async function loadVoiceGift() {
-  try {
-    const { grant } = await api.invoke('get-tts-grant');
-    lastTtsGrant = grant;
-    let currentKey = ($('elKey').value || '').trim();
-    if (grant?.granted && !currentKey) {
-      const r = await api.invoke('accept-tts-grant');
-      if (r?.ok) {
-        const cfg = await api.invoke('get-config', ['ttsApiKey']);
-        currentKey = cfg?.ttsApiKey || '';
-        $('elKey').value = currentKey;
-      }
-    }
-    paintElKeyGift(grant, currentKey);
-  } catch { /* non-fatal */ }
-}
-$('elKeyGiftBtn')?.addEventListener('click', async () => {
-  const btn = $('elKeyGiftBtn');
-  btn.disabled = true;
-  try {
-    const r = await api.invoke('accept-tts-grant');
-    if (r?.ok) {
-      const cfg = await api.invoke('get-config', ['ttsApiKey']);
-      $('elKey').value = cfg?.ttsApiKey || '';
-      paintElKeyGift(lastTtsGrant, $('elKey').value);
-    }
-  } finally {
-    btn.disabled = false;
-  }
-});
-$('getKeyLink').addEventListener('click', (e) => { e.preventDefault(); api.invoke('onboarding:open-url', 'https://elevenlabs.io/app/settings/api-keys'); });
-$('keyPermissionsLink')?.addEventListener('click', (e) => { e.preventDefault(); api.invoke('onboarding:open-url', 'https://openmeetings.ai/onboarding/elevenlabs-key-setup'); });
+let savedCfg = null;
 
 // A suggested name for a brand-new bot, picked at random from the same pool the
 // old in-wizard name spinner drew from. Main picks it — it knows which names
@@ -401,15 +329,15 @@ async function suggestName(exclude = []) {
     }
   } catch { /* leave the step in — better an extra click than a wrong guess */ }
   try {
-    savedVoiceCfg = await api.invoke('get-config', ['botName', 'ttsApiKey', 'remoteLogging', 'captionLanguage']);
-    if (savedVoiceCfg) {
+    savedCfg = await api.invoke('get-config', ['botName', 'remoteLogging', 'captionLanguage']);
+    if (savedCfg) {
       // Silently name the bot if it has none yet, so it isn't stuck as "Unnamed
       // bot" until the guided call runs (which is optional — "Finish" alone
       // still works). "no name yet" CANNOT be tested with `saved || suggestName()`:
       // get-config fills unset prefs with their schema default, so botName comes
       // back as the string 'Unnamed bot' rather than undefined — always truthy.
       // Compare against the default instead.
-      const saved = (savedVoiceCfg.botName || '').trim();
+      const saved = (savedCfg.botName || '').trim();
       const unnamed = !saved || saved === DEFAULT_BOT_NAME;
       if (unnamed) {
         const name = await suggestName();
@@ -418,9 +346,8 @@ async function suggestName(exclude = []) {
       // No empty option to fall back to anymore (#see the wizard's captionLanguage
       // note) — an unset preference defaults the picker to English rather than
       // landing on nothing selected.
-      if ($('captionLanguage')) $('captionLanguage').value = savedVoiceCfg.captionLanguage || 'en-US';
-      $('elKey').value = savedVoiceCfg.ttsApiKey || '';
-      paintLog(savedVoiceCfg.remoteLogging);
+      if ($('captionLanguage')) $('captionLanguage').value = savedCfg.captionLanguage || 'en-US';
+      paintLog(savedCfg.remoteLogging);
     }
   } catch (e) { console.warn('initial load failed', e); }
   render();

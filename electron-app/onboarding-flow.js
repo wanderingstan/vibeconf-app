@@ -71,9 +71,14 @@ function permissionsFor(platform = process.platform) {
 // live by the guided onboarding call (mcp-server/onboarding-call-skill.md),
 // which can hear the answer and confirm it (e.g. whether the bot's name is
 // recognizable in its own transcript) — something a dialog box can't do. What's
-// left is exactly what CAN'T happen inside a call: permissions, the ElevenLabs
-// key (a credential, not spoken), signing in, and installing the agent.
-const STEPS = ['welcome', 'permissions', 'signin', 'logging', 'voice', 'claude', 'done'];
+// left is exactly what CAN'T happen inside a call: permissions, signing in,
+// the language the bot listens in, and installing the agent.
+//
+// There was an ElevenLabs key step too. It went once signing in gave the bot a
+// hosted voice out of the box (#1027): a key is now an upgrade, set in App
+// Settings, not a first-run chore. A gifted key still lands by itself at launch
+// (checkTtsGrant in main.js), with no step needed.
+const STEPS = ['welcome', 'permissions', 'signin', 'logging', 'language', 'claude', 'done'];
 
 // Normalize a raw permission status into { granted, needsAttention, status }.
 // macOS media statuses: 'granted' | 'denied' | 'restricted' | 'not-determined'.

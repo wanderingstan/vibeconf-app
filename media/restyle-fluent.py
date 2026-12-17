@@ -58,8 +58,8 @@ def restyle(s, T):
     # ground
     s = s.replace('<rect width="1120" height="800" fill="#FAFAF7"/>', f'<rect width="1120" height="800" fill="{T["bg"]}"/>')
     # title + dek
-    s = s.replace('<text x="60" y="52" font-size="26" font-weight="700" fill="#1a1a1a">Vibeconferencing — architecture</text>',
-                  f'<text x="60" y="54" font-size="30" font-weight="800" font-family="{DISPLAY}" letter-spacing="-0.6" fill="{T["ink"]}">vibeconferencing: architecture</text>')
+    s = s.replace('<text x="60" y="52" font-size="26" font-weight="700" fill="#1a1a1a">Open Meetings: architecture</text>',
+                  f'<text x="60" y="54" font-size="30" font-weight="800" font-family="{DISPLAY}" letter-spacing="-0.6" fill="{T["ink"]}">Open Meetings: architecture</text>')
     s = s.replace('<text x="60" y="78" font-size="14" fill="#555">', f'<text x="60" y="80" font-size="14" fill="{T["soft"]}">')
     # section eyebrows: mono, magenta, pink star
     def eyebrow(m):
@@ -78,8 +78,8 @@ def restyle(s, T):
     # centre box: top raised to the eyebrow line, logo centred, title + dek centred beneath it
     s = s.replace('<rect x="400" y="160" width="320" height="344"', '<rect x="400" y="118" width="320" height="386"')
     s = s.replace('<g transform="translate(422,180) scale(0.15625)">', '<g transform="translate(540,136) scale(0.15625)">')
-    s = s.replace('<text x="476" y="198" font-size="19" font-weight="700" fill="#1a1a1a">Vibeconferencing</text>',
-                  f'<text x="560" y="204" font-size="20" font-weight="800" font-family="{DISPLAY}" letter-spacing="-0.3" fill="{T["ink"]}" text-anchor="middle">vibeconferencing</text>')
+    s = s.replace('<text x="476" y="198" font-size="19" font-weight="700" fill="#1a1a1a">Open Meetings</text>',
+                  f'<text x="560" y="204" font-size="20" font-weight="800" font-family="{DISPLAY}" letter-spacing="-0.3" fill="{T["ink"]}" text-anchor="middle">Open Meetings</text>')
     s = s.replace('<text x="476" y="216" font-size="12" fill="#777">', '<text x="560" y="222" font-size="12" fill="#777" text-anchor="middle">')
     s = s.replace('stroke="#E5E5E5"/>', f'stroke="{T["line"]}" stroke-width="2"/>')
     s = re.sub(r'rx="7" fill="#F3F3F0"', f'rx="4" fill="{T["row_fill"]}" stroke="{T["row_stroke"]}" stroke-width="1"', s)

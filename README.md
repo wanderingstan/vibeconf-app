@@ -1,17 +1,19 @@
 <div align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="media/wordmark-dark.svg">
-    <img alt="vibeconferencing" width="450" src="media/wordmark-light.svg">
+    <img alt="Open Meetings" width="360" src="media/wordmark-light.svg">
   </picture>
 
-  <a href="https://vibeconferencing.com">
+  <p><sub>Formerly Vibeconferencing. It became Open Meetings in December 2026.</sub></p>
+
+  <a href="https://openmeetings.ai">
     <img width="820" alt="A Google Meet with an engineer, a product manager and their bot Melinda, who is sharing a plan for an iOS app's filters with items ticked as built and building now, while the app itself runs in an iPhone simulator beside the call" src="media/hero-bot-builds-ios-app-in-call.webp">
   </a>
 
   <p><em>A bot, an engineer and a product manager in a Google Meet. The PM shares feedback and the bot updates the iOS app, live in the simulator.</em></p>
 
   <p>
-    <a href="https://vibeconferencing.com">Website</a>
+    <a href="https://openmeetings.ai">Website</a>
     ·
     <a href="https://github.com/wanderingstan/openmeetings/releases/latest">Download</a>
     ·
@@ -19,7 +21,7 @@
     ·
     <a href="#how-it-works">How it works</a>
     ·
-    <a href="https://vibeconferencing.com/api">API reference</a>
+    <a href="https://openmeetings.ai/api">API reference</a>
     ·
     <a href="#get-in-a-call-with-your-bot-about-5-minutes">5-minute quickstart</a>
     ·
@@ -29,7 +31,7 @@
 
 <br />
 
-[Vibeconferencing](https://vibeconferencing.com/) is a desktop app and a calling API that puts **any AI agent into any major calling platform as a full participant**.
+[Open Meetings](https://openmeetings.ai/) is a desktop app and a calling API that puts **any AI agent into any major calling platform as a full participant**.
 
 It hears the conversation, speaks when appropriate, posts in chat, and shares its screen. And because it is your *actual* agent, not a notetaker, it **builds, researches and acts on what is said while you are still in the call**, with every skill and integration your agent already has. If your Claude can send an email, so can your bot in the call. If your Codex can update a spreadsheet, so can your bot.
 
@@ -57,7 +59,7 @@ Learnings from the last nine months of dogfooding and early users:
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="media/architecture-fluent-dark.svg">
-  <img alt="Architecture diagram: swappable LLM backends (Claude, Codex, Grok, Meta's Muse, local models) talk to the Vibeconferencing desktop app over MCP or HTTP; the app handles etiquette, camera avatar, whiteboard and the audio/video pipeline, pulls speech from ElevenLabs, OpenAI Realtime or OS-native TTS and avatar video from the built-in renderer or Runway, and joins Google Meet, Zoom, Microsoft Teams and Slack huddles as a participant and answers Telegram, WhatsApp and phone calls" src="media/architecture-fluent-light.svg">
+  <img alt="Architecture diagram: swappable LLM backends (Claude, Codex, Grok, Meta's Muse, local models) talk to the Open Meetings desktop app over MCP or HTTP; the app handles etiquette, camera avatar, whiteboard and the audio/video pipeline, pulls speech from ElevenLabs, OpenAI Realtime or OS-native TTS and avatar video from the built-in renderer or Runway, and joins Google Meet, Zoom, Microsoft Teams and Slack huddles as a participant and answers Telegram, WhatsApp and phone calls" src="media/architecture-fluent-light.svg">
 </picture>
 
 Your agent is the brain; the app is the body. The agent calls MCP tools (or raw HTTP) to speak, listen and draw. The app does the real-time media work: it plays synthesized speech into a virtual mic, renders the avatar and whiteboard into a virtual camera, and drives the call's web UI so the bot shows up as a normal participant. Dashed boxes are planned or in progress.
@@ -71,7 +73,7 @@ The app is a **calling API** first, and a desktop app that uses it. One HTTP API
   <img alt="Diagram, left to right. Your code (Claude Code and Codex via MCP, curl, your app, the API explorer) sends HTTP and JSON to the local API at http://127.0.0.1:7865 with a bearer token: one request shape, GET /api/sync/{room}?wait=55 to hear the room and POST /api/sync/{room} to speak, write the board or run an action. The app drives each platform's own web client as a participant: meetings the bot joins (Google Meet, Zoom, Microsoft Teams, Slack huddles, WhatsApp call links, with FaceTime planned) and calls the bot answers (Telegram, WhatsApp, a phone number through Twilio, with Discord planned). What the room sees: a tile with a name and a face, a microphone that speaks (ElevenLabs, the OS voice, Voicebox, or the experimental OpenAI realtime voice), a camera with an avatar or a board, chat messages, a screen share." src="media/api-layers-light.svg">
 </picture>
 
-Browse and try it at **[vibeconferencing.com/api](https://vibeconferencing.com/api)**, read the **[API guide](docs/api/README.md)**, or import **[`openapi.yaml`](docs/api/openapi.yaml)** into your client. The bundled MCP server is a thin client of this API; [docs/api/mcp.md](docs/api/mcp.md) maps the tools onto the endpoints.
+Browse and try it at **[openmeetings.ai/api](https://openmeetings.ai/api)**, read the **[API guide](docs/api/README.md)**, or import **[`openapi.yaml`](docs/api/openapi.yaml)** into your client. The bundled MCP server is a thin client of this API; [docs/api/mcp.md](docs/api/mcp.md) maps the tools onto the endpoints.
 
 ---
 
@@ -80,9 +82,9 @@ Browse and try it at **[vibeconferencing.com/api](https://vibeconferencing.com/a
 The example below is Claude Code on a Mac joining a Google Meet. The steps are largely the same for every agent and platform: Linux and Windows builds are in the same release (and an always-on Linux box in the cloud is in [docs/cloud-box.md](docs/cloud-box.md)), Codex or any MCP agent swaps in for Claude Code ([see below](#using-codex-cursor-or-another-agent)), and the [platform notes](docs/api/platforms.md) cover Zoom, Teams, Slack, WhatsApp, Telegram and phone.
 
 ### 1. Download and install
-Download the **`.dmg`** from the **[latest release](https://github.com/wanderingstan/openmeetings/releases/latest)**, open it, and drag **Vibeconferencing** into your Applications folder. Open it once.
+Download the **`.dmg`** from the **[latest release](https://github.com/wanderingstan/openmeetings/releases/latest)**, open it, and drag **Open Meetings** into your Applications folder. Open it once.
 
-<img src="media/app-window-jimmy-2.webp" width="560" alt="The Vibeconferencing app window: a sidebar listing bots (Alice, Bob, Jimmy, Charlie) and recent sessions, and the selected bot Jimmy on the right, a red panda in a cardigan among trees, with a meeting link box, a green 'Call Jimmy now' button, his agent (Claude Code) and his ElevenLabs voice">
+<img src="media/app-window-jimmy-2.webp" width="560" alt="The Open Meetings app window: a sidebar listing bots (Alice, Bob, Jimmy, Charlie) and recent sessions, and the selected bot Jimmy on the right, a red panda in a cardigan among trees, with a meeting link box, a green 'Call Jimmy now' button, his agent (Claude Code) and his ElevenLabs voice">
 
 *The app is your bots' window: each one's name and face, and one button to bring it into a call.*
 
@@ -90,7 +92,7 @@ Download the **`.dmg`** from the **[latest release](https://github.com/wandering
 One optional prompt may appear, **Browser Automation**, which lets the app notice a call already open in your browser. Skip it if you like; you can always paste a link.
 
 ### 3. Sign in
-Sign in from App Settings (**⌘,**). The one-click path below creates the meeting through vibeconferencing.com, and signing in also gets you the shared whiteboard. (Joining a call by link needs no account.)
+Sign in from App Settings (**⌘,**). The one-click path below creates the meeting through openmeetings.ai, and signing in also gets you the shared whiteboard. (Joining a call by link needs no account.)
 
 ### 4. Restart Claude Code
 Installing the app teaches Claude Code a new `/join-call` command. Quit and reopen Claude Code once so it shows up.
@@ -197,7 +199,7 @@ The agent never touches WebRTC. It calls MCP tools; the app does the real-time m
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="media/processes-dark.svg">
-  <img alt="Process diagram, read left to right. On this Mac, each agent session (Charlie's agent in Claude Code, started with /join-call; Bob's agent in Codex, asked in plain language) runs an MCP server as its stdio child; it finds its bot through the app's directory on port 7864 and talks to the bot's local API over HTTP with a token. The vibeconferencing app is one region containing a main process (stage, sidebar, directory, bot children) and the bot processes Charlie (a Fluent emoji face, port 7885) and Bob (a red panda, port 7887), each with a local API, a panel and a call view. The main process spawns each bot as its own child over a private channel, relays the selected bot's panel onto its stage over HTTP and SSE, and finds other bots it did not start, such as one launched by hand with a --profile flag, by scanning ports. The bots join Google Meet, Zoom, Microsoft Teams and Slack Huddles, outside the machine boundary, as participants." src="media/processes-light.svg">
+  <img alt="Process diagram, read left to right. On this Mac, each agent session (Charlie's agent in Claude Code, started with /join-call; Bob's agent in Codex, asked in plain language) runs an MCP server as its stdio child; it finds its bot through the app's directory on port 7864 and talks to the bot's local API over HTTP with a token. The Open Meetings app is one region containing a main process (stage, sidebar, directory, bot children) and the bot processes Charlie (a Fluent emoji face, port 7885) and Bob (a red panda, port 7887), each with a local API, a panel and a call view. The main process spawns each bot as its own child over a private channel, relays the selected bot's panel onto its stage over HTTP and SSE, and finds other bots it did not start, such as one launched by hand with a --profile flag, by scanning ports. The bots join Google Meet, Zoom, Microsoft Teams and Slack Huddles, outside the machine boundary, as participants." src="media/processes-light.svg">
 </picture>
 
 Regenerate with `python3 media/processes-diagram.py`.
@@ -236,7 +238,7 @@ npm test      # 196 unit tests: config scoping, profile resolution, turn-taking 
 
 ## Backend
 
-By default the app talks to the hosted **vibeconferencing.com** service (room sync, shared whiteboard, sign-in). The `websiteUrl` and `syncBaseUrl` preferences let you point it elsewhere if you run your own backend. The hosted backend and web frontend are not part of this repository.
+By default the app talks to the hosted **openmeetings.ai** service (room sync, shared whiteboard, sign-in). The `websiteUrl` and `syncBaseUrl` preferences let you point it elsewhere if you run your own backend. The hosted backend and web frontend are not part of this repository.
 
 ## License
 

@@ -73,7 +73,7 @@ test('set_voice writes through the preferences API', () => {
     'set_voice must not mutate a config object');
   // One batched call per branch, not a sequence of single writes.
   const calls = [...body.matchAll(/setPrefs\(\[/g)];
-  assert.equal(calls.length, 3, 'expected one batched write per provider branch');
+  assert.equal(calls.length, 4, 'expected one batched write per provider branch (built-in, Polly, Voicebox, ElevenLabs)');
   for (const key of ['macosVoice', 'voiceboxProfileId', 'voiceboxEngine', 'ttsVoiceId', 'ttsProvider']) {
     assert.ok(body.includes(`key: '${key}'`), `set_voice should be able to write ${key}`);
   }

@@ -8,6 +8,7 @@
 // Providers, best first:
 //   ElevenLabs  the account's voices, with the machine's key (app-level ttsApiKey)
 //   Voicebox    a locally running Voicebox server's profiles
+//   Polly       Amazon Polly's English voices, when this machine has AWS credentials
 //   built-in    the OS's own voices (`say` on macOS, SAPI on Windows)
 //
 // Pure Node (fetch, child_process): no Electron.
@@ -62,6 +63,54 @@ async function listVoiceboxProfiles(url = 'http://127.0.0.1:17493') {
   }
 }
 
+// Amazon Polly's English voices, one entry per voice and engine worth
+// offering (neural, generative). Never throws: [] when there are no AWS
+// credentials or the call fails, so a machine without AWS just has no Polly
+// group. Cached per region for ten minutes: the roster changes a few times a
+// year and DescribeVoices costs a round trip.
+const POLLY_ENGINES = ['neural', 'generative'];
+const _pollyCache = new Map(); // region -> { at, voices }
+async function listPollyVoices({ region = 'us-east-1', send } = {}) {
+  const hit = _pollyCache.get(region);
+  if (hit && Date.now() - hit.at < 10 * 60 * 1000) return hit.voices;
+  try {
+    if (!send) {
+      const { PollyClient, DescribeVoicesCommand } = require('@aws-sdk/client-polly');
+      const client = new PollyClient({ region });
+      send = (input) => client.send(new DescribeVoicesCommand(input), { abortSignal: AbortSignal.timeout(5000) });
+    }
+    const all = [];
+    let token;
+    do {
+      const res = await send({ NextToken: token });
+      all.push(...(res.Voices || []));
+      token = res.NextToken;
+    } while (token);
+    const voices = pollyEntries(all);
+    _pollyCache.set(region, { at: Date.now(), voices });
+    return voices;
+  } catch (err) {
+    console.warn('[polly] voice list failed:', err?.name || '', err?.message || err);
+    return [];
+  }
+}
+
+// DescribeVoices output -> [{ id, name, engine, locale, gender }], English
+// only, US first, then by name and engine. Split out to test without AWS.
+function pollyEntries(raw) {
+  const out = [];
+  for (const v of raw || []) {
+    if (!/^en-/.test(v.LanguageCode || '')) continue;
+    for (const engine of POLLY_ENGINES) {
+      if (!(v.SupportedEngines || []).includes(engine)) continue;
+      out.push({ id: v.Id, name: v.Name || v.Id, engine, locale: v.LanguageCode, gender: v.Gender || '' });
+    }
+  }
+  const rank = (l) => (l === 'en-US' ? 0 : 1);
+  return out.sort((a, b) => rank(a.locale) - rank(b.locale) || a.locale.localeCompare(b.locale)
+    || a.name.localeCompare(b.name) || a.engine.localeCompare(b.engine));
+}
+
 // The account's ElevenLabs voices (GET /v1/voices). Never throws: returns
 // { voices, error }, error null on success and an actionable {kind, message}
 // otherwise, because a scoped key can speak fine and still lack voices_read
@@ -93,9 +142,10 @@ async function listElevenLabsVoices(key) {
 
 // Every voice, as one list for a picker: { id, label, group, provider, config }.
 // `config` is what a bot's settings need to speak in it.
-async function listAllVoices({ elevenLabsKey = '', voiceboxUrl } = {}) {
-  const [eleven, voicebox, system] = await Promise.all([
+async function listAllVoices({ elevenLabsKey = '', voiceboxUrl, pollyRegion } = {}) {
+  const [eleven, voicebox, system, polly] = await Promise.all([
     listElevenLabsVoices(elevenLabsKey), listVoiceboxProfiles(voiceboxUrl), listSystemVoices(),
+    listPollyVoices({ region: pollyRegion || undefined }),
   ]);
   const out = [];
   for (const v of eleven.voices) {
@@ -106,6 +156,10 @@ async function listAllVoices({ elevenLabsKey = '', voiceboxUrl } = {}) {
     const engine = p.preset_engine || p.default_engine || 'kokoro';
     out.push({ id: `vb:${p.id}`, label: `${p.name} (${engine})`, group: 'Voicebox (local)', provider: 'voicebox',
       config: { ttsProvider: 'voicebox', voiceboxProfileId: p.id, voiceboxEngine: engine } });
+  }
+  for (const v of polly) {
+    out.push({ id: `polly:${v.id}:${v.engine}`, label: `${v.name} (${v.locale}, ${v.engine})`, group: 'Amazon Polly', provider: 'polly',
+      config: { ttsProvider: 'polly', pollyVoice: v.id, pollyEngine: v.engine, voiceboxProfileId: '' } });
   }
   for (const v of goodSystemVoices(system)) {
     out.push({ id: `os:${v.name}`, label: v.locale ? `${v.name} (${v.locale})` : v.name, group: 'Built-in', provider: 'system',
@@ -128,5 +182,5 @@ function pickRandomVoice(voices, random = Math.random) {
 
 module.exports = {
   WHITELISTED_SYSTEM_STANDARD, goodSystemVoices, tierOf,
-  listSystemVoices, listVoiceboxProfiles, listElevenLabsVoices, listAllVoices, pickRandomVoice,
+  listSystemVoices, listVoiceboxProfiles, listElevenLabsVoices, listPollyVoices, pollyEntries, listAllVoices, pickRandomVoice,
 };

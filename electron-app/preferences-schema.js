@@ -516,7 +516,7 @@ const PREFERENCES = {
   ttsProvider: {
     type: 'string',
     default: '',
-    enum: ['', 'elevenlabs', 'macos-say', 'voicebox'],
+    enum: ['', 'elevenlabs', 'macos-say', 'voicebox', 'polly'],
     description:
       'Which text-to-speech engine renders the bot\'s voice. Empty = pick automatically ' +
       '(ElevenLabs when a key is set, otherwise the built-in OS voice). Set indirectly ' +
@@ -605,6 +605,31 @@ const PREFERENCES = {
     description:
       'Which engine renders the Voicebox profile (e.g. "kokoro"). Set alongside ' +
       'voiceboxProfileId by set_voice; a profile id without its engine will not speak.',
+  },
+  // Amazon Polly. Credentials are NOT a preference: the AWS SDK finds them on
+  // the machine (`aws login`, a profile, or an EC2 instance role).
+  pollyVoice: {
+    type: 'string',
+    default: '',
+    description:
+      'Amazon Polly voice id (e.g. "Joanna", "Matthew", "Ruth"), used when ttsProvider is "polly". ' +
+      'Use list_voices and set_voice rather than editing this directly.',
+  },
+  pollyEngine: {
+    type: 'string',
+    default: '',
+    enum: ['', 'neural', 'generative', 'long-form', 'standard'],
+    description:
+      'Which Polly engine renders pollyVoice. "neural" (the default) is the fastest good one, about ' +
+      '0.3s to first audio; "generative" sounds more natural and takes about 0.45s; "long-form" ' +
+      'is for narration and too slow for conversation. Not every voice has every engine.',
+  },
+  pollyRegion: {
+    type: 'string',
+    default: '',
+    description:
+      'AWS region Polly is called in. Empty = us-east-1, which has every engine. On an AWS box, ' +
+      'the box\'s own region saves a little network time if it has the engine you want.',
   },
   realtimeVoice: {
     type: 'boolean',

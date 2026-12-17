@@ -1106,6 +1106,16 @@ server.tool(
 // next restart", and was silently ignored forever. Don't reintroduce a file
 // write here; add the key to preferences-schema.js instead.
 
+// Amazon Polly's English voices, from the app (which has the AWS SDK and
+// would be the one speaking). [] when the machine has no AWS credentials.
+async function listPollyVoices() {
+  try {
+    const resp = await vfetch(`${BASE_URL}/api/polly-voices`);
+    const data = await resp.json();
+    return Array.isArray(data?.voices) ? data.voices : [];
+  } catch { return []; }
+}
+
 async function getPrefs() {
   try {
     const resp = await vfetch(`${BASE_URL}/api/preferences`);
@@ -1428,10 +1438,11 @@ server.tool(
 
     // Current voice, derived from the active provider.
     const usingVb = prefs.ttsProvider === 'voicebox' && prefs.voiceboxProfileId;
+    const usingPolly = prefs.ttsProvider === 'polly';
     const osLabel = process.platform === 'win32' ? 'Windows' : process.platform === 'darwin' ? 'macOS' : 'system';
     const usingSys = !usingVb && (prefs.ttsProvider === 'macos-say' || !isElevenLabsActive());
     const sysVoiceName = prefs.macosVoice || (process.platform === 'win32' ? 'the system default' : 'Daniel');
-    sections.push(`Current voice: ${usingVb ? `Voicebox profile ${prefs.voiceboxProfileId}` : usingSys ? `${sysVoiceName} (built-in ${osLabel})` : 'ElevenLabs (see below)'}`);
+    sections.push(`Current voice: ${usingPolly ? `Amazon Polly ${prefs.pollyVoice || 'Joanna'} (${prefs.pollyEngine || 'neural'})` : usingVb ? `Voicebox profile ${prefs.voiceboxProfileId}` : usingSys ? `${sysVoiceName} (built-in ${osLabel})` : 'ElevenLabs (see below)'}`);
 
     // Voicebox (local TTS) — listed first when the server is up (#340), matching
     // the settings picker's ordering.
@@ -1442,6 +1453,12 @@ server.tool(
         sections.push(`=== Voicebox voices (local) ===\n${lines.join('\n')}\nTo use one, call set_voice with its name or id.`);
       }
     } catch { /* voicebox not running — skip */ }
+
+    const polly = await listPollyVoices();
+    if (polly.length) {
+      const lines = polly.map((v) => `Polly ${v.id} (${v.engine}) — ${v.locale} ${v.gender.toLowerCase()}`);
+      sections.push(`=== Amazon Polly voices ===\n${lines.join('\n')}\nneural is fastest (about 0.3s to first audio); generative sounds more natural (about 0.45s). To use one, call set_voice with e.g. "Polly Joanna (neural)".`);
+    }
 
     if (isElevenLabsActive()) {
       try {
@@ -1491,7 +1508,7 @@ server.tool(
 // --- set_voice ---
 server.tool(
   "set_voice",
-  "Change the bot's text-to-speech voice. Use list_voices to see options. Pass the EXACT voice name — a built-in OS voice (e.g. 'Ava (Premium)' on macOS, 'Microsoft Zira Desktop' on Windows), an ElevenLabs voice name/ID, or a Voicebox profile name/id. Matched in that order; the chosen voice becomes primary (its provider is forced, so e.g. a built-in voice wins even with an ElevenLabs key set). Takes effect immediately and is saved to this bot's profile, so it persists after the call and across restarts.",
+  "Change the bot's text-to-speech voice. Use list_voices to see options. Pass the EXACT voice name — a built-in OS voice (e.g. 'Ava (Premium)' on macOS, 'Microsoft Zira Desktop' on Windows), an ElevenLabs voice name/ID, an Amazon Polly voice ('Polly Joanna (neural)'), or a Voicebox profile name/id. Matched built-in, Polly, Voicebox, ElevenLabs; the chosen voice becomes primary (its provider is forced, so e.g. a built-in voice wins even with an ElevenLabs key set). Takes effect immediately and is saved to this bot's profile, so it persists after the call and across restarts.",
   {
     voice: z.string().describe("Exact voice name. Built-in OS voice (macOS 'Ava (Premium)' / 'Samantha', Windows 'Microsoft Zira Desktop') or ElevenLabs voice name/ID."),
   },
@@ -1514,6 +1531,24 @@ server.tool(
           { key: 'ttsProvider', value: 'macos-say' }, // force the built-in voice as primary
         ]);
         return { content: [{ type: "text", text: `Voice changed to the built-in ${osLabel} voice "${sysMatch.name}". It's now your primary voice (ElevenLabs disabled until you switch back), effective immediately and saved to this bot's profile.` }] };
+      }
+
+      // Then Amazon Polly: "Polly Joanna", "Polly Ruth (generative)". The
+      // "Polly" prefix is required: Polly has a Brian, an Amy, a Matthew, and a
+      // bare name must keep meaning the ElevenLabs voice it always meant.
+      const pm = /^polly[: ]\s*([A-Za-z-]+)(?:\s*\((?:[^,)]*,\s*)?(neural|generative)\))?$/i.exec(voice.trim());
+      if (pm) {
+        const polly = await listPollyVoices();
+        const forId = polly.filter((v) => v.id.toLowerCase() === pm[1].toLowerCase());
+        const pick = forId.find((v) => v.engine === (pm[2] || 'neural').toLowerCase()) || forId[0];
+        if (pick) {
+          await setPrefs([
+            { key: 'pollyVoice', value: pick.id },
+            { key: 'pollyEngine', value: pick.engine },
+            { key: 'ttsProvider', value: 'polly' },
+          ]);
+          return { content: [{ type: "text", text: `Voice changed to Amazon Polly "${pick.id}" (${pick.engine}). It's now your primary voice, effective immediately and saved to this bot's profile.` }] };
+        }
       }
 
       // Then a Voicebox profile (by name or id) — local TTS, forces provider (#340).

@@ -122,6 +122,7 @@
     "afterPack": "./after-pack.js"
   },
   "dependencies": {
+    "@aws-sdk/client-polly": "^3.1192.0",
     "@vibeconferencing/calls": "file:../packages/calls",
     "electron-store": "^8.1.0",
     "electron-updater": "^6.3.9",

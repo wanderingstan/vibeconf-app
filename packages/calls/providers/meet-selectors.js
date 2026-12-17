@@ -407,6 +407,8 @@ const MEET = {
     // way forward, so the sweeper takes it. Matched on aria-label / text, never
     // on Google's rotating class names. Without this, guest joins stall on the
     // pre-join page until "join button not found" (60 s).
+    // Since 2026-12-17 the same button can also sit inline on the pre-join panel
+    // with no dialog at all ("Continue as guest", then "Or sign in to join").
     continueAsGuestText: 'continue as guest',
     // #61: Meet's idle-timeout prompt — "Are you still there?" with buttons
     // "Leave now" / "Stay in the call". Meet raises it when it sees no input

@@ -3,7 +3,7 @@ name: emoji-set
 description: Generate a themed avatar emoji set (plus matching call background) with nanobanana, and switch the bot to it
 argument-hint: "\"<theme description>\" [slug]   — or:  add <slug> <emoji> [<emoji> ...]"
 disable-model-invocation: true
-allowed-tools: Bash Read Write mcp__nanobanana__generate_image mcp__vibeconferencing__list_preferences mcp__vibeconferencing__set_preference mcp__vibeconferencing__list_call_instances
+allowed-tools: Bash Read Write mcp__nanobanana__generate_image mcp__openmeetings__list_preferences mcp__openmeetings__set_preference mcp__openmeetings__list_call_instances
 ---
 
 Generate a full replacement set of avatar-face images (a "skin" for the bot, like the

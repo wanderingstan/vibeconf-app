@@ -290,7 +290,7 @@ function warnIfPinMisleads(routed, instances) {
   warnedAboutPin = true;
   const pinned = instances.find((i) => i.port === PINNED_PORT);
   console.error(
-    `[vibeconferencing] This session's MCP config points at port ${PINNED_PORT}`
+    `[openmeetings] This session's MCP config points at port ${PINNED_PORT}`
     + (pinned ? ` (profile "${pinned.profile}")` : " (not running)")
     + `, but it is running in profile "${routed.instance.profile}"'s folder`
     + ` — using :${routed.instance.port}. A terminal started by hand inherits the`
@@ -410,7 +410,7 @@ const SERVER_INSTRUCTIONS = [
 ].join("\n\n");
 
 const server = new McpServer({
-  name: "vibeconferencing",
+  name: "openmeetings",
   version: "0.1.0",
 }, { instructions: SERVER_INSTRUCTIONS });
 

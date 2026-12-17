@@ -28,7 +28,7 @@ test('the agent dir is <userData>/agent, per profile', () => {
 test('the seeded settings carry a permissions.allow list', () => {
   const s = defaultBotSettings();
   assert.ok(Array.isArray(s.permissions.allow));
-  assert.ok(s.permissions.allow.includes('mcp__vibeconferencing__*'));
+  assert.ok(s.permissions.allow.includes('mcp__openmeetings__*'));
 });
 
 test('withTrustedProject sets the trust flag exactly like an accepted dialog', () => {
@@ -38,7 +38,7 @@ test('withTrustedProject sets the trust flag exactly like an accepted dialog', (
 
 test('it is non-destructive: other projects and top-level keys survive', () => {
   const before = {
-    mcpServers: { vibeconferencing: { command: 'node' } },
+    mcpServers: { openmeetings: { command: 'node' } },
     projects: {
       '/other': { hasTrustDialogAccepted: true, history: [1, 2] },
       '/base/agent': { history: ['x'] }, // pre-existing entry, not yet trusted
@@ -99,7 +99,7 @@ test('integration: creates + trusts the dir, preserves the rest of ~/.claude.jso
   const userData = mkdtempSync(join(tmpdir(), 'awud-'));
   const claudeJsonPath = join(home, '.claude.json');
   writeFileSync(claudeJsonPath, JSON.stringify({
-    mcpServers: { vibeconferencing: { command: 'node' } },
+    mcpServers: { openmeetings: { command: 'node' } },
     projects: { '/existing': { hasTrustDialogAccepted: true, history: [1, 2] } },
     someOtherKey: 42,
   }, null, 2));
@@ -109,7 +109,7 @@ test('integration: creates + trusts the dir, preserves the rest of ~/.claude.jso
     assert.ok(existsSync(join(dir, '.claude', 'settings.local.json')), 'settings seeded');
     assert.equal(j.projects[dir].hasTrustDialogAccepted, true, 'dir trusted');
     assert.deepEqual(j.projects['/existing'], { hasTrustDialogAccepted: true, history: [1, 2] }, 'existing project intact');
-    assert.ok(j.mcpServers.vibeconferencing, 'mcpServers intact');
+    assert.ok(j.mcpServers.openmeetings, 'mcpServers intact');
     assert.equal(j.someOtherKey, 42, 'unrelated keys intact');
   } finally { rmSync(home, { recursive: true, force: true }); rmSync(userData, { recursive: true, force: true }); }
 });

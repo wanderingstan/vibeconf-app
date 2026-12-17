@@ -6,6 +6,7 @@
 
 const fs = require('fs');
 const path = require('path');
+const { MCP_SERVER_NAME, LEGACY_MCP_SERVER_NAME } = require('./mcp-name.js');
 
 function tomlString(value) {
   return JSON.stringify(String(value));
@@ -38,7 +39,7 @@ function isTargetHeader(header, serverName) {
   return header === `mcp_servers.${serverName}` || header.startsWith(`mcp_servers.${serverName}.`);
 }
 
-function removeCodexServerBlock(content, serverName = 'vibeconferencing') {
+function removeCodexServerBlock(content, serverName = MCP_SERVER_NAME) {
   validateServerName(serverName);
   const lines = content.split(/\r?\n/);
   const kept = [];
@@ -54,7 +55,7 @@ function removeCodexServerBlock(content, serverName = 'vibeconferencing') {
   return kept.join('\n').replace(/\n{3,}/g, '\n\n').trimEnd();
 }
 
-function buildCodexMcpBlock({ serverName = 'vibeconferencing', command, args = [], env = {}, startupTimeoutSec = 120 }) {
+function buildCodexMcpBlock({ serverName = MCP_SERVER_NAME, command, args = [], env = {}, startupTimeoutSec = 120 }) {
   validateServerName(serverName);
   const envLines = Object.entries(env)
     .map(([key, value]) => `${key} = ${tomlString(value)}`)
@@ -106,23 +107,27 @@ function writeCodexConfig(configPath, content, existing, mtimeMs) {
   return backupPath;
 }
 
-function installCodexMcpConfig({ configPath, serverName = 'vibeconferencing', command, args, env }) {
+function installCodexMcpConfig({ configPath, serverName = MCP_SERVER_NAME, command, args, env }) {
   const { content: existing, readable, mtimeMs } = readCodexConfigSafe(configPath);
   if (!readable) return { ok: false, changed: false, reason: 'unreadable', configPath };
 
   const block = buildCodexMcpBlock({ serverName, command, args, env });
-  const next = [removeCodexServerBlock(existing, serverName), block].filter(Boolean).join('\n\n') + '\n';
+  // Also drop the block under the pre-rename name, so Codex doesn't get two servers.
+  let base = removeCodexServerBlock(existing, serverName);
+  if (serverName === MCP_SERVER_NAME) base = removeCodexServerBlock(base, LEGACY_MCP_SERVER_NAME);
+  const next = [base, block].filter(Boolean).join('\n\n') + '\n';
   if (existing === next) return { ok: true, changed: false, configPath };
 
   const backupPath = writeCodexConfig(configPath, next, existing, mtimeMs);
   return { ok: true, changed: true, configPath, backupPath };
 }
 
-function uninstallCodexMcpConfig({ configPath, serverName = 'vibeconferencing' }) {
+function uninstallCodexMcpConfig({ configPath, serverName = MCP_SERVER_NAME }) {
   const { content: existing, readable, mtimeMs } = readCodexConfigSafe(configPath);
   if (!readable) return { ok: false, changed: false, reason: 'unreadable', configPath };
 
-  const nextBase = removeCodexServerBlock(existing, serverName);
+  let nextBase = removeCodexServerBlock(existing, serverName);
+  if (serverName === MCP_SERVER_NAME) nextBase = removeCodexServerBlock(nextBase, LEGACY_MCP_SERVER_NAME);
   const next = nextBase ? `${nextBase}\n` : '';
   if (existing === next) return { ok: true, changed: false, configPath };
 
@@ -130,7 +135,7 @@ function uninstallCodexMcpConfig({ configPath, serverName = 'vibeconferencing' }
   return { ok: true, changed: true, configPath, backupPath };
 }
 
-function currentCodexMcpServerPath(content, serverName = 'vibeconferencing') {
+function currentCodexMcpServerPath(content, serverName = MCP_SERVER_NAME) {
   validateServerName(serverName);
   const lines = content.split(/\r?\n/);
   let inServer = false;

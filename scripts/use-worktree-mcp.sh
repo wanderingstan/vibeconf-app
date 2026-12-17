@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# use-worktree-mcp.sh — point Claude Code's vibeconferencing MCP server at THIS
+# use-worktree-mcp.sh — point Claude Code's openmeetings MCP server at THIS
 # checkout instead of the installed app.
 #
 # Why this exists: the app deliberately does NOT repoint the durable MCP config
@@ -50,9 +50,9 @@ import json, os, shutil, sys, time
 cfg, mode, target = os.environ['CFG'], os.environ['MODE'], os.environ['TARGET']
 d = json.load(open(cfg))
 try:
-    entry = d['mcpServers']['vibeconferencing']
+    entry = d['mcpServers']['openmeetings']
 except KeyError:
-    sys.exit('no mcpServers.vibeconferencing in ~/.claude.json')
+    sys.exit('no mcpServers.openmeetings in ~/.claude.json')
 
 current = entry['args'][0]
 if mode == 'status':

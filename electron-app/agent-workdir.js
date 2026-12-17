@@ -13,6 +13,7 @@
 // (#291) will live and, later, what the hosted model (#347) serves per profile.
 
 const path = require('path');
+const { MCP_TOOL_PREFIX, withRenamedAllows } = require('./mcp-name.js');
 
 // The agent working dir for a profile, given that profile's Electron userData dir.
 // For the default profile userData IS the base app dir; for a named profile it's
@@ -87,7 +88,7 @@ function normaliseAttendees(attendees, identityEmail = '') {
 
 // The bot's pre-approved tool allowlist, written to <agentDir>/.claude/settings.local.json.
 // Honored only because the dir is marked trusted (below). The MCP wildcard covers
-// the whole vibeconferencing server; if a Claude Code version doesn't expand the
+// the whole openmeetings server; if a Claude Code version doesn't expand the
 // wildcard it's simply ignored (no worse than today), and dangerousMode bypasses
 // prompts regardless. Kept minimal on purpose — this is the trust/plumbing fix,
 // not a policy statement.
@@ -95,7 +96,7 @@ function defaultBotSettings() {
   return {
     permissions: {
       allow: [
-        'mcp__vibeconferencing__*',
+        `${MCP_TOOL_PREFIX}*`,
         // After-call work writes into this directory — call notes, summaries,
         // receipts. By then the call is over and nobody is watching the
         // terminal, so a permission prompt would hang the wrap-up silently
@@ -107,6 +108,25 @@ function defaultBotSettings() {
       ],
     },
   };
+}
+
+// Seed <dir>/.claude/settings.local.json with defaultBotSettings() when absent.
+// When present, leave the user's edits alone except for one migration: allows
+// for the pre-rename server name (mcp__vibeconferencing__*) get their
+// openmeetings twins, or a bot folder made before the rename would stop at a
+// permission prompt on every tool. Returns 'seeded', 'migrated' or 'kept'.
+function ensureBotSettings(settingsPath, fsImpl = require('fs')) {
+  if (!fsImpl.existsSync(settingsPath)) {
+    fsImpl.writeFileSync(settingsPath, JSON.stringify(defaultBotSettings(), null, 2) + '\n');
+    return 'seeded';
+  }
+  let s;
+  try { s = JSON.parse(fsImpl.readFileSync(settingsPath, 'utf-8')); } catch { return 'kept'; }
+  const allow = withRenamedAllows(s?.permissions?.allow);
+  if (!allow) return 'kept';
+  s.permissions.allow = allow;
+  fsImpl.writeFileSync(settingsPath, JSON.stringify(s, null, 2) + '\n');
+  return 'migrated';
 }
 
 // Return a COPY of claudeJson with `projects[dir].hasTrustDialogAccepted = true`,
@@ -244,7 +264,7 @@ knowledge, the people it works with, things it should never do.
 }
 
 module.exports = {
-  agentDirFor, defaultBotSettings, withTrustedProject, isProjectTrusted, perProfileSubset,
+  agentDirFor, defaultBotSettings, ensureBotSettings, withTrustedProject, isProjectTrusted, perProfileSubset,
   defaultClaudeMd, afterCallSection,
   meetingsRootFor, meetingDirFor, meetingDirSlug, normaliseAttendees,
 };

@@ -7931,10 +7931,8 @@ function ensureAgentWorkdir() {
   try {
     fs.mkdirSync(path.join(agentDir, '.claude'), { recursive: true });
     const settingsPath = path.join(agentDir, '.claude', 'settings.local.json');
-    if (!fs.existsSync(settingsPath)) {
-      fs.writeFileSync(settingsPath, JSON.stringify(aw.defaultBotSettings(), null, 2) + '\n');
-      console.log('[electron] Seeded bot allowlist at', settingsPath);
-    }
+    const seeded = aw.ensureBotSettings(settingsPath);
+    if (seeded !== 'kept') console.log(`[electron] ${seeded === 'seeded' ? 'Seeded' : 'Migrated'} bot allowlist at`, settingsPath);
     // Seed the bot's personality CLAUDE.md (#305/#291) — auto-loaded as standing
     // instructions since the session starts in this dir. Only if absent.
     const claudeMdPath = path.join(agentDir, 'CLAUDE.md');
@@ -7978,9 +7976,7 @@ function ensureMeetingWorkdir(invitees) {
     const fresh = !fs.existsSync(dir);
     fs.mkdirSync(path.join(dir, '.claude'), { recursive: true });
     const settingsPath = path.join(dir, '.claude', 'settings.local.json');
-    if (!fs.existsSync(settingsPath)) {
-      fs.writeFileSync(settingsPath, JSON.stringify(aw.defaultBotSettings(), null, 2) + '\n');
-    }
+    aw.ensureBotSettings(settingsPath);
     // COPIED from the bot's own folder, not imported from it. A sibling cannot
     // read its way up the tree — that is the point of siblings — so the
     // personality has to be physically present here.
@@ -8771,7 +8767,12 @@ async function launchClaudeTerminal(meetCode, { onboardingCall = false, calendar
       } catch { /* none — the common case */ }
 
       // #301: only hand the agent a server that can start (chooseAgentMcpServer).
-      const fallback = inherited.vibeconferencing;
+      // The old name (before the Open Meetings rename) still counts as a
+      // fallback, but never rides along under its own key: it points at the
+      // primary app's port, the wrong-bot case this pin exists to prevent.
+      const { MCP_SERVER_NAME, LEGACY_MCP_SERVER_NAME } = require('./mcp-name.js');
+      const fallback = inherited[MCP_SERVER_NAME] || inherited[LEGACY_MCP_SERVER_NAME];
+      delete inherited[LEGACY_MCP_SERVER_NAME];
       const agentMcp = require('./agent-integration.js').chooseAgentMcpServer({
         ownPath: mcpServerPath,
         ownOk: fs.existsSync(mcpServerPath) && mcpServerDepsPresent(path.dirname(mcpServerPath)),
@@ -8792,7 +8793,7 @@ async function launchClaudeTerminal(meetCode, { onboardingCall = false, calendar
           // LAST, so it always wins. This entry is the entire reason the file
           // exists: the user-scoped one carries a fallback port pointing at the
           // PRIMARY app, so an unpinned session would drive the wrong bot.
-          vibeconferencing: agentMcp.server,
+          [MCP_SERVER_NAME]: agentMcp.server,
         },
       };
       const cfgPath = path.join(app.getPath('userData'), 'mcp-config.json');
@@ -9698,8 +9699,10 @@ function uninstallClaudeIntegration() {
   // Remove MCP server from ~/.claude.json
   try {
     const claudeJson = JSON.parse(fs.readFileSync(claudeJsonPath, 'utf-8'));
-    if (claudeJson.mcpServers?.vibeconferencing) {
-      delete claudeJson.mcpServers.vibeconferencing;
+    const { MCP_SERVER_NAME, LEGACY_MCP_SERVER_NAME } = require('./mcp-name.js');
+    if (claudeJson.mcpServers?.[MCP_SERVER_NAME] || claudeJson.mcpServers?.[LEGACY_MCP_SERVER_NAME]) {
+      delete claudeJson.mcpServers[MCP_SERVER_NAME];
+      delete claudeJson.mcpServers[LEGACY_MCP_SERVER_NAME];
       fs.writeFileSync(claudeJsonPath, JSON.stringify(claudeJson, null, 2) + '\n');
       console.log('[electron] Removed MCP config from ~/.claude.json');
     }
@@ -9810,7 +9813,8 @@ function isClaudeIntegrationInstalled() {
   const claudeJsonPath = path.join(home, '.claude.json');
   const { readClaudeConfigSafe } = require('./claude-config.js');
   const { config, readable } = readClaudeConfigSafe(claudeJsonPath);
-  return readable && !!config.mcpServers?.vibeconferencing;
+  const { MCP_SERVER_NAME } = require('./mcp-name.js');
+  return readable && !!config.mcpServers?.[MCP_SERVER_NAME];
 }
 
 function isCodexIntegrationInstalled() {
@@ -12878,7 +12882,7 @@ function createMainWindow() {
               message: 'Remove everything Vibeconferencing added to Claude Code?',
               detail:
                 'Removes all of it — leave no trace:\n' +
-                '• the vibeconferencing MCP server from ~/.claude.json\n' +
+                '• the openmeetings MCP server from ~/.claude.json\n' +
                 '• the join-call skill from ~/.claude/skills/\n' +
                 '• the agent-activity hook from ~/.claude/settings.json (and its script)\n\n' +
                 'It will NOT be reinstalled on the next launch. The app itself keeps working; ' +
@@ -12919,7 +12923,7 @@ function createMainWindow() {
               title: 'Uninstall Codex Integration',
               message: 'Remove the Vibeconferencing MCP server from Codex?',
               detail:
-                'Removes only the vibeconferencing MCP server block from ~/.codex/config.toml.\n\n' +
+                'Removes only the openmeetings MCP server block from ~/.codex/config.toml.\n\n' +
                 'It will NOT be reinstalled on the next launch. The app itself keeps working; ' +
                 'use "Install Codex Integration" to bring it back.',
             }).then(({ response }) => {

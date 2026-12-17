@@ -23,7 +23,7 @@ const tmpHome = () => fs.mkdtempSync(path.join(os.tmpdir(), 'codex-home-'));
 test('dry-run prints the mcp_servers block without writing anything', () => {
   const home = tmpHome();
   const out = run(['--dry-run', `--codex-home=${home}`, '--base-url=http://127.0.0.1:7866', '--bot-name=Codex']);
-  assert.match(out, /\[mcp_servers\.vibeconferencing\]/);
+  assert.match(out, /\[mcp_servers\.openmeetings\]/);
   assert.match(out, /command = "node"/);
   assert.match(out, /mcp-server\/server\.js/);
   assert.match(out, /VIBECONF_BASE_URL = "http:\/\/127\.0\.0\.1:7866"/);
@@ -36,7 +36,7 @@ test('install writes config.toml with the server block', () => {
   const home = tmpHome();
   run([`--codex-home=${home}`, '--base-url=http://127.0.0.1:7866', '--bot-name=Codex']);
   const toml = fs.readFileSync(path.join(home, 'config.toml'), 'utf-8');
-  assert.match(toml, /\[mcp_servers\.vibeconferencing\]/);
+  assert.match(toml, /\[mcp_servers\.openmeetings\]/);
   assert.match(toml, /VIBECONF_BASE_URL = "http:\/\/127\.0\.0\.1:7866"/);
 });
 
@@ -45,7 +45,7 @@ test('re-install updates in place (idempotent: one block, new values, backup kep
   run([`--codex-home=${home}`, '--base-url=http://127.0.0.1:7866', '--bot-name=Codex']);
   run([`--codex-home=${home}`, '--base-url=http://127.0.0.1:7877', '--bot-name=Codex2']);
   const toml = fs.readFileSync(path.join(home, 'config.toml'), 'utf-8');
-  const blocks = toml.match(/\[mcp_servers\.vibeconferencing\]/g) || [];
+  const blocks = toml.match(/\[mcp_servers\.openmeetings\]/g) || [];
   assert.equal(blocks.length, 1, 'must not duplicate the block on re-install');
   assert.match(toml, /VIBECONF_BASE_URL = "http:\/\/127\.0\.0\.1:7877"/);
   assert.match(toml, /VIBECONF_BOT_NAME = "Codex2"/);
@@ -60,5 +60,5 @@ test('preserves unrelated user config around our block', () => {
   const toml = fs.readFileSync(path.join(home, 'config.toml'), 'utf-8');
   assert.match(toml, /model = "o4"/);
   assert.match(toml, /\[other_section\]/);
-  assert.match(toml, /\[mcp_servers\.vibeconferencing\]/);
+  assert.match(toml, /\[mcp_servers\.openmeetings\]/);
 });

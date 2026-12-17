@@ -61,7 +61,8 @@ STAMP = datetime.datetime.now().strftime('%Y%m%dT%H%M%SZ')
 # What a bot legitimately needs. Without this, dontAsk denies everything and the
 # bot is unblocked but useless.
 BASELINE = [
-    "mcp__vibeconferencing__*",
+    "mcp__openmeetings__*",
+    "mcp__vibeconferencing__*",  # the server's name before the rename, for older app builds
     "Read", "Write", "Edit", "Glob", "Grep",
     "Bash",
     # The claude.ai Gmail connector. This is the reason the list exists: on

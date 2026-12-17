@@ -15,7 +15,7 @@ Options:
   --base-url=URL       Local app URL for this Codex instance (default: VIBECONF_BASE_URL or http://127.0.0.1:7865)
   --bot-name=NAME      Bot identity exposed to the MCP server (default: VIBECONF_BOT_NAME or Codex)
   --room-id=CODE       Optional default Meet room code (default: VIBECONF_ROOM_ID or empty)
-  --server-name=NAME   Codex MCP server name (default: vibeconferencing)
+  --server-name=NAME   Codex MCP server name (default: openmeetings)
   --codex-home=PATH    Codex home directory (default: CODEX_HOME or ~/.codex)
   --config=PATH        Codex config.toml path (default: <codex-home>/config.toml)
   --mcp-server=PATH    Path to mcp-server/server.js (default: this checkout)
@@ -108,7 +108,7 @@ function main() {
   const codexHome = path.resolve(args['codex-home'] || process.env.CODEX_HOME || path.join(os.homedir(), '.codex'));
   const configPath = path.resolve(args.config || path.join(codexHome, 'config.toml'));
   const mcpServerPath = path.resolve(args['mcp-server'] || path.join(repoRoot, 'mcp-server', 'server.js'));
-  const serverName = args['server-name'] || 'vibeconferencing';
+  const serverName = args['server-name'] || 'openmeetings';
   const baseUrl = validateBaseUrl(args['base-url'] || process.env.VIBECONF_BASE_URL || 'http://127.0.0.1:7865');
   const botName = args['bot-name'] || process.env.VIBECONF_BOT_NAME || 'Codex';
   const roomId = args['room-id'] || process.env.VIBECONF_ROOM_ID || '';

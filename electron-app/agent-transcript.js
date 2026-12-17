@@ -2,7 +2,7 @@
 // its events into compact one-line strings for the on-camera debug overlay.
 //
 // The driving Claude session reports its transcript_path to the local-server
-// (via the auto-installed PostToolUse hook on mcp__vibeconferencing__*). We tail
+// (via the auto-installed PostToolUse hook on mcp__openmeetings__*). We tail
 // that file and surface "what the agent is doing" — proof of life + an early
 // "gone off the rails" signal — alongside the existing debug stats. Gated by the
 // same `debugOverlay` toggle, so it's testing-only and never bot-controllable.
@@ -59,7 +59,7 @@ function shortPath(p) {
   return String(p || '').split('/').slice(-2).join('/');
 }
 
-// "mcp__vibeconferencing__update_whiteboard" -> "update_whiteboard"; plain tool
+// "mcp__openmeetings__update_whiteboard" -> "update_whiteboard"; plain tool
 // names pass through. Keeps the overlay readable.
 function prettyToolName(name) {
   const n = String(name || '?');

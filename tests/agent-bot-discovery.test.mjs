@@ -130,7 +130,7 @@ test('main.js uses it where a named bot writes its agent\'s MCP config, and show
   const main = read('electron-app/main.js');
   assert.match(main, /chooseAgentMcpServer\(\{/);
   assert.match(main, /ownOk: fs\.existsSync\(mcpServerPath\) && mcpServerDepsPresent\(path\.dirname\(mcpServerPath\)\)/);
-  assert.match(main, /vibeconferencing: agentMcp\.server,/);
+  assert.match(main, /\[MCP_SERVER_NAME\]: agentMcp\.server,/);
   assert.match(main, /broadcastError\(agentMcp\.warning\)/);
 });
 

@@ -62,7 +62,7 @@ const APPLY_LABELS = process.argv.includes('--apply-labels');
 // pulled in so cross-repo duplicates and clusters are visible, but they don't get to
 // dominate the ranking. The prompt is told which is which.
 const REPOS = (process.env.VIBECONF_TRIAGE_REPOS
-  || 'wanderingstan/vibeconf-app,wanderingstan/vibeconferencing').split(',').map((s) => s.trim()).filter(Boolean);
+  || 'wanderingstan/openmeetings,wanderingstan/openmeetings-web').split(',').map((s) => s.trim()).filter(Boolean);
 const DETAIL_N = Number(process.env.VIBECONF_TRIAGE_DETAIL || 120);
 const MODEL = process.env.VIBECONF_TRIAGE_MODEL || 'opus';
 const VAULT = process.env.VIBECONF_VAULT
@@ -283,8 +283,8 @@ function runSurvey(payload) {
   if (!bin) { log('no claude binary found — cannot run the survey'); return null; }
   const prompt = [
     'You are running the MORNING BACKLOG SURVEY for "Vibeconferencing" — an Electron',
-    'app where AI bots join Google Meet and Slack calls (repo wanderingstan/vibeconf-app),',
-    'plus a companion website at vibeconferencing.com (repo wanderingstan/vibeconferencing:',
+    'app where AI bots join Google Meet and Slack calls (repo wanderingstan/openmeetings),',
+    'plus a companion website at vibeconferencing.com (repo wanderingstan/openmeetings-web:',
     'shared whiteboard, auth, room URLs).',
     '',
     'Below the ===== INPUT ===== marker: last night\'s automated test results, the full',

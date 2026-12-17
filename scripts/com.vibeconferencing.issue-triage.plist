@@ -49,7 +49,7 @@
          vibeconferencing (the website) rides along so cross-repo duplicates and
          blockers are visible, but it does not get to dominate the ranking. -->
     <key>VIBECONF_TRIAGE_REPOS</key>
-    <string>wanderingstan/vibeconf-app,wanderingstan/vibeconferencing</string>
+    <string>wanderingstan/openmeetings,wanderingstan/openmeetings-web</string>
   </dict>
 
   <key>ProgramArguments</key>

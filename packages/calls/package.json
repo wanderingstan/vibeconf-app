@@ -5,13 +5,13 @@
   "description": "Join, speak, hear, chat and screen share in Meet, Zoom, Teams, Slack huddles, WhatsApp, Telegram and phone calls, as a participant",
   "license": "MIT",
   "author": "Stan James <stan@wanderingstan.com>",
-  "homepage": "https://github.com/wanderingstan/vibeconf-app/tree/main/packages/calls#readme",
+  "homepage": "https://github.com/wanderingstan/openmeetings/tree/main/packages/calls#readme",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/wanderingstan/vibeconf-app.git",
+    "url": "git+https://github.com/wanderingstan/openmeetings.git",
     "directory": "packages/calls"
   },
-  "bugs": "https://github.com/wanderingstan/vibeconf-app/issues",
+  "bugs": "https://github.com/wanderingstan/openmeetings/issues",
   "main": "index.js",
   "types": "index.d.ts",
   "exports": {

@@ -26,7 +26,7 @@
 # cut a candidate, that run tests it — then run this.
 set -u
 
-REPO="wanderingstan/vibeconf-app"
+REPO="wanderingstan/openmeetings"
 RESULTS_DIR="${RESULTS_DIR:-$HOME/vibeconf-test-results}"
 FORCE=0
 ASSUME_YES=0

@@ -12,7 +12,7 @@
     - vibeconferencing.com/api (copied into the website repo's public/api/)
     - http://127.0.0.1:<port>/docs, served by any running bot
 
-  The spec it renders is docs/api/openapi.yaml in wanderingstan/vibeconf-app.
+  The spec it renders is docs/api/openapi.yaml in wanderingstan/openmeetings.
   Hosted, it fetches that file from GitHub so the page never goes stale;
   app-served, it reads the bundled copy next to it.
 
@@ -115,14 +115,14 @@
       <nav class="links">
         <a href="#tag/discovery">Skip to the endpoints ↓</a>
         <a id="specLink" href="openapi.yaml" download="vibeconferencing-openapi.yaml">Download openapi.yaml</a>
-        <a href="https://github.com/wanderingstan/vibeconf-app/tree/main/docs/api" target="_blank" rel="noopener">Guides on GitHub</a>
+        <a href="https://github.com/wanderingstan/openmeetings/tree/main/docs/api" target="_blank" rel="noopener">Guides on GitHub</a>
       </nav>
     </div>
     <div id="state">
       <span class="dot" id="dot"></span>
       <span id="msg">Looking for the app on this machine…</span>
       <span id="installUi" class="hidden">
-        <a class="btn primary" href="https://github.com/wanderingstan/vibeconf-app/releases/latest" target="_blank" rel="noopener">Install the app to try it live</a>
+        <a class="btn primary" href="https://github.com/wanderingstan/openmeetings/releases/latest" target="_blank" rel="noopener">Install the app to try it live</a>
         <span class="hint">macOS, Windows, Linux. This page keeps checking.</span>
       </span>
       <span id="connectUi" class="hidden">
@@ -151,7 +151,7 @@
   const DIRECTORY = qs.get('directory') || 'http://127.0.0.1:7864';
   const SPEC = qs.get('spec') || (local
     ? '/docs/openapi.yaml'
-    : 'https://raw.githubusercontent.com/wanderingstan/vibeconf-app/main/docs/api/openapi.yaml');
+    : 'https://raw.githubusercontent.com/wanderingstan/openmeetings/main/docs/api/openapi.yaml');
 
   const $ = (id) => document.getElementById(id);
   const saved = (() => { try { return JSON.parse(localStorage.getItem(LS) || 'null'); } catch { return null; } })();

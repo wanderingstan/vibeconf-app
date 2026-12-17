@@ -32,7 +32,7 @@
 # reads worse, because the bot looks present but inert. A baseline is added and
 # any existing rules are preserved.
 #
-# See wanderingstan/vibeconf-app#634 for making this a first-class app setting
+# See wanderingstan/openmeetings#634 for making this a first-class app setting
 # instead of hand-applied file state.
 #
 # Idempotent: safe to re-run.

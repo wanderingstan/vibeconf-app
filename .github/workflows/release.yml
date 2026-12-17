@@ -92,9 +92,9 @@
 # If you ever see the mismatch on a published release, renaming the asset fixes
 # it without a re-upload (sha512 covers content, not filename):
 #
-#     id=$(gh api repos/wanderingstan/vibeconf-app/releases/tags/vX --jq \
+#     id=$(gh api repos/wanderingstan/openmeetings/releases/tags/vX --jq \
 #          '.assets[]|select(.name|endswith(".exe"))|.id')
-#     gh api -X PATCH repos/wanderingstan/vibeconf-app/releases/assets/$id \
+#     gh api -X PATCH repos/wanderingstan/openmeetings/releases/assets/$id \
 #          -f name='Open-Meetings-Setup-X.exe'
 #
 # Usage (clean semver — NO -beta suffix, and no -rc either; see THE TWO-TRACK

@@ -85,14 +85,14 @@ info:
     internal to the app and may change without notice.
   license:
     name: MIT
-    url: https://github.com/wanderingstan/vibeconf-app/blob/main/LICENSE
+    url: https://github.com/wanderingstan/openmeetings/blob/main/LICENSE
   contact:
     name: Vibeconferencing
-    url: https://github.com/wanderingstan/vibeconf-app
+    url: https://github.com/wanderingstan/openmeetings
 
 externalDocs:
   description: Guides, the platform matrix and the MCP tool mapping
-  url: https://github.com/wanderingstan/vibeconf-app/tree/main/docs/api
+  url: https://github.com/wanderingstan/openmeetings/tree/main/docs/api
 
 servers:
   - url: http://127.0.0.1:{port}

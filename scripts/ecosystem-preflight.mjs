@@ -203,7 +203,7 @@ async function checkSession() {
 // unreachable the run does not fail — it quietly tests YESTERDAY's build while
 // the digest reports a version it did not actually install.
 async function checkReleases() {
-  const r = await http('https://api.github.com/repos/wanderingstan/vibeconf-app/releases?per_page=1',
+  const r = await http('https://api.github.com/repos/wanderingstan/openmeetings/releases?per_page=1',
     { headers: { 'User-Agent': 'vibeconf-preflight', Accept: 'application/vnd.github+json' } });
   if (!r.ok) return add('github releases', 'down', `unreachable — ${r.error}`);
   if (r.status !== 200) return add('github releases', 'down', `HTTP ${r.status} — the DMG self-update will be skipped`);

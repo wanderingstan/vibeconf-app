@@ -82,7 +82,7 @@ the app is actually showing.
 ## Setting up a new box (once per person)
 
 The AMI carries the software. It deliberately does NOT carry anyone's identity,
-so each box needs its own logins. See wanderingstan/vibeconferencing#508.
+so each box needs its own logins. See wanderingstan/openmeetings-web#508.
 
 1. `vibeconf-attach --screen`, connect with Screen Sharing.
 2. In the app, **sign in to vibeconferencing.com** and **connect Calendar

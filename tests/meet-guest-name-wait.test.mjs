@@ -7,9 +7,14 @@
 // second later; the join clicked "Join now" with the field empty; and both bots
 // sat on the pre-join screen without ever asking to be admitted.
 //
+// 2026-12-17 nightly on v0.8.75: Meet moved the choice out of the dialog. The
+// pre-join panel itself carried "Continue as guest" and "Or sign in to join",
+// with no [role=dialog] on the page. The dialog-only search found nothing, the
+// field never came, and every guest bot stalled at "join button not found".
+//
 // These run the provider's REAL clickContinueAsGuest and findNameInput,
 // sliced out of the source, against a fake page where the field only appears
-// once the dialog's button is clicked.
+// once the guest button (in a dialog, or inline on the panel) is clicked.
 //
 // Run: node --test tests/meet-guest-name-wait.test.mjs
 
@@ -34,14 +39,18 @@ const SRC = provider.slice(start, end);
 
 // A pre-join page. With `guestDialog`, the field is absent until "Continue as
 // guest" is clicked, and then shows up `renderMs` later, as Meet does.
-function page({ guestDialog, renderMs = 300, field = true }) {
+// With `inline`, the guest button sits on the page itself and no dialog exists
+// (the 2026-12-17 layout); it stays rendered after the click, as a panel button
+// can, so only the field appearing may stop further clicks.
+function page({ guestDialog, inline = false, renderMs = 300, field = true }) {
   const visible = { offsetParent: {}, getBoundingClientRect: () => ({ width: 10, height: 10 }) };
-  const state = { dialogUp: guestDialog, fieldUp: field && !guestDialog, clicks: 0 };
+  const gated = guestDialog || inline;
+  const state = { dialogUp: guestDialog, fieldUp: field && !gated, clicks: 0 };
   const input = { placeholder: 'Your name' };
   const guestBtn = {
     ...visible,
-    textContent: 'Continue as guest →',
-    getAttribute: () => '',
+    textContent: inline ? 'Continue as guestarrow_forward' : 'Continue as guest →',
+    getAttribute: (a) => (inline && a === 'aria-label' ? 'Continue as guest' : ''),
     click() {
       state.clicks++;
       state.dialogUp = false;
@@ -54,7 +63,14 @@ function page({ guestDialog, renderMs = 300, field = true }) {
   };
   const document = {
     querySelector: (sel) => (state.fieldUp && MEET.join.nameInputs.includes(sel) ? input : null),
-    querySelectorAll: (sel) => (sel === MEET.modals.anyDialog && state.dialogUp ? [dialog] : []),
+    querySelectorAll: (sel) => {
+      if (sel === MEET.modals.anyDialog) return state.dialogUp ? [dialog] : [];
+      if (sel === 'button, [role="button"]') {
+        const signIn = { ...visible, textContent: 'Sign in with Google', getAttribute: () => '', click() {} };
+        return inline ? [{ ...visible, textContent: 'More options', getAttribute: () => '', click() {} }, guestBtn, signIn] : [];
+      }
+      return [];
+    },
   };
   const ctx = {
     document, MEET, console: { log() {}, warn() {} },
@@ -62,7 +78,7 @@ function page({ guestDialog, renderMs = 300, field = true }) {
     delay: (ms) => new Promise((r) => setTimeout(r, ms)),
     Date, setTimeout,
   };
-  runInNewContext(SRC + '\nthis.findNameInput = findNameInput; this.NAME_INPUT_WAIT_MS = NAME_INPUT_WAIT_MS;', ctx);
+  runInNewContext(SRC + '\nthis.findNameInput = findNameInput; this.clickContinueAsGuest = clickContinueAsGuest; this.NAME_INPUT_WAIT_MS = NAME_INPUT_WAIT_MS;', ctx);
   return { ctx, state, input };
 }
 
@@ -97,4 +113,25 @@ test('guest mode where the field never comes: gives up after the wait, not forev
   const took = Date.now() - t0;
   assert.ok(took >= ctx.NAME_INPUT_WAIT_MS - 50 && took < ctx.NAME_INPUT_WAIT_MS + 1500,
     `should stop near the ${ctx.NAME_INPUT_WAIT_MS}ms deadline (took ${took}ms)`);
+});
+
+test('inline layout (no dialog): clicks the panel\'s "Continue as guest", then finds the field', async () => {
+  const { ctx, state, input } = page({ guestDialog: false, inline: true });
+  const found = await ctx.findNameInput({ wait: true });
+  assert.equal(found, input, 'the 2026-12-17 layout must not stall at "join button not found"');
+  assert.equal(state.clicks, 1, 'clicks the inline guest button once, not "Sign in with Google"');
+});
+
+test('inline layout: once the field is up, the modal sweep leaves the button alone', async () => {
+  const { ctx, state } = page({ guestDialog: false, inline: true, renderMs: 0 });
+  assert.equal(ctx.clickContinueAsGuest(), true);
+  await new Promise((r) => setTimeout(r, 20));
+  for (let i = 0; i < 5; i++) assert.equal(ctx.clickContinueAsGuest(), false);
+  assert.equal(state.clicks, 1, 'the sweep runs all call long and must not keep clicking');
+});
+
+test('inline layout, account mode: one look, never clicks', async () => {
+  const { ctx, state } = page({ guestDialog: false, inline: true });
+  assert.equal(await ctx.findNameInput({ wait: false }), null);
+  assert.equal(state.clicks, 0);
 });

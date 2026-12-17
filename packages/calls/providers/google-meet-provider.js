@@ -267,18 +267,34 @@ let _guestDialogClicked = false;
 // see this dialog, so it can't downgrade an account join. Called from the modal
 // sweep AND from autoJoin's name step: the "Your name" field only exists once
 // this dialog is gone, so the join flow can't leave it to the sweep's timing.
+//
+// Two layouts. Until 2026-12-15 the choice came as a dialog. From 2026-12-17
+// Meet also puts it inline on the pre-join panel ("Continue as guest", then
+// "Or sign in to join"), with no dialog anywhere, and guest joins stalled at
+// "join button not found" because only dialogs were searched. So: a dialog's
+// button first, then the same button anywhere on the page, but only while the
+// "Your name" field is absent. The field is what the button reveals, so once it
+// is up the inline button has done its job, and the modal sweep (which runs all
+// call long) can't keep clicking it.
 function clickContinueAsGuest() {
   const want = MEET.modals.continueAsGuestText;
-  const gdlg = [...document.querySelectorAll(MEET.modals.anyDialog)].find(isVisible);
-  if (!gdlg) return false;
   // startsWith, not ===: the visible label carries an arrow ("Continue as guest →").
-  const btn = [...gdlg.querySelectorAll('button, [role="button"]')].filter(isVisible).find((b) =>
+  const isGuestBtn = (b) =>
     (b.getAttribute('aria-label') || '').trim().toLowerCase().startsWith(want) ||
-    (b.textContent || '').trim().toLowerCase().startsWith(want));
+    (b.textContent || '').trim().toLowerCase().startsWith(want);
+  const gdlg = [...document.querySelectorAll(MEET.modals.anyDialog)].find(isVisible);
+  let btn = gdlg
+    ? [...gdlg.querySelectorAll('button, [role="button"]')].filter(isVisible).find(isGuestBtn)
+    : null;
+  let where = 'the sign-in-or-guest dialog';
+  if (!btn && !MEET.join.nameInputs.some((sel) => document.querySelector(sel))) {
+    btn = [...document.querySelectorAll('button, [role="button"]')].filter(isVisible).find(isGuestBtn) || null;
+    where = 'the pre-join panel (inline)';
+  }
   if (!btn) return false;
   btn.click();
   _guestDialogClicked = true;
-  console.log('[electron-meet] Clicked "Continue as guest" on the sign-in-or-guest dialog');
+  console.log(`[electron-meet] Clicked "Continue as guest" on ${where}`);
   return true;
 }
 

@@ -193,17 +193,38 @@ function staleSessionCacheKey(before, after) {
 //
 // Sessions live in ~/.claude/projects/<cwd with non-alphanumerics as dashes>/<id>.jsonl.
 // That layout is undocumented, which is why the check only ever acts on POSITIVE
-// evidence: the project directory exists AND the id is not in it. If the
-// directory is missing — including because the CLI changed how it names them —
-// this says nothing and the caller passes --resume through unchanged. Being
-// wrong then costs a failed launch, exactly what happens today; being wrong the
-// other way would silently drop a session the bot could have resumed.
+// evidence that the id is gone:
+//   - the project directory exists AND the id is not in it, or
+//   - the project directory is missing, but other projects in ~/.claude/projects
+//     hold <uuid>.jsonl files, so the layout is the one this expects and this
+//     cwd simply has no sessions. Claude Code prunes old transcripts, and a
+//     cached id outlives them; on 2026-12-15 that launched a bot whose agent
+//     exited at once with "No conversation found".
+// With no such evidence (no projects folder, or one in an unfamiliar shape,
+// e.g. because the CLI changed how it names them) this says nothing and the
+// caller passes --resume through unchanged. Being wrong then costs a failed
+// launch; being wrong the other way would silently drop a session the bot
+// could have resumed.
+const SESSION_FILE_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.jsonl$/i;
+
+function projectsLayoutKnown(root, fs, path) {
+  let names;
+  try { names = fs.readdirSync(root); } catch { return false; }
+  for (const n of names.slice(0, 200)) {
+    try {
+      if (fs.readdirSync(path.join(root, n)).some((f) => SESSION_FILE_RE.test(f))) return true;
+    } catch { /* not a folder */ }
+  }
+  return false;
+}
+
 function sessionExists(sessionId, cwd, { fs = require('fs'), path = require('path'), home = process.env.HOME || process.env.USERPROFILE } = {}) {
   const id = resolveSessionId(sessionId);
   if (!id || !cwd || !home) return true;
   try {
-    const dir = path.join(home, '.claude', 'projects', String(cwd).replace(/[^A-Za-z0-9]/g, '-'));
-    if (!fs.existsSync(dir)) return true; // can't tell — assume resumable
+    const root = path.join(home, '.claude', 'projects');
+    const dir = path.join(root, String(cwd).replace(/[^A-Za-z0-9]/g, '-'));
+    if (!fs.existsSync(dir)) return !projectsLayoutKnown(root, fs, path);
     return fs.existsSync(path.join(dir, `${id}.jsonl`));
   } catch {
     return true; // can't tell

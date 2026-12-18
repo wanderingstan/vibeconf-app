@@ -261,3 +261,30 @@ test('auditioning a Polly voice in the picker can use the hosted relay', () => {
   assert.match(handler, /pollySource: store\.get\('pollySource'\)/);
   assert.match(handler, /preview\.hostedPolly = tts\.hostedPolly/);
 });
+
+test('a network blip under a hosted request is retried once, not a switch to the built-in voice', async () => {
+  const tts = new TTSProvider({ pollySource: 'hosted' });
+  tts.hostedPolly = HOSTED;
+  const answers = [
+    { status: 0, buffer: null, json: null, error: 'net::ERR_NETWORK_CHANGED' },
+    { status: 200, buffer: new Uint8Array([7, 7]).buffer, json: null },
+  ];
+  let calls = 0;
+  tts.pollyRelay = async () => answers[calls++];
+  const buf = await tts._pollyHosted('a line said mid-roam');
+  assert.equal(calls, 2);
+  assert.deepEqual([...new Uint8Array(buf)], [7, 7]);
+  assert.equal(tts.hostedPolly, HOSTED, 'a blip leaves hosted voices on');
+
+  // Only once: a network that stays down still fails, so the caller falls back.
+  calls = 0;
+  tts.pollyRelay = async () => { calls++; return { status: 0, error: 'net::ERR_NETWORK_CHANGED' }; };
+  await assert.rejects(() => tts._pollyHosted('again'), /could not reach openmeetings\.ai/);
+  assert.equal(calls, 2);
+
+  // A timeout is not retried: 20 seconds have gone already.
+  calls = 0;
+  tts.pollyRelay = async () => { calls++; return { status: 0, error: 'timed out' }; };
+  await assert.rejects(() => tts._pollyHosted('slow'), /timed out/);
+  assert.equal(calls, 1);
+});

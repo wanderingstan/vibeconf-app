@@ -122,6 +122,12 @@ function pollyErrorMessage(err, { pollyVoice, pollyEngine, pollyRegion } = {}) {
 
 // The relay's refusals, in words (its `error` field is already written for
 // people; this only covers the cases with no body).
+// Network errors worth one retry: the connection went away under the
+// request, rather than the site saying no or never answering.
+function isTransientNetError(message) {
+  return /ERR_NETWORK_CHANGED|ERR_CONNECTION_RESET|ERR_CONNECTION_CLOSED|ERR_CONNECTION_ABORTED|ERR_NETWORK_IO_SUSPENDED|ERR_INTERNET_DISCONNECTED|ERR_NAME_NOT_RESOLVED|ECONNRESET/.test(String(message || ''));
+}
+
 function hostedPollyMessage(r) {
   if (r?.json?.error) return `Amazon voices: ${r.json.error}`;
   if (r?.status === 401) return 'Amazon voices: sign in to openmeetings.ai to use them.';
@@ -659,7 +665,17 @@ class TTSProvider {
   async _pollyHosted(text) {
     if (!this.pollyRelay) throw new Error(hostedPollyMessage({ status: 401 }));
     const engine = this.pollyEngine === 'neural' ? 'neural' : 'generative';
-    const r = await this.pollyRelay({ text, voice: this.pollyVoice, engine });
+    let r = await this.pollyRelay({ text, voice: this.pollyVoice, engine });
+    // Chromium cancels requests in flight whenever a network interface
+    // changes (Wi-Fi roaming, a VPN or Tailscale reconnecting, a rotated IPv6
+    // address), and macOS does that often. One quick retry keeps the bot's
+    // voice instead of switching it to the built-in one for that line.
+    // Not on a timeout: 20s has passed already, and a second wait is worse
+    // than the fallback.
+    if (r?.status === 0 && isTransientNetError(r.error)) {
+      await new Promise((res) => setTimeout(res, 300));
+      r = await this.pollyRelay({ text, voice: this.pollyVoice, engine });
+    }
     if (r?.status === 200 && r.buffer) return r.buffer;
     // Out of allowance or signed out: stop auto choosing Polly until main.js
     // hears otherwise from the site, so the next line goes straight to the

@@ -113,7 +113,7 @@ function seedNewBot(profilesRoot, profileName, { adopt = null, overrides = null,
       // call is not.
       seeded.agentSessionAuto = false;
     }
-    fs.writeFileSync(file, JSON.stringify(seeded, null, 2));
+    fs.writeFileSync(file, JSON.stringify(seeded, null, 2), { mode: 0o600 });
     log.log('[new-bot] New bot', profileName, 'named', botName,
       adopt ? `(adopting session ${JSON.stringify(adopt.session)} in ${adopt.workdir})` : '');
   } catch (err) {

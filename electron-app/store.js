@@ -55,7 +55,11 @@ class Store {
       // profile instances read concurrently (#366). The pid suffix keeps two
       // instances' temp files from colliding.
       const tmpPath = `${this.filePath}.${process.pid}.tmp`;
-      fs.writeFileSync(tmpPath, JSON.stringify(this.data, null, 2));
+      // 0600: this file can hold API keys, a sign-in cookie and call
+      // passcodes, and 127.0.0.1 is not the only thing accounts on one machine
+      // share. The rename carries the mode over, so a file written before
+      // this was added is tightened on its next save.
+      fs.writeFileSync(tmpPath, JSON.stringify(this.data, null, 2), { mode: 0o600 });
       fs.renameSync(tmpPath, this.filePath);
       try {
         const st = fs.statSync(this.filePath);

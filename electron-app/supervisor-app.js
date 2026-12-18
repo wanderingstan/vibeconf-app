@@ -81,6 +81,8 @@ let store = null;
 let pollTimer = null;
 let paths = null;
 let directory = null;
+let directoryToken = null;      // bearer token for /api/launch (startDirectory)
+let directoryTokenPath = null;
 // Set once a quit is genuinely intended, so the close handler stops intercepting.
 let quitting = false;
 // Set once the bots have been asked to stop, by the quit itself or by an
@@ -722,6 +724,24 @@ async function deleteBot(name) {
 function startDirectory() {
   const http = require('http');
   const port = supervisorPort();
+  // The token for /api/launch, written where a bot's own token goes
+  // (local-token.js reads it by port). VIBECONF_REQUIRE_TOKEN=0 turns it off
+  // along with the bots' own. If the file cannot be written no bot could
+  // present it, so the check is skipped rather than locking every bot out.
+  if (process.env.VIBECONF_REQUIRE_TOKEN !== '0') {
+    try {
+      const fs = require('fs');
+      const dir = path.join(require('os').homedir(), '.vibeconferencing', 'local-tokens');
+      const token = require('crypto').randomBytes(24).toString('hex');
+      fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+      directoryTokenPath = path.join(dir, `${port}.token`);
+      try { fs.unlinkSync(directoryTokenPath); } catch { /* none yet */ }
+      fs.writeFileSync(directoryTokenPath, token, { mode: 0o600 });
+      directoryToken = token;
+    } catch (err) {
+      console.warn('[supervisor] could not write the directory token, /api/launch stays open:', err.message);
+    }
+  }
 
   directory = http.createServer(async (req, res) => {
     const send = (code, body) => {
@@ -734,6 +754,10 @@ function startDirectory() {
     // The running bots' origins are allowed so /docs on any port can ask.
     const botOrigins = botChildren.names().map((n) => botChildren.get(n)).map((c) => c && c.port).filter(Boolean).map((p) => `http://127.0.0.1:${p}`);
     require('./docs-origins.js').applyCors(req, res, { extra: botOrigins });
+    // Before anything else: no page in a browser may drive this (see
+    // local-request-guard.js). Reads stay open to local callers; they carry
+    // nothing a page could read without the CORS headers above.
+    if (require('./local-request-guard.js').refuse(req, res, { extraOrigins: botOrigins })) return;
     if (req.method === 'OPTIONS') { res.writeHead(204); res.end(); return; }
     try {
       if (url.pathname === '/api/instances') {
@@ -796,14 +820,29 @@ function startDirectory() {
         return send(200, { ok: true, value: value === undefined ? null : value });
       }
       // Put a running bot's panel on the window's stage (#301 one-window spike).
-      if (url.pathname === '/api/select' && req.method === 'POST') {
+      if ((url.pathname === '/api/select' || url.pathname.startsWith('/api/select/')) && req.method === 'POST') {
         // No profile means the default bot: what /join-call asks for when the
         // user named none and no bot is running (mcp-server/join-call-skill.md).
-        const name = url.searchParams.get('profile') || paths.defaultProfile;
+        // The profile may ride in the path (/api/select/<profile>): the skill
+        // uses that form so its one pre-approved command needs no quoting.
+        const inPath = decodeURIComponent(url.pathname.slice('/api/select/'.length));
+        const name = inPath || url.searchParams.get('profile') || paths.defaultProfile;
         if (!name) return send(400, { ok: false, error: 'profile is required' });
         return send(200, await showBot(name));
       }
       if (url.pathname === '/api/launch' && req.method === 'POST') {
+        // Starting a bot and sending it into a call is the one thing here that
+        // acts, so it takes this directory's token, the same way a bot's own
+        // API does: a 0600 file only this user can read. 127.0.0.1 is shared by
+        // every account on the machine, and the token is what tells them apart.
+        if (directoryToken) {
+          const auth = req.headers.authorization || '';
+          const presented = Buffer.from(auth.startsWith('Bearer ') ? auth.slice(7) : '');
+          const want = Buffer.from(directoryToken);
+          if (presented.length !== want.length || !require('crypto').timingSafeEqual(presented, want)) {
+            return send(401, { ok: false, error: 'unauthorized' });
+          }
+        }
         const name = url.searchParams.get('profile');
         if (!name) return send(400, { ok: false, error: 'profile is required' });
         const body = await new Promise((resolve, reject) => {
@@ -1595,6 +1634,7 @@ function start() {
     if (scanTimer) clearInterval(scanTimer);
     if (reapTimer) clearInterval(reapTimer);
     if (directory) directory.close();
+    if (directoryTokenPath) { try { require('fs').unlinkSync(directoryTokenPath); } catch { /* already gone */ } }
     app.quit();
   });
 }

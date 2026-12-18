@@ -1138,9 +1138,10 @@ paths:
     post:
       tags: [Directory]
       operationId: launchProfile
-      security: []
       summary: Start a bot
-      description: Starts the named profile as a new bot process, or reports the one already running.
+      description: |
+        Starts the named profile as a new bot process, or reports the one already running.
+        Takes the directory's own token, from `~/.vibeconferencing/local-tokens/7864.token`.
       parameters:
         - name: profile
           in: query
@@ -1168,6 +1169,7 @@ paths:
       operationId: selectProfile
       security: []
       summary: Show a bot's panel in the app window
+      description: The profile may also ride in the path, as `/api/select/<profile>`.
       parameters:
         - name: profile
           in: query

@@ -696,9 +696,10 @@ Responses:
 
 ### `POST /api/launch`
 
-**Start a bot** (on `http://127.0.0.1:7864`, no token needed)
+**Start a bot** (on `http://127.0.0.1:7864`)
 
 Starts the named profile as a new bot process, or reports the one already running.
+Takes the directory's own token, from `~/.vibeconferencing/local-tokens/7864.token`.
 
 Parameters:
 
@@ -715,6 +716,8 @@ Responses:
 ### `POST /api/select`
 
 **Show a bot's panel in the app window** (on `http://127.0.0.1:7864`, no token needed)
+
+The profile may also ride in the path, as `/api/select/<profile>`.
 
 Parameters:
 

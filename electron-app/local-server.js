@@ -6040,6 +6040,13 @@ class LocalServer {
     // The only HTTP client is the MCP server, a same-user Node process that reads
     // the 0600 token file per request.
     const requireAuth = process.env.VIBECONF_REQUIRE_TOKEN !== '0';
+    // A page in the user's browser is refused before routing, the open routes
+    // included (local-request-guard.js): a rebound hostname would otherwise
+    // read them same-origin, and a cross-site POST would reach them.
+    // Its own origin is allowed: the API explorer at /docs posts from there.
+    if (requireAuth && require('./local-request-guard.js').refuse(req, res, {
+      extraOrigins: [`http://127.0.0.1:${this.port}`, `http://localhost:${this.port}`],
+    })) return;
     const reqPath = (() => { try { return new URL(req.url, `http://127.0.0.1:${this.port}`).pathname; } catch { return req.url || ''; } })();
 
     // CORS headers for local requests.

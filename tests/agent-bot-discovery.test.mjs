@@ -26,7 +26,9 @@ test('/join-call decides whether its bot is up by asking the MCP, not a fixed po
 });
 
 test('/join-call opens a missing bot through the app, and never launches with --meet-url', () => {
-  assert.match(step2, /curl -sf -X POST "http:\/\/127\.0\.0\.1:7864\/api\/select\?profile=/);
+  // Unquoted and with the profile in the path: it is the one form the skill
+  // pre-approves, so it must stay a single plain command.
+  assert.match(step2, /^curl -sf -X POST http:\/\/127\.0\.0\.1:7864\/api\/select\/<PROFILE>$/m);
   // By bundle id: the app's file name changed in the Open Meetings rename, the id didn't.
   assert.match(step2, /^open -b com\.vibeconferencing\.agent$/m, 'a plain launch, when the app is not running at all');
   assert.doesNotMatch(step2, /open -b com\.vibeconferencing\.agent \\\s*\n\s*--meet-url/);
@@ -46,7 +48,7 @@ test('the MCP asks the app\'s directory before scanning ports', () => {
 
 test('the app\'s "select" with no profile means the default bot', () => {
   const sup = read('electron-app/supervisor-app.js');
-  assert.match(sup, /const name = url\.searchParams\.get\('profile'\) \|\| paths\.defaultProfile;/);
+  assert.match(sup, /const name = inPath \|\| url\.searchParams\.get\('profile'\) \|\| paths\.defaultProfile;/);
 });
 
 test('the skills are reinstalled: SKILL_VERSION moved past the old wording', () => {

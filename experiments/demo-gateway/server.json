@@ -1,14 +1,18 @@
 {
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
-  "name": "com.vibeconferencing/hosted",
-  "title": "Vibeconferencing",
+  "name": "ai.openmeetings/hosted",
+  "title": "Open Meetings",
   "description": "Bring your AI agent into a Google Meet, Zoom or Teams call: it listens, talks and draws.",
-  "version": "0.1.0",
-  "websiteUrl": "https://vibeconferencing.com",
+  "version": "0.2.0",
+  "websiteUrl": "https://openmeetings.ai/connector",
+  "repository": {
+    "url": "https://github.com/wanderingstan/openmeetings",
+    "source": "github"
+  },
   "remotes": [
     {
       "type": "streamable-http",
-      "url": "https://3-17-181-198.sslip.io/mcp"
+      "url": "https://mcp.openmeetings.ai/mcp"
     }
   ]
 }

@@ -2,8 +2,8 @@
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "ai.openmeetings/hosted",
   "title": "Open Meetings",
-  "description": "Bring your AI agent into a Google Meet, Zoom or Teams call: it listens, talks and draws.",
-  "version": "0.2.0",
+  "description": "Bring any AI agent into Google Meet, Zoom or Teams calls: it listens, talks, draws and more.",
+  "version": "0.2.1",
   "websiteUrl": "https://openmeetings.ai/connector",
   "repository": {
     "url": "https://github.com/wanderingstan/openmeetings",

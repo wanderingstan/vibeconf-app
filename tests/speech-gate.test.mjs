@@ -80,3 +80,59 @@ test('Int16 input (what the page tap sends) is accepted', () => {
   g.flush();
   assert.ok(g.got && secs(g.got) >= 2);
 });
+
+// First live voice-label test (2026-12-17): a run of short, syllable-paced
+// utterances ("Check. Check.") was silently dropped, because padding diluted
+// the speech ratio. The ratio is now taken over the speech span.
+const syllables = (ms, a = 0.3) => { const t = tone(ms, a); for (let i = 0; i < t.length; i++) if (Math.floor(i / 2000) % 2) t[i] = 0; return t; };
+
+test('short, choppy speech (half sound, half gaps) is kept', () => {
+  for (const ms of [800, 1000, 1200]) {
+    const { finals } = run([silence(500), syllables(ms), silence(1500)]);
+    assert.equal(finals.length, 1, `${ms} ms of syllables`);
+  }
+});
+
+test('a click or blip is still rejected, and the drop is reported', () => {
+  const drops = [];
+  const g = new SpeechGate({ onFinal: () => assert.fail('a 200 ms click must not reach the engine'), onDrop: (d) => drops.push(d) });
+  let at = 0;
+  for (const p of [tone(3000), silence(1500), tone(200), silence(1500)]) {
+    for (let i = 0; i < p.length; i += 4096) { const c = p.subarray(i, i + 4096); g.push(c, at); at += (c.length / RATE) * 1000; }
+    if (p.length === tone(3000).length) { g.onFinal = () => {}; } // the 3 s utterance is real speech
+    else if (p.length === tone(200).length) { g.onFinal = () => assert.fail('a 200 ms click must not reach the engine'); }
+  }
+  g.flush();
+  assert.equal(drops.length, 1);
+  assert.ok(drops[0].speechMs < 400);
+});
+
+test('sparse blips spread over a second are still rejected', () => {
+  const sparse = silence(1200);
+  for (let k = 0; k < 1200; k += 300) sparse.set(tone(40), Math.round(k * RATE / 1000));
+  const { finals } = run([tone(3000), silence(1500), sparse, silence(1500)]);
+  assert.equal(finals.length, 1, 'only the real utterance');
+});
+
+// #839: pauses inside a segment are reported as cuts, and split() closes the
+// segment at one (a quick handoff between two voices).
+test('a pause inside a segment is reported as a cut, and split() closes the segment there', () => {
+  const partials = [];
+  const finals = [];
+  const g = new SpeechGate({ onPartial: (p) => partials.push(p), onFinal: (f) => finals.push(f) });
+  let at = 0;
+  const push = (p) => { for (let i = 0; i < p.length; i += 4096) { const c = p.subarray(i, i + 4096); g.push(c, at); at += (c.length / RATE) * 1000; } };
+  push(silence(500)); push(tone(3000)); push(silence(300)); push(tone(3000));
+  const last = partials[partials.length - 1];
+  assert.equal(last.cuts.length, 1, 'one pause, one cut');
+  const cutSec = last.cuts[0] / RATE;
+  assert.ok(cutSec > 3 && cutSec < 3.6, `cut inside the pause (${cutSec} s)`);
+  assert.equal(g.split(last.id + 99, last.cuts[0]), false, 'a stale segment id is ignored');
+  assert.equal(g.split(last.id, last.cuts[0]), true);
+  assert.equal(finals.length, 1, 'the first part goes out as a final');
+  assert.ok(Math.abs(finals[0].audio.length / RATE - cutSec) < 0.03);
+  push(silence(1500));
+  assert.equal(finals.length, 2, 'the rest closes as its own segment');
+  assert.ok(finals[1].audio.length / RATE > 3);
+  assert.ok(finals[1].startAt >= finals[0].endAt - 1);
+});

@@ -112,7 +112,8 @@ test('two utterances are two turns, in order; the turn shape matches the platfor
   const turns = lastTurns(h.events);
   assert.equal(turns.length, 2);
   assert.ok(turns[0].turnId < turns[1].turnId);
-  assert.deepEqual(Object.keys(turns[0]).sort(), ['isBottommost', 'speaker', 'text', 'turnId']);
+  assert.deepEqual(Object.keys(turns[0]).sort(), ['final', 'isBottommost', 'speaker', 'text', 'turnId'], 'the platform shape, plus final');
+  assert.deepEqual(turns.map((t) => t.final), [true, true]);
   assert.deepEqual(turns.map((t) => t.isBottommost), [false, true]);
 });
 
@@ -227,6 +228,41 @@ test('voice labelling names each turn once, before its first words go out, and n
   await h.settle();
   assert.deepEqual(lastTurns(h.events).map((t) => t.speaker), ['Speaker 1', 'Speaker 2']);
   assert.equal(asked.length, 2, 'one voiceprint per turn, not one per partial');
+});
+
+test('a handoff inside one segment (a pause too short to end it) is split into two turns', async () => {
+  const compared = [];
+  let named = 0;
+  const voices = {
+    threshold: 0.6,
+    name: async () => `Speaker ${++named}`, // each turn asks once
+    compare: async (a, b) => { compared.push([a.length / RATE, b.length / RATE]); return 0.1; },
+  };
+  const h = harness({ voices, attribute: () => 'Caller' });
+  h.src.start();
+  h.feed('mic', silence(500));
+  h.feed('mic', tone(3000));
+  h.feed('mic', silence(300)); // shorter than the gate's 600 ms gap: one segment
+  h.feed('mic', tone(3000));  // the second voice, still talking
+  await h.settle();           // the voice check answers "different voices"
+  h.feed('mic', silence(1500));
+  await h.settle();
+  assert.ok(compared.length >= 1);
+  assert.deepEqual(lastTurns(h.events).map((t) => t.speaker), ['Speaker 1', 'Speaker 2']);
+});
+
+test('the same voice on both sides of a pause stays one turn', async () => {
+  const voices = { threshold: 0.6, name: async () => 'Speaker 1', compare: async () => 0.9 };
+  const h = harness({ voices });
+  h.src.start();
+  h.feed('mic', silence(500));
+  h.feed('mic', tone(3000));
+  h.feed('mic', silence(300));
+  h.feed('mic', tone(3000));
+  await h.settle();
+  h.feed('mic', silence(1500));
+  await h.settle();
+  assert.equal(lastTurns(h.events).length, 1);
 });
 
 test('a turn is held back until there is enough audio to name the voice', async () => {

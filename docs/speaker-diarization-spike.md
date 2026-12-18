@@ -149,12 +149,42 @@ segment, so *every* segment held two or more speakers, and accuracy dropped to
   noticeably worse numbers. The real-recording check is one short file.
 - Thresholds are per model and will need tuning on real room audio.
 
+## Live test, 2026-12-17
+
+The spike build joined a Meet listen-only, with a podcast playing into the
+laptop mic as the "other people around the laptop". Everything arrived as one
+audio stream. It told the podcast voices apart from Stan's (4 voices), with
+labels ready 0.2 to 0.6 s after each turn ended. It also showed four problems,
+all fixed on this branch:
+
+1. **Lost speech.** About 20 s of short, choppy speech ("Check. Check.") never
+   reached transcription. The speech gate's 40% speech-ratio rule counted its
+   padding, so short bursts with gaps fell under it, silently. The ratio is now
+   taken over the speech itself (with a 0.4 s minimum of speech, so clicks are
+   still rejected), and a dropped segment is logged.
+2. **Two names for one person.** A turn too short to start a voice fell back
+   to the Meet tile's name ("Stan James"), and his next turn became "Speaker
+   1". With the model loaded, a turn it can't place is now "Someone".
+3. **Turns closed late.** The transcript closed a turn when the same speaker
+   next talked, which with one speaker per voice can be never. Our
+   transcription now marks a settled turn `final`, and the transcript closes it
+   at once. Page captions don't send the flag and behave as before.
+4. **Quick handoffs in one turn.** Podcast hosts hand off with pauses under
+   0.6 s, so one 22 s segment carried several voices under one label. The gate
+   now records pauses (160 ms or more) inside a segment. While the segment is
+   open, the voice in up to 4 s before a pause is compared with the 1.5 to 4 s
+   after it, and a mismatch splits the segment there into two turns. On four
+   Polly voices with 0.3 s and 0.15 s handoffs: 4 mixed turns became 8, about
+   one per speaker, most labelled right. A cut can still land a pause late, so
+   a turn may open with the previous speaker's last words. It runs only while a
+   segment is open; a handoff in the last 1.5 s of a segment isn't caught.
+
 ## What's left, in order
 
-1. **Speaker changes inside a segment.** Either run change-point detection with
-   sliding 1.5 s embeddings across each settled segment and split it there, or
-   run pyannote segmentation-3.0 on rolling 5–10 s windows (fast enough, see
-   above) and let it cut the turns. The second is the more standard approach.
+1. **Speaker changes inside a segment: better cuts.** The pause-based split
+   above is a first pass. Next: score every pause in the window and cut at the
+   worst match rather than the first, or run pyannote segmentation-3.0 on
+   rolling 5 to 10 s windows (fast enough, see above), the more standard way.
 2. **A real-room recording** (#1002's "done when"): 3+ people at a table,
    recorded through a laptop mic, hand-labelled. Re-run the bench on it.
 3. **"Who is speaking right now."** Labels arrive when a segment settles, which

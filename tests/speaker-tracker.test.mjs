@@ -64,7 +64,7 @@ test('the voice cap is respected: past it, segments join the nearest voice', () 
   assert.equal(t.voices.length, 2);
 });
 
-test('voiceNamer: embeds settled segments and names them; very short ones keep the stream name', async () => {
+test('voiceNamer: names segments by voice; one it cannot place is "Someone", never the stream name', async () => {
   const { voiceNamer, SpeakerTracker: T } = require('../packages/calls/hearing/speaker-tracker.js');
   const [a, b] = [person(), person()];
   const queue = [a, b, a];
@@ -72,8 +72,10 @@ test('voiceNamer: embeds settled segments and names them; very short ones keep t
   const engine = { embed: async (audio) => { calls.push(audio.length); return { embedding: say(queue.shift()) }; } };
   const namer = voiceNamer(engine, new T());
   const sec = (s) => new Float32Array(16000 * s);
-  assert.equal(await namer.name('mic', sec(0.5)), null, 'too short to embed');
+  assert.equal(await namer.name('mic', sec(0.5)), UNKNOWN_SPEAKER, 'too short to embed');
   assert.equal(calls.length, 0);
+  queue.unshift(a);
+  assert.equal(await namer.name('mic', sec(1.2)), UNKNOWN_SPEAKER, 'no voices yet and too short to start one');
   assert.equal(await namer.name('mic', sec(2)), 'Speaker 1');
   assert.equal(await namer.name('slot-2', sec(2)), 'Speaker 2');
   assert.equal(await namer.name('slot-3', sec(2)), 'Speaker 1', 'a voice keeps its label on another stream');

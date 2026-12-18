@@ -16,7 +16,8 @@
 //     ├─ PlatformCaptions   the provider's own captions (today's scrapers)
 //     └─ AudioTranscription transcribes tapped call audio (phase 2)
 //
-// The turn shape is unchanged, { turnId, speaker, text, isBottommost }, so
+// The turn shape is the same, { turnId, speaker, text, isBottommost } (plus
+// `final` from AudioTranscription, which knows a segment has settled), so
 // everything downstream of localServer.updateTurns stays source-agnostic.
 //
 // Pure module: no electron requires. PlatformCaptions takes the IPC surface it
@@ -47,6 +48,14 @@ const STT_AUDIO_CHANNEL = 'stt-audio';
 // been heard (2 s at 16 kHz): a shorter voiceprint is too noisy to name a voice,
 // and the tracker won't start a new voice from under 1.5 s (speaker-tracker.js).
 const VOICE_PARTIAL_SAMPLES = 32000;
+
+// Handoff check (#839): at a pause inside an open segment, compare the voice
+// in up to HANDOFF_BEFORE_SAMPLES before it with the voice after it, once
+// there is HANDOFF_AFTER_SAMPLES after it. Shorter than that, a voiceprint is
+// too noisy to split a turn on.
+const HANDOFF_BEFORE_SAMPLES = 4 * 16000;
+const HANDOFF_AFTER_SAMPLES = 1.5 * 16000;
+const HANDOFF_MIN_SAMPLES = 1.5 * 16000; // a part this short is not split off
 
 class CaptionSource extends EventEmitter {
   /** e.g. 'platform', 'audio' */
@@ -220,12 +229,39 @@ class AudioTranscription extends CaptionSource {
     if (!st) {
       st = { chain: Promise.resolve(), turn: null };
       st.gate = this._gateFactory({
-        onPartial: (seg) => this._segment(stream, st, seg, false),
+        onPartial: (seg) => { this._checkHandoff(stream, st, seg); this._segment(stream, st, seg, false); },
         onFinal: (seg) => this._segment(stream, st, seg, true),
+        onDrop: (d) => this._log(`[stt] gate dropped ${(d.ms / 1000).toFixed(1)} s on ${stream} (${d.speechMs} ms of speech, ${Math.round(d.ratio * 100)}% of its span)`),
       });
       this._streams.set(stream, st);
     }
     st.gate.push(pcm, at);
+  }
+
+  // Several people handing off quickly share one segment, so with voice labels
+  // on, look at each pause in it: a different voice after it than before it
+  // means a handoff, and the segment is cut there (SpeechGate.split). One check
+  // at a time per stream, each pause checked once. Runs beside transcription,
+  // so a late answer can find its segment already closed: split() ignores it.
+  _checkHandoff(stream, st, seg) {
+    if (!this._voices || !this._voices.compare || st.checking) return;
+    st.checked = st.checked && st.checked.id === seg.id ? st.checked : { id: seg.id, upTo: 0 };
+    const cut = seg.cuts.find((c) => c > st.checked.upTo
+      && c >= HANDOFF_MIN_SAMPLES && seg.audio.length - c >= HANDOFF_AFTER_SAMPLES);
+    if (cut === undefined) return;
+    st.checked.upTo = cut;
+    st.checking = true;
+    const before = seg.audio.subarray(Math.max(0, cut - HANDOFF_BEFORE_SAMPLES), cut);
+    const after = seg.audio.subarray(cut, cut + HANDOFF_BEFORE_SAMPLES);
+    this._voices.compare(before, after)
+      .then((score) => {
+        if (score === null || score >= this._voices.threshold) return;
+        if (st.gate.split(seg.id, cut)) {
+          this._log(`[voices] handoff on ${stream} at ${(cut / 16000).toFixed(1)} s (voices ${score.toFixed(2)} alike): new turn`);
+        }
+      })
+      .catch((err) => this._log(`[stt] handoff check failed (${stream}): ${err.message}`))
+      .finally(() => { st.checking = false; });
   }
 
   // One transcription at a time per stream, in order, so a slow partial can
@@ -298,6 +334,11 @@ class AudioTranscription extends CaptionSource {
       speaker: t.speaker,
       text: t.text,
       isBottommost: i === this._turns.length - 1,
+      // We know when a segment has settled; captions scraped from a page
+      // don't, so only this source sends it. Lets the transcript close the
+      // turn now instead of when the same speaker next talks, which with
+      // voice labels may be never (#839).
+      final: t.final === true,
     }));
     this.emit(SOURCE_EVENTS.turns, { turns });
   }

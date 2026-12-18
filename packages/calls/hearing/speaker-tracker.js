@@ -153,7 +153,11 @@ const UNKNOWN_SPEAKER = 'Someone';
  * @param {{embed: (audio: Float32Array) => Promise<{embedding: ArrayLike<number>}>}} engine
  * @param {SpeakerTracker} tracker
  * @param {{rate?: number, minMs?: number, available?: () => boolean, onAssign?: Function}} [opts]
- *   segments under minMs, or while `available()` is false, keep the stream's name
+ *   while `available()` is false (model still downloading) the turn keeps the
+ *   stream's name. Once the model is there, a turn it can't place (too short, or
+ *   no voice matches and it's too short to start one) is "Someone", never the
+ *   stream's name: on a shared mic that name is the laptop owner's, and the
+ *   first live test (2026-12-17) gave Stan two names for one voice that way.
  */
 function voiceNamer(engine, tracker, { rate = 16000, minMs = 700, available = () => true, onAssign = () => {} } = {}) {
   return {
@@ -162,12 +166,24 @@ function voiceNamer(engine, tracker, { rate = 16000, minMs = 700, available = ()
       const durationMs = (audio.length / rate) * 1000;
       // `available` false = the model is still downloading: the turn goes out
       // under the stream's name now rather than waiting on a 55 MB download.
-      if (durationMs < minMs || !available()) return null;
+      if (!available()) return null;
+      if (durationMs < minMs) return UNKNOWN_SPEAKER;
       const { embedding } = await engine.embed(audio);
       const r = tracker.assign(embedding, { durationMs });
       onAssign({ ...r, stream, durationMs });
-      return r.id ? r.name : null;
+      return r.name;
     },
+    /**
+     * How alike the voices in two stretches of audio are (cosine, -1..1), for
+     * spotting a handoff inside one segment; null while the model is loading.
+     * Leaves the tracker alone: neither stretch is a turn yet.
+     */
+    async compare(a, b) {
+      if (!available()) return null;
+      const [x, y] = await Promise.all([engine.embed(a), engine.embed(b)]);
+      return cosine(normalise(x.embedding), normalise(y.embedding));
+    },
+    threshold: tracker.opts.threshold,
   };
 }
 

@@ -11,16 +11,16 @@ const DEFAULT_BOT_NAME = 'Unnamed bot';
 
 const steps = [...document.querySelectorAll('section[data-step]')].map((s) => s.dataset.step);
 const TITLE = {
-  welcome: 'Welcome', permissions: 'Permissions', signin: 'Sign in',
-  // 'Brains' rather than 'Claude Code' (#231): the step now asks which agent
-  // drives the bot, and naming it after one of the three answers made the other
-  // two look like afterthoughts. The step KEY stays 'claude' — it is referenced
-  // by SKIPPABLE, the skip-confirm and the section's data-step.
-  logging: 'Call logging', voice: 'Voice key', claude: 'Brains', done: 'All set',
+  welcome: 'Welcome',
+  // The step KEY stays 'claude' (#231): the skip-confirm, the section's
+  // data-step and tests use it. It is the whole setup now: agent, language and
+  // diagnostic logs, all pre-filled, so most people just press Next.
+  claude: 'Set up', done: 'All set',
 };
-// claude is skippable (you CAN finish without it, but the bot won't run until it's
-// installed) — the step says so; signin/voice are the other optional steps.
-const SKIPPABLE = new Set(['signin', 'voice', 'claude']);
+// Nothing is skippable any more: every step either has nothing required
+// (welcome: sign-in is optional, Next works without it) or is pre-filled (Set
+// up). Saying "I use another agent" used to need Skip; it's in the dropdown now.
+const SKIPPABLE = new Set();
 let i = 0;
 
 const $ = (id) => document.getElementById(id);
@@ -35,10 +35,8 @@ function render() {
   $('backBtn').style.visibility = i === 0 ? 'hidden' : 'visible';
   $('skipBtn').style.display = SKIPPABLE.has(step) ? '' : 'none';
   $('nextBtn').textContent = i === steps.length - 1 ? 'Finish' : 'Next';
-  if (step === 'permissions') loadPermissions();
-  if (step === 'signin') loadAuth();
-  if (step === 'claude') { loadClaude(); loadAgentBackend(); }
-  if (step === 'voice') loadVoiceGift();
+  if (step === 'welcome') { loadAuth(); loadPermissions(); }
+  if (step === 'claude') { loadClaude(); loadSetupDefaults(); }
   if (step === 'done') paintDoneStep();
 }
 
@@ -49,9 +47,27 @@ async function paintDoneStep() {
   try { backend = (await api.invoke('get-config', ['agentBackend']))?.agentBackend || 'claude'; } catch { /* assume claude */ }
   const appLaunches = backend === 'claude';
   $('setupCallBlock').style.display = appLaunches ? '' : 'none';
-  $('claudeJoinTip').style.display = appLaunches ? '' : 'none';
-  $('otherAgentJoinTip').style.display = appLaunches ? 'none' : '';
+  $('joinTipLead').textContent = appLaunches
+    ? 'Or give this prompt to your agent:'
+    : 'To try your bot, give this prompt to your agent:';
+  $('otherAgentHint').style.display = appLaunches ? 'none' : '';
 }
+
+// Copy the start prompt. navigator.clipboard first; the textarea fallback
+// covers a window that lost focus (the async API refuses then).
+$('copyPromptBtn')?.addEventListener('click', async () => {
+  const text = $('startPrompt').textContent.trim();
+  let ok = false;
+  try { await navigator.clipboard.writeText(text); ok = true; } catch {
+    const t = document.createElement('textarea');
+    t.value = text; document.body.appendChild(t); t.select();
+    try { ok = document.execCommand('copy'); } catch { /* noop */ }
+    t.remove();
+  }
+  const btn = $('copyPromptBtn');
+  btn.textContent = ok ? 'Copied' : 'Copy failed';
+  setTimeout(() => { btn.textContent = 'Copy prompt'; }, 1500);
+});
 
 // #231: which agent drives bots on this machine. Only 'claude' makes the app
 // responsible for launching it, and only then do the install / sign-in warnings
@@ -75,12 +91,41 @@ function paintAgentBackendHint() {
   if (setup) setup.style.display = sel.value === 'claude' ? '' : 'none';
 }
 
-async function loadAgentBackend() {
+// The agent dropdown's labels, plus whether each agent's CLI was found here.
+const AGENT_LABEL = {
+  claude: 'Claude Code (recommended)',
+  codex: 'OpenAI Codex (experimental)',
+  other: 'Other MCP client (LM Studio, custom)',
+};
+function paintAgentOptions(agents = {}) {
+  const sel = $('agentBackend');
+  if (!sel) return;
+  for (const opt of sel.options) {
+    const base = AGENT_LABEL[opt.value] || opt.textContent;
+    if (opt.value === 'other') {
+      opt.textContent = agents.gemini ? 'Other MCP client (Gemini CLI found)' : base;
+    } else {
+      opt.textContent = `${base} \u00b7 ${agents[opt.value] ? '✓ installed' : 'not found'}`;
+    }
+  }
+}
+
+// Pre-fill the Set up step once per wizard run: main detects the installed
+// agents and matches the computer's languages (onboarding:defaults), and a
+// choice saved by an earlier run wins over both. Later visits to the step keep
+// whatever is on screen.
+let setupDefaultsLoaded = false;
+async function loadSetupDefaults() {
+  if (setupDefaultsLoaded) { paintAgentBackendHint(); return; }
+  setupDefaultsLoaded = true;
   try {
-    const cfg = await api.invoke('get-config', ['agentBackend']);
-    const sel = $('agentBackend');
-    if (sel && cfg?.agentBackend) sel.value = cfg.agentBackend;
-  } catch { /* leave the default selected */ }
+    const languageOptions = [...($('captionLanguage')?.options || [])].map((o) => o.value);
+    const d = await api.invoke('onboarding:defaults', { languageOptions });
+    paintAgentOptions(d?.agents);
+    if (d?.agentBackend && $('agentBackend')) $('agentBackend').value = d.agentBackend;
+    if (d?.captionLanguage && $('captionLanguage')) $('captionLanguage').value = d.captionLanguage;
+    if ($('remoteLoggingChk')) $('remoteLoggingChk').checked = d?.remoteLogging === true;
+  } catch { /* leave the page's own defaults: Claude Code, English, logs off */ }
   paintAgentBackendHint();
 }
 $('agentBackend')?.addEventListener('change', paintAgentBackendHint);
@@ -89,14 +134,12 @@ async function saveCurrent() {
   // Whatever is on screen is the choice.
   const step = steps[i];
   try {
-    if (step === 'voice') {
-      await api.invoke('set-config', 'ttsApiKey', ($('elKey').value || '').trim());
-      // '' is a real choice ("Don't change it"), so this is set unconditionally.
-      await api.invoke('set-config', 'captionLanguage', $('captionLanguage').value);
-    }
     if (step === 'claude') {
       const backend = $('agentBackend')?.value;
       if (backend) await api.invoke('set-config', 'agentBackend', backend);
+      // Set unconditionally: every option in the wizard is a real language.
+      await api.invoke('set-config', 'captionLanguage', $('captionLanguage').value);
+      await api.invoke('set-config', 'remoteLogging', !!$('remoteLoggingChk')?.checked);
     }
   } catch (e) { console.warn('save failed', e); }
 }
@@ -135,7 +178,7 @@ $('skipBtn').addEventListener('click', () => go(1));
 
 // Same as panel.js's CREATE_MEET_ERRORS: every way POST /api/meet/create fails.
 const CREATE_MEET_ERRORS = {
-  'signed-out': 'Sign in at openmeetings.ai to start a call (the Sign in step earlier in this setup).',
+  'signed-out': 'Sign in at openmeetings.ai to start a call (on the first page of this setup).',
   'rate-limited': 'Too many calls started just now. Try again in a few minutes.',
   'upstream': "Google couldn't create the room. Try again.",
   'bad-request': 'The app sent a malformed request. This is a bug, please report it.',
@@ -171,14 +214,12 @@ $('runSetupCallBtn')?.addEventListener('click', async () => {
 async function loadPermissions() {
   const list = $('permList');
   let state;
-  try { state = await api.invoke('onboarding:get-permissions'); } catch { list.textContent = 'Could not read permissions.'; return; }
+  // A failed read shows nothing: the permission is optional, and macOS asks
+  // for it anyway the first time the app looks at the browser.
+  try { state = await api.invoke('onboarding:get-permissions'); } catch { list.innerHTML = ''; return; }
   list.innerHTML = '';
-  // Both remaining permissions are macOS-only, so everywhere else this list is
-  // empty. An empty step reads as a broken page; say so instead.
-  if (!state.rows.length) {
-    list.innerHTML = '<div class="hint">Nothing to grant on this system &mdash; the permissions this step covers are macOS-only.</div>';
-    return;
-  }
+  // macOS only: elsewhere there are no rows and the welcome page shows none.
+  if (!state.rows?.length) return;
   for (const p of state.rows) {
     const row = document.createElement('div'); row.className = 'prow';
     const meta = document.createElement('div'); meta.className = 'meta';
@@ -212,9 +253,9 @@ async function loadAuth() {
   // check-auth returns { authenticated, user: { email, name } } (see /api/auth/me).
   const signedIn = !!(auth && auth.authenticated);
   const who = auth?.user?.email || auth?.user?.name || '';
-  $('authStatus').textContent = signedIn
-    ? `Signed in${who ? ' as ' + who : ''}. ✓`
-    : 'Not signed in. The bot still shows a whiteboard in its calls; sign in to keep boards and share links to them.';
+  // Signed out, the button says it all; the line only reports a sign-in.
+  $('authStatus').textContent = signedIn ? `Signed in${who ? ' as ' + who : ''}. ✓` : '';
+  $('authStatus').style.display = signedIn ? '' : 'none';
   $('signInBtn').style.display = signedIn ? 'none' : '';
   $('signOutBtn').style.display = signedIn ? '' : 'none';
   // #754: only meaningful alongside the sign-in button — the scope is chosen
@@ -232,18 +273,8 @@ $('signInBtn').addEventListener('click', async () => {
   authPollTimer = setInterval(async () => { tries += 1; await loadAuth(); if (tries > 60) stopAuthPoll(); }, 2000);
 });
 $('signOutBtn').addEventListener('click', async () => { try { await api.invoke('logout'); } catch {} setTimeout(loadAuth, 500); });
-window.addEventListener('focus', () => { if (steps[i] === 'signin') loadAuth(); });
+window.addEventListener('focus', () => { if (steps[i] === 'welcome') loadAuth(); });
 
-// ── logging consent ──────────────────────────────────────────────────────
-// Highlight the chosen button via a `.selected` class — never by adding/removing
-// `.btn`, which also carries `flex:1` (removing it made the buttons different widths).
-function paintLog(v) {
-  $('logState').textContent = v === true ? 'Logging is ON.' : v === false ? 'Logging is OFF.' : 'Not set.';
-  $('logYes').classList.toggle('selected', v === true);
-  $('logNo').classList.toggle('selected', v === false);
-}
-$('logYes').addEventListener('click', async () => { await api.invoke('set-config', 'remoteLogging', true); paintLog(true); });
-$('logNo').addEventListener('click', async () => { await api.invoke('set-config', 'remoteLogging', false); paintLog(false); });
 
 // ── Claude Code (install + sign-in via the /claude-ready feedback loop) ─────
 let claudeIsGreen = false;
@@ -253,16 +284,16 @@ function paintClaude(st) {
   claudeState = { installed: !!st.installed, ready: !!st.ready };
   const status = $('claudeStatus'), installRow = $('claudeInstallRow'), verifyRow = $('claudeVerifyRow');
   if (st.ready) {
-    status.textContent = 'Ready ✓ — Claude Code is installed and signed in.';
-    status.style.color = '#137333';
+    status.textContent = '✓ Ready: Claude Code is installed and signed in.';
+    status.classList.add('ok');
     installRow.style.display = 'none'; verifyRow.style.display = 'none';
   } else if (st.installed) {
     status.textContent = 'Installed. Sign in with your Claude subscription to finish.';
-    status.style.color = '';
+    status.classList.remove('ok');
     installRow.style.display = 'none'; verifyRow.style.display = '';
   } else {
     status.textContent = 'Not installed yet.';
-    status.style.color = '';
+    status.classList.remove('ok');
     installRow.style.display = ''; verifyRow.style.display = 'none';
   }
 }
@@ -274,7 +305,7 @@ async function loadClaude() {
   // background (headless `claude -p`) — turns green with no click if you're signed in.
   // The "Sign in & verify" button stays put in case you're not (needs interactive /login).
   if (st.installed && !st.ready) {
-    $('claudeStatus').textContent = 'Installed — checking your Claude sign-in…';
+    $('claudeStatus').textContent = 'Installed. Checking your Claude sign-in…';
     let r = null;
     try { r = await api.invoke('onboarding:auto-verify-claude'); } catch { /* noop */ }
     // If the background check was started, give its hook a moment to ping; if it hasn't
@@ -294,78 +325,7 @@ api.on('claude-ready', () => { if (steps[i] === 'claude') paintClaude({ installe
 // Re-check when returning from the Terminal (install finished / signed in).
 window.addEventListener('focus', () => { if (steps[i] === 'claude') loadClaude(); });
 
-// ── ElevenLabs key ───────────────────────────────────────────────────────
-// The key is a credential, not something spoken, so it stays a wizard field;
-// picking the actual voice now happens live in the guided onboarding call.
-// Persist via update-tts-config (same as the panel and App Settings), not a
-// bare set-config, so a key typed here also gets verified, announced, and
-// marked ttsApiKeySource:'byo' — without that mark, pasting your OWN key over
-// a gifted one here would leave it looking gifted, and logging out would wipe
-// a key you actually typed yourself (see clearGiftedTtsKey in main.js).
-let savedVoiceCfg = null;
-$('elKey').addEventListener('change', () => {
-  api.send('update-tts-config', { apiKey: ($('elKey').value || '').trim() });
-  // Repaint immediately from the already-fetched grant (no need to re-fetch —
-  // a local edit doesn't change what the SERVER granted, only whether it
-  // matches). A live clear stays empty rather than auto-refilling; see the
-  // note on paintElKeyGift below.
-  paintElKeyGift(lastTtsGrant, ($('elKey').value || '').trim());
-});
-// #273: same stateless rule as App Settings (see the note above applyGrant in
-// main.js) — an empty field is filled in automatically the moment this STEP
-// is shown (not on a live edit, so clearing the field to type your own key
-// isn't fought); a field holding something else gets a one-click offer.
-// Signin comes before this step in the wizard, so by the time someone reaches
-// it they're either signed in (a grant may exist) or skipped signin (no grant
-// — this just quietly does nothing).
-let lastTtsGrant = null;
-function paintElKeyGift(grant, currentKey) {
-  const isGiftActive = !!grant?.granted && currentKey === grant.apiKey;
-  const notice = $('elKeyGiftedNotice');
-  if (notice) notice.style.display = isGiftActive ? '' : 'none';
-  const section = $('elKeyGiftSection');
-  if (!section) return;
-  const offerable = !!grant?.granted && !isGiftActive;
-  section.style.display = offerable ? '' : 'none';
-  if (offerable) {
-    $('elKeyGiftDesc').textContent = currentKey
-      ? "You've been gifted a voice key — use it instead?"
-      : "You've been gifted a voice key — zero setup, ready to speak.";
-    $('elKeyGiftBtn').textContent = currentKey ? 'Use gifted key' : 'Use it';
-  }
-}
-async function loadVoiceGift() {
-  try {
-    const { grant } = await api.invoke('get-tts-grant');
-    lastTtsGrant = grant;
-    let currentKey = ($('elKey').value || '').trim();
-    if (grant?.granted && !currentKey) {
-      const r = await api.invoke('accept-tts-grant');
-      if (r?.ok) {
-        const cfg = await api.invoke('get-config', ['ttsApiKey']);
-        currentKey = cfg?.ttsApiKey || '';
-        $('elKey').value = currentKey;
-      }
-    }
-    paintElKeyGift(grant, currentKey);
-  } catch { /* non-fatal */ }
-}
-$('elKeyGiftBtn')?.addEventListener('click', async () => {
-  const btn = $('elKeyGiftBtn');
-  btn.disabled = true;
-  try {
-    const r = await api.invoke('accept-tts-grant');
-    if (r?.ok) {
-      const cfg = await api.invoke('get-config', ['ttsApiKey']);
-      $('elKey').value = cfg?.ttsApiKey || '';
-      paintElKeyGift(lastTtsGrant, $('elKey').value);
-    }
-  } finally {
-    btn.disabled = false;
-  }
-});
-$('getKeyLink').addEventListener('click', (e) => { e.preventDefault(); api.invoke('onboarding:open-url', 'https://elevenlabs.io/app/settings/api-keys'); });
-$('keyPermissionsLink')?.addEventListener('click', (e) => { e.preventDefault(); api.invoke('onboarding:open-url', 'https://openmeetings.ai/onboarding/elevenlabs-key-setup'); });
+let savedCfg = null;
 
 // A suggested name for a brand-new bot, picked at random from the same pool the
 // old in-wizard name spinner drew from. Main picks it — it knows which names
@@ -383,44 +343,21 @@ async function suggestName(exclude = []) {
 
 // ── initial load ─────────────────────────────────────────────────────────
 (async () => {
-  // Skip the Permissions step on platforms with nothing to grant. Automation
-  // (the one permission left since Screen Recording was removed — whiteboard
-  // sharing captures via Electron's own frame capture now, never
-  // desktopCapturer) is macOS-only, so onboarding:get-permissions already
-  // returns zero rows on Windows/Linux; the step used to render as a single
-  // "nothing to grant" line there instead of just not existing. Resolved
-  // before the first render, so there's no flash of a step the user then
-  // can't reach.
   try {
-    const { rows } = await api.invoke('onboarding:get-permissions');
-    const idx = steps.indexOf('permissions');
-    if (idx !== -1 && (!rows || rows.length === 0)) {
-      steps.splice(idx, 1);
-      dots.children[idx]?.remove();
-      if (i > idx) i -= 1;
-    }
-  } catch { /* leave the step in — better an extra click than a wrong guess */ }
-  try {
-    savedVoiceCfg = await api.invoke('get-config', ['botName', 'ttsApiKey', 'remoteLogging', 'captionLanguage']);
-    if (savedVoiceCfg) {
+    savedCfg = await api.invoke('get-config', ['botName']);
+    if (savedCfg) {
       // Silently name the bot if it has none yet, so it isn't stuck as "Unnamed
       // bot" until the guided call runs (which is optional — "Finish" alone
       // still works). "no name yet" CANNOT be tested with `saved || suggestName()`:
       // get-config fills unset prefs with their schema default, so botName comes
       // back as the string 'Unnamed bot' rather than undefined — always truthy.
       // Compare against the default instead.
-      const saved = (savedVoiceCfg.botName || '').trim();
+      const saved = (savedCfg.botName || '').trim();
       const unnamed = !saved || saved === DEFAULT_BOT_NAME;
       if (unnamed) {
         const name = await suggestName();
         if (name) await api.invoke('set-config', 'botName', name);
       }
-      // No empty option to fall back to anymore (#see the wizard's captionLanguage
-      // note) — an unset preference defaults the picker to English rather than
-      // landing on nothing selected.
-      if ($('captionLanguage')) $('captionLanguage').value = savedVoiceCfg.captionLanguage || 'en-US';
-      $('elKey').value = savedVoiceCfg.ttsApiKey || '';
-      paintLog(savedVoiceCfg.remoteLogging);
     }
   } catch (e) { console.warn('initial load failed', e); }
   render();

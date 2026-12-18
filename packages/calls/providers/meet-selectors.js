@@ -81,6 +81,10 @@ const MEET = {
   // -------------------------------------------------------------------------
   chat: {
     toggle: 'button[aria-label^="Chat with everyone" i], [role="button"][aria-label^="Chat with everyone" i]',
+    // Controls that exist only once admitted. The waiting room now has a "Chat
+    // with everyone" button of its own (seen 2026-12-15), so the chat toggle
+    // alone no longer proves admission; with one of these beside it, it does.
+    inCallOnly: '[aria-label^="Raise hand" i], [aria-label^="Lower hand" i], [aria-label^="Present now" i], [aria-label^="Send a reaction" i], [aria-label^="Reactions" i], [aria-label^="Turn on captions" i], [aria-label^="Turn off captions" i]',
     // The chat input renders DIFFERENTLY depending on the account/chat-history
     // setting, so match BOTH shapes and never rely on the aria-label (Meet sets
     // it to "Send a message" OR "History is on" depending on state):

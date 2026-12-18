@@ -287,16 +287,16 @@ function paintClaude(st) {
   claudeState = { installed: !!st.installed, ready: !!st.ready };
   const status = $('claudeStatus'), installRow = $('claudeInstallRow'), verifyRow = $('claudeVerifyRow');
   if (st.ready) {
-    status.textContent = 'Ready ✓ — Claude Code is installed and signed in.';
-    status.style.color = '#137333';
+    status.textContent = '✓ Ready: Claude Code is installed and signed in.';
+    status.classList.add('ok');
     installRow.style.display = 'none'; verifyRow.style.display = 'none';
   } else if (st.installed) {
     status.textContent = 'Installed. Sign in with your Claude subscription to finish.';
-    status.style.color = '';
+    status.classList.remove('ok');
     installRow.style.display = 'none'; verifyRow.style.display = '';
   } else {
     status.textContent = 'Not installed yet.';
-    status.style.color = '';
+    status.classList.remove('ok');
     installRow.style.display = ''; verifyRow.style.display = 'none';
   }
 }
@@ -308,7 +308,7 @@ async function loadClaude() {
   // background (headless `claude -p`) — turns green with no click if you're signed in.
   // The "Sign in & verify" button stays put in case you're not (needs interactive /login).
   if (st.installed && !st.ready) {
-    $('claudeStatus').textContent = 'Installed — checking your Claude sign-in…';
+    $('claudeStatus').textContent = 'Installed. Checking your Claude sign-in…';
     let r = null;
     try { r = await api.invoke('onboarding:auto-verify-claude'); } catch { /* noop */ }
     // If the background check was started, give its hook a moment to ping; if it hasn't

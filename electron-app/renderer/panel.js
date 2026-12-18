@@ -653,11 +653,13 @@ async function ensureBundledEmojiFont(setName) {
   if (!EMOJI_FONT_SETS[setName] || _fontsAsked.has(setName)) return;
   _fontsAsked.add(setName);
   try {
-    const bytes = await api.invoke('emoji-font-bytes', setName);
-    if (!bytes) return;                       // falls through to the OS emoji font
-    const buf = bytes.buffer
-      ? bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength)
-      : bytes;
+    // Base64 from main: binary data does not survive contextBridge (see the
+    // 'emoji-font-bytes' handler in main.js).
+    const b64 = await api.invoke('emoji-font-bytes', setName);
+    if (typeof b64 !== 'string' || !b64) return; // falls through to the OS emoji font
+    const bin = atob(b64);
+    const buf = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) buf[i] = bin.charCodeAt(i);
     const ff = new FontFace(bundledFamilyFor(setName), buf);
     await ff.load();
     document.fonts.add(ff);

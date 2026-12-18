@@ -6,9 +6,11 @@ logo's colours, for calls where a cartoon face feels out of place (#1041).
 writes every file here from SVG, so there is no upstream licence to carry.
 Pairs with the `black` background preset.
 
-**Curated set (23 PNGs)**: only the emojis the app shows on its own (modes,
-activity, impairment, the idle-mood fidgets). Emojis an agent picks when it
-speaks fall back to the native glyph, like any gap in a set.
+**Curated set (24 PNGs)**: the emojis the app shows on its own (modes,
+activity, impairment, the idle-mood fidgets), plus `other.png`, an orange
+diamond. That is the set's `fallback` in EMOJI_SETS: any emoji it doesn't ship
+(an agent's pick when it speaks, a set_avatar_emoji face) draws the diamond
+instead of the native glyph, so no yellow face leaks into the tile.
 
 The design rules, so new glyphs stay consistent:
 

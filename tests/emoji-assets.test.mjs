@@ -85,6 +85,7 @@ test('page-inject filename rules match emoji-assets, for every set and shape', (
 
   for (const set of imageSets) {
     assert.equal(pageSets[set].dir, A.EMOJI_SETS[set].dir, `${set}: same directory`);
+    assert.equal(pageSets[set].fallback, A.EMOJI_SETS[set].fallback, `${set}: same fallback image`);
     for (const emoji of SAMPLES) {
       assert.equal(
         pageSets[set].dir + '/' + pageSets[set].file(emoji),
@@ -93,4 +94,20 @@ test('page-inject filename rules match emoji-assets, for every set and shape', (
       );
     }
   }
+});
+
+// #1041: a set with a `fallback` draws it for any emoji it doesn't ship, so an
+// agent's expressive speak emoji can't leak a native face into the Geometric
+// tile. Sets without one keep the native fallback.
+test('a set with a fallback draws it for emojis it does not ship; others stay native', () => {
+  const dir = join(process.cwd(), 'electron-app');
+  for (const [set, def] of Object.entries(A.EMOJI_SETS)) {
+    if (!def.fallback) continue;
+    assert.ok(existsSync(join(EMOJI_DIR, def.dir, def.fallback)), `${set}: ${def.fallback} ships`);
+    const other = A.dataUriForRelPath(def.dir + '/' + def.fallback, dir);
+    assert.equal(A.dataUriFor(set, '\u{1F389}', dir), other, `${set}: 🎉 draws the fallback`);
+    assert.notEqual(A.dataUriFor(set, '\u{1F642}', dir), other, `${set}: its own faces still win`);
+  }
+  assert.ok(A.EMOJI_SETS.geometric.fallback, 'geometric has a fallback');
+  assert.equal(A.dataUriFor('redpanda', '\u{1F9A9}', dir), null, 'redpanda: a missing emoji stays native');
 });

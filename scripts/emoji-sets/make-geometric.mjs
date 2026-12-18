@@ -18,8 +18,9 @@
 //   · Variants: filled = active, outline = holding back, dotted = absent.
 //
 // Only the emojis the app shows ON ITS OWN are drawn (page-avatar.js and
-// renderer/panel.js). Emojis an agent picks when it speaks fall back to the
-// native glyph, like any gap in a set.
+// renderer/panel.js). Every other emoji (an agent's pick when it speaks, a
+// set_avatar_emoji face) is the orange diamond, other.png: the set's `fallback`
+// in EMOJI_SETS, so no native face ever leaks into the tile.
 
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, writeFileSync, rmSync, readdirSync } from 'node:fs';
@@ -53,6 +54,9 @@ function shape(kind, color, style = 'fill', { scale = 1, rx = 0 } = {}) {
   if (kind === 'circle') {
     return `<circle cx="${C}" cy="${C}" r="${r}" ${paint}/>`;
   }
+  if (kind === 'diamond') {
+    return `<rect x="${C - w / 2}" y="${C - w / 2}" width="${w}" height="${w}" ${paint} transform="rotate(45 ${C} ${C})"/>`;
+  }
   return `<rect x="${C - w / 2}" y="${C - w / 2}" width="${w}" height="${w}" rx="${rx * scale}" ${paint}/>`;
 }
 
@@ -84,6 +88,11 @@ const GLYPHS = [
   ...['😉', '😏', '☺️', '😊', '😛', '🙃', '😌', '🥱'].map((e) => [e, REST, 'mood (= rest)']),
 ];
 
+// Any emoji the set doesn't draw: the agent expressing something. Orange, the
+// voice colour, because nearly all of them arrive with speech. Smaller than the
+// square so its corners reach no further than the other shapes.
+const OTHER = shape('diamond', ORANGE, 'fill', { scale: 0.86 });
+
 // Filename = canonical hex codepoints, FE0F dropped, hyphen-joined (same as fluent3d).
 const hex = (e) => Array.from(e).map((c) => c.codePointAt(0)).filter((cp) => cp !== 0xfe0f)
   .map((cp) => cp.toString(16)).join('-');
@@ -94,19 +103,20 @@ mkdirSync(tmp, { recursive: true });
 mkdirSync(OUT, { recursive: true });
 for (const f of readdirSync(OUT)) if (f.endsWith('.png')) rmSync(join(OUT, f));
 
-for (const [emoji, body] of GLYPHS) {
-  const name = hex(emoji);
+for (const [emoji, body] of [...GLYPHS, ['other', OTHER]]) {
+  const name = emoji === 'other' ? 'other' : hex(emoji);
   const src = join(tmp, `${name}.svg`);
   const png = join(OUT, `${name}.png`);
   writeFileSync(src, svg(body));
   execFileSync('rsvg-convert', ['-w', String(SIZE), '-h', String(SIZE), '-o', png, src]);
   execFileSync('pngquant', ['--force', '--skip-if-larger', '--quality', '80-100', '--ext', '.png', png]);
 }
-console.log(`${GLYPHS.length} PNGs -> ${OUT}`);
+console.log(`${GLYPHS.length + 1} PNGs -> ${OUT}`);
 
 if (process.argv.includes('--sheet')) {
   // Contact sheet on black, one cell per distinct glyph, for a design review.
-  const shown = GLYPHS.filter(([, , label], i) => !label.startsWith('mood') || GLYPHS.findIndex(([, , l]) => l === label) === i);
+  const shown = GLYPHS.filter(([, , label], i) => !label.startsWith('mood') || GLYPHS.findIndex(([, , l]) => l === label) === i)
+    .concat([['other', OTHER, 'any other emoji']]);
   const cols = 8, cellW = 180, cellH = 210;
   const rows = Math.ceil(shown.length / cols);
   const parts = shown.map(([, body, label], i) => {

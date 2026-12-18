@@ -36,7 +36,10 @@ const EMOJI_SETS = {
   fluent3d: { dir: 'fluent3d', file: (e) => canon(e) + '.png' },
   redpanda: { dir: 'redpanda', file: (e) => canon(e) + '.png' },
   'felt-puppet': { dir: 'felt-puppet', file: (e) => canon(e) + '.png' },
-  geometric: { dir: 'geometric', file: (e) => canon(e) + '.png' },
+  // `fallback`: drawn for any emoji the set doesn't ship, instead of the native
+  // glyph. Geometric draws only the bot's own states, and a yellow face from an
+  // agent's speak emoji would break the whole point of it (#1041).
+  geometric: { dir: 'geometric', file: (e) => canon(e) + '.png', fallback: 'other.png' },
 };
 
 // Sets that ship as a COLOUR FONT rather than one file per emoji.
@@ -216,9 +219,12 @@ function dataUriForRelPath(relPath, dirname = __dirname) {
 }
 
 // The one-shot the panel wants: emoji + set → data URI (or null for native /
-// an emoji this set doesn't ship).
+// an emoji this set doesn't ship and has no `fallback` for).
 function dataUriFor(setName, emoji, dirname = __dirname) {
-  return dataUriForRelPath(relPathFor(setName, emoji), dirname);
+  const uri = dataUriForRelPath(relPathFor(setName, emoji), dirname);
+  if (uri || !emoji) return uri;
+  const set = EMOJI_SETS[setName];
+  return set && set.fallback ? dataUriForRelPath(set.dir + '/' + set.fallback, dirname) : null;
 }
 
 // The page-side hooks page-inject.js reads to draw a non-native emoji set.

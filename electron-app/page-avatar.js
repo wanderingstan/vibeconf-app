@@ -1271,7 +1271,7 @@
     fluent3d: { dir: 'fluent3d', file: (e) => _canon(e) + '.png' },
     redpanda: { dir: 'redpanda', file: (e) => _canon(e) + '.png' },
     'felt-puppet': { dir: 'felt-puppet', file: (e) => _canon(e) + '.png' },
-    geometric: { dir: 'geometric', file: (e) => _canon(e) + '.png' },
+    geometric: { dir: 'geometric', file: (e) => _canon(e) + '.png', fallback: 'other.png' }, // see emoji-assets.js
   };
 
   // twemoji / openmoji / noto ship as COLOUR FONTS, not ~11,900 files. Each set
@@ -1344,8 +1344,9 @@
     const rel = set.dir + '/' + set.file(emoji);
     if (_emojiImgCache.has(rel)) return _emojiImgCache.get(rel);
     _emojiImgCache.set(rel, null); // mark seen; native glyph until (if) it decodes
-    const dataUri = resolve(rel);
-    if (!dataUri) return null; // not in the set → native glyph
+    // Not in the set → the set's fallback image if it has one, else native glyph.
+    const dataUri = resolve(rel) || (set.fallback ? resolve(set.dir + '/' + set.fallback) : null);
+    if (!dataUri) return null;
     const img = new Image();
     img.onload = () => { _emojiImgCache.set(rel, img); };
     img.onerror = () => { _emojiImgCache.set(rel, null); };

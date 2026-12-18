@@ -4,9 +4,11 @@ Exploration for #839 (speaker attribution, several people at one laptop) and
 #1002 (an "in the room" version). Related: #945 (talk to your bot with no call),
 #257 (Meet's "Merged audio" tile), #850 (caption sources).
 
-**Status:** exploratory. Nothing here is wired into the app yet. The PR adds
-a pure clustering module, an optional hook in `AudioTranscription`, a bench
-script and this write-up.
+**Status:** exploratory. Nothing here is wired into the app yet. The PR adds:
+- a pure clustering module and an optional hook in `AudioTranscription`
+- an on-device speaker model that runs on the same scaffolding as Whistle
+  (now shared, in `on-device-model.js`)
+- a bench script and this write-up
 
 ## The question: does this need the call-less version?
 
@@ -70,11 +72,52 @@ itself a new person").
   models, labels with `SpeakerTracker`, and scores against ground truth. Can
   also compare against sherpa's offline pyannote pipeline on a real recording.
 
+## How the model runs: the same way as Whistle
+
+There is one way to run a model on the machine, now in
+`electron-app/on-device-model.js`, and both Whistle and the speaker model use
+it:
+
+1. **Pinned files, downloaded on first use.** Every file has an immutable URL
+   and a SHA-256, and goes into `userData`. Nothing is bundled.
+2. **One worker thread, in WASM.** No native add-on, so nothing extra to sign
+   or notarize, and it's the same on Mac, Windows and Linux.
+3. **A tiny message protocol** between main and the worker (`ready`, `fatal`,
+   `result`, `error`).
+
+`stt-whistle.js` now holds only what is Whistle's: its pins, its worker body
+and `transcribe()`. Its cache folder id is unchanged (`afc39025fd814ca4`, which
+a test pins), so existing installs don't download again. Pulling this out also
+fixed a race: a worker that failed to load could exit after a retry had started
+its successor, and wipe the new worker's state.
+
+`electron-app/speaker-embed.js` is the speaker model on the same scaffolding.
+The runtime inside its worker is different, though, because **Whistle's engine
+can't run a speaker model**:
+- **It only loads Needle3 and Whistle weights.** Cactus's `needle.wasm` takes
+  those two `.cact` files and nothing else. Its `_needle_embed` call is a *text*
+  embedding (for search), not a voiceprint.
+- **Cactus's speaker models are built for its older engine.** Cactus does
+  publish converted `wespeaker-voxceleb-resnet34-LM` and pyannote
+  `segmentation-3.0` models, but in the format of that older native engine,
+  not as `.cact` files.
+
+So the worker runs **ONNX Runtime's WASM build** (`onnxruntime-web`, MIT,
+pinned on jsDelivr) with **TitaNet-small** (pinned on Hugging Face). The model
+reads log-mel features, and `packages/calls/hearing/fbank.js` computes them
+exactly as sherpa-onnx does. `diarize-bench.mjs --check` confirms the voiceprints
+match sherpa's native ones (worst cosine 1.0000). If Cactus ever ships speaker
+models for the needle engine, only `speaker-embed.js`'s pins and worker body
+change.
+
+The total first-use download is about 55 MB: the 15 MB runtime plus the 40 MB model.
+
 ## Bench results (M-series laptop, one thread)
 
-Engine: [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) Node bindings
-(Apache-2.0), which ship a `SpeakerEmbeddingExtractor` and an offline
-pyannote-based diarizer. Three embedding models tried.
+The model comparison used [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx)'s
+native Node bindings (Apache-2.0), which ship an embedding extractor and an
+offline pyannote-based diarizer. Only the bench uses them, as a reference. The
+app runs the chosen model on its own engine (the row marked ↳).
 
 **Clean turns** (6 people, 25 turns of ~3 s, 0.9 s between turns; voices are
 AWS Polly samples, two people each heard through two Polly engines):
@@ -82,6 +125,7 @@ AWS Polly samples, two people each heard through two Polly engines):
 | model | embed time per segment | best threshold | accuracy | voices found |
 |---|---|---|---|---|
 | NeMo TitaNet-small (192-d, 40 MB) | **~36 ms** | 0.6 | 97% | 7 for 6 |
+| ↳ same model, **the app's engine** (ONNX Runtime WASM) | ~90 ms | 0.6 | 97% | 7 for 6 |
 | 3D-Speaker ERes2Net (512-d, 40 MB) | ~135 ms | 0.5 | 97% | **6 for 6** |
 | WeSpeaker ResNet34 (256-d, 27 MB) | ~180 ms | 0.6 | 97% | 7 for 6 |
 
@@ -118,12 +162,15 @@ segment, so *every* segment held two or more speakers, and accuracy dropped to
    conversation. Options: an enrollment round the agent runs ("let's go around,
    say your name"), and an MCP tool so the agent can say "Speaker 2 is Dana"
    (`rename`). The roster gives no names in the one-laptop case.
-5. **Shipping the engine.** `sherpa-onnx-node` is a native addon (a per-platform
-   `.node` plus the onnxruntime dylib), so it would need signing and notarizing
-   in the Mac bundle and unpacking from the asar. The alternative that matches
-   how Whistle ships: onnxruntime-web (WASM) in a worker thread, with models
-   downloaded on first use and SHA-pinned. **Model licences still need
-   checking** before anything ships (VoxCeleb-trained weights in particular).
+5. **Shipping the engine.** Done, on the Whistle scaffolding (see above).
+   Still to do:
+   - **Check TitaNet-small's licence** before it ships.
+   - **Test inside a packaged build.** The engine works in Node and in
+     Electron's own Node (`ELECTRON_RUN_AS_NODE`), but loading from inside the
+     asar is untested.
+   - **Wire it into `main.js`**, behind a preference: `voiceNamer(engine, new
+     SpeakerTracker({ threshold: THRESHOLD }))` passed as `voices`, with one
+     tracker per call.
 6. **The call-less provider (B)** once A works: mic capture, TTS in the same
    renderer for echo cancellation, a self-voice gate, and the chat stand-in
    from #945.

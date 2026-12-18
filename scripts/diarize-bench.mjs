@@ -7,9 +7,14 @@
 // final segment with an on-device speaker-embedding model (sherpa-onnx), labels
 // it with SpeakerTracker (online clustering), and scores against ground truth.
 //
-// Needs sherpa-onnx-node and the models in a working folder (not a repo dep):
-//   cd <dir> && npm i sherpa-onnx-node && curl -LO <model>.onnx
+// Models: `--models app` runs the app's own engine (electron-app/speaker-embed.js:
+// TitaNet-small on ONNX Runtime WASM, through the shared on-device-model
+// scaffolding; it downloads into <dir>/model-cache). Any other value is an
+// .onnx file in <dir> run through sherpa-onnx's native extractor, which needs
+// `npm i sherpa-onnx-node` in <dir> (not a repo dependency).
 //   node <repo>/scripts/diarize-bench.mjs --dir <dir> --clips a.f32,b.f32,...
+//   --check: compare the app engine's voiceprints with native sherpa's on
+//   nemo_en_titanet_small.onnx (they should agree to ~1.000).
 // Clips are 16 kHz mono float32 (ffmpeg -ac 1 -ar 16000 -f f32le). A clip's
 // speaker is its file name after the last '-' (generative-Ruth.f32 -> Ruth),
 // so two clips of one person count as one speaker.
@@ -33,7 +38,16 @@ const args = Object.fromEntries(process.argv.slice(2).reduce((acc, a, i, all) =>
 }, []));
 const dir = path.resolve(args.dir || '.');
 const dreq = createRequire(path.join(dir, 'noop.js'));
-const sherpa = dreq('sherpa-onnx-node');
+let _sherpa = null;
+const sherpa = () => (_sherpa ||= dreq('sherpa-onnx-node'));
+let _app = null;
+async function appEngine() {
+  if (_app) return _app;
+  const { SpeakerEmbedEngine, THRESHOLD } = require('../electron-app/speaker-embed.js');
+  const engine = new SpeakerEmbedEngine({ root: path.join(dir, 'model-cache'), log: (m) => console.log(m) });
+  await engine.ready();
+  return (_app = { engine, threshold: THRESHOLD });
+}
 
 const readF32 = (f) => { const b = fs.readFileSync(path.resolve(dir, f)); return new Float32Array(b.buffer, b.byteOffset, b.byteLength / 4); };
 const ms = (n) => Math.round((n / 1000) * RATE);
@@ -80,9 +94,13 @@ function majority(truth, start, end) {
 }
 
 // ---- 3. embeddings
-function extractor(model) {
-  const ex = new sherpa.SpeakerEmbeddingExtractor({ model: path.resolve(dir, model), numThreads: 1, debug: false });
-  return (audio) => {
+async function extractor(model) {
+  if (model === 'app') {
+    const { engine } = await appEngine();
+    return async (audio) => (await engine.embed(audio)).embedding;
+  }
+  const ex = new (sherpa().SpeakerEmbeddingExtractor)({ model: path.resolve(dir, model), numThreads: 1, debug: false });
+  return async (audio) => {
     const s = ex.createStream();
     s.acceptWaveform({ sampleRate: RATE, samples: audio });
     s.inputFinished();
@@ -106,7 +124,7 @@ const pct = (x) => `${(x * 100).toFixed(0)}%`;
 const models = String(args.models || 'wespeaker_en_voxceleb_resnet34.onnx').split(',');
 const thresholds = String(args.thresholds || '0.3,0.4,0.5,0.6,0.7').split(',').map(Number);
 
-if (args.clips) {
+if (args.clips && !args.check) {
   const clips = String(args.clips).split(',');
   const conv = buildConversation(clips, Number(args.chunk || 3000), Number(args.gap || 900));
   const segs = gate(conv.audio).filter((s) => s.audio.length >= ms(300));
@@ -115,9 +133,10 @@ if (args.clips) {
   console.log(`conversation: ${(conv.audio.length / RATE).toFixed(0)} s, ${conv.truth.length} turns, ${new Set(conv.truth.map((t) => t.who)).size} people, gap ${args.gap || 900} ms`);
   console.log(`gate: ${segs.length} segments, ${mixed} span more than one speaker (gate merged a turn change)`);
   for (const model of models) {
-    const embed = extractor(model);
+    const embed = await extractor(model);
     const times = [];
-    const embs = segs.map((s) => { const t = performance.now(); const e = embed(s.audio); times.push(performance.now() - t); return e; });
+    const embs = [];
+    for (const s of segs) { const t = performance.now(); embs.push(await embed(s.audio)); times.push(performance.now() - t); }
     times.sort((a, b) => a - b);
     const segSecs = segs.map((s) => s.audio.length / RATE);
     console.log(`\n${model}  (dim ${embs[0].length}; embed median ${times[times.length >> 1].toFixed(0)} ms, max ${times[times.length - 1].toFixed(0)} ms, for segments ${Math.min(...segSecs).toFixed(1)}-${Math.max(...segSecs).toFixed(1)} s)`);
@@ -136,17 +155,18 @@ if (args.real) {
   const segs = gate(audio);
   for (const model of models) {
     const t0 = performance.now();
-    const sd = new sherpa.OfflineSpeakerDiarization({
+    const sd = new (sherpa().OfflineSpeakerDiarization)({
       segmentation: { pyannote: { model: path.resolve(dir, 'sherpa-onnx-pyannote-segmentation-3-0/model.onnx') } },
-      embedding: { model: path.resolve(dir, model) },
+      embedding: { model: path.resolve(dir, model === 'app' ? 'nemo_en_titanet_small.onnx' : model) },
       clustering: { numClusters: -1, threshold: 0.5 },
       minDurationOn: 0.2, minDurationOff: 0.5,
     });
     const ref = sd.process(audio);
     const offMs = performance.now() - t0;
     const refTruth = ref.map((r) => ({ who: `ref${r.speaker}`, start: Math.round(r.start * RATE), end: Math.round(r.end * RATE) }));
-    const embed = extractor(model);
-    const embs = segs.map((s) => embed(s.audio));
+    const embed = await extractor(model);
+    const embs = [];
+    for (const s of segs) embs.push(await embed(s.audio));
     const truths = segs.map((s) => majority(refTruth, s.start, s.end).who || 'none');
     console.log(`${model}: offline pyannote pipeline finds ${new Set(ref.map((r) => r.speaker)).size} speakers in ${ref.length} turns (${offMs.toFixed(0)} ms for the whole file); gate cut ${segs.length} segments`);
     for (const th of thresholds) {
@@ -157,3 +177,20 @@ if (args.real) {
     }
   }
 }
+
+if (args.check) {
+  const clips = String(args.clips || '').split(',').filter(Boolean);
+  const native = await extractor('nemo_en_titanet_small.onnx');
+  const app = await extractor('app');
+  const cos = (a, b) => { let d = 0, na = 0, nb = 0; for (let i = 0; i < a.length; i++) { d += a[i] * b[i]; na += a[i] ** 2; nb += b[i] ** 2; } return d / Math.sqrt(na * nb); };
+  let worst = 1;
+  for (const f of clips) {
+    const a = readF32(f);
+    for (let i = 0; i + ms(1500) <= a.length; i += ms(1500)) {
+      const seg = a.subarray(i, i + ms(1500));
+      worst = Math.min(worst, cos(await native(seg), await app(seg)));
+    }
+  }
+  console.log(`check: app engine vs native sherpa, worst cosine ${worst.toFixed(4)} over ${clips.length} clips`);
+}
+if (_app) await _app.engine.close();

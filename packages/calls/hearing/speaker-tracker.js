@@ -146,4 +146,25 @@ class SpeakerTracker {
 
 const UNKNOWN_SPEAKER = 'Someone';
 
-module.exports = { SpeakerTracker, UNKNOWN_SPEAKER, DEFAULTS, cosine, normalise };
+/**
+ * The `voices` hook AudioTranscription takes: embed a settled segment, then
+ * name it. ONE tracker for the whole session, not one per stream, so a voice
+ * keeps its label when a call app moves it to another audio slot (#839).
+ * @param {{embed: (audio: Float32Array) => Promise<{embedding: ArrayLike<number>}>}} engine
+ * @param {SpeakerTracker} tracker
+ * @param {{rate?: number, minMs?: number}} [opts]  segments under minMs keep the stream's name
+ */
+function voiceNamer(engine, tracker, { rate = 16000, minMs = 700 } = {}) {
+  return {
+    tracker,
+    async name(_stream, audio) {
+      const durationMs = (audio.length / rate) * 1000;
+      if (durationMs < minMs) return null;
+      const { embedding } = await engine.embed(audio);
+      const r = tracker.assign(embedding, { durationMs });
+      return r.id ? r.name : null;
+    },
+  };
+}
+
+module.exports = { SpeakerTracker, voiceNamer, UNKNOWN_SPEAKER, DEFAULTS, cosine, normalise };

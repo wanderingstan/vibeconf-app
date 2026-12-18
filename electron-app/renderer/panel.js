@@ -500,8 +500,12 @@ function paintAvatarBgPreviewFace(dataUri, emojiChar) {
     img.alt = '';
     face.appendChild(img);
   } else {
-    // 'native' set, or an emoji this set doesn't ship — the OS glyph.
+    // A glyph: 'native', a user font, or a bundled font set (twemoji, openmoji,
+    // noto). The font stack is what makes a font set draw as itself; without it
+    // the preview showed the OS emoji for all three while the tile was right.
     face.textContent = emojiChar || RESTING_EMOJI;
+    face.style.fontFamily = avatarFontStack || '';
+    face.style.color = avatarFontColor || '';
   }
 }
 

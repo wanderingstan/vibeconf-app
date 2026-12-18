@@ -1061,13 +1061,13 @@ async function openBot(name) {
 
 const EMOJI_SETS = [
   { id: 'fluent3d', label: 'Fluent 3D' },
+  { id: 'geometric', label: 'Geometric' },
   { id: 'redpanda', label: 'Red Panda' },
   { id: 'felt-puppet', label: 'Felt puppet' },
-  { id: 'geometric', label: 'Geometric' },
-  { id: 'noto', label: 'Noto' },
+  { id: 'native', label: 'System' },
   { id: 'twemoji', label: 'Twemoji' },
   { id: 'openmoji', label: 'OpenMoji' },
-  { id: 'native', label: 'System' },
+  { id: 'noto', label: 'Noto' },
 ];
 
 let lastSessions = new Map(); // id -> session, from the last list drawn

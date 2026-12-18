@@ -14547,6 +14547,28 @@ function setupIPC() {
   });
 
   // ── Claude Code step (install + sign-in via the /claude-ready feedback loop) ──
+  // What the Set up step starts on: the installed agents (to label the
+  // choices), the agent to pre-pick, the caption language matched from the
+  // computer's own languages, and the saved logging choice. A choice saved by an
+  // earlier run of the wizard wins over every guess. `languageOptions` is the
+  // wizard's own list, so main never offers a language the page can't show.
+  ipcMain.handle('onboarding:defaults', async (_e, { languageOptions = [] } = {}) => {
+    const flow = require('./onboarding-flow.js');
+    let agents = { claude: false, codex: false, gemini: false };
+    try { agents = await require('./agent-detect.js').detectAgentClis(); } catch { /* label nothing */ }
+    let systemLanguages = [];
+    try { systemLanguages = app.getPreferredSystemLanguages(); } catch { /* none */ }
+    if (!systemLanguages.length) systemLanguages = [app.getLocale()];
+    return {
+      agents,
+      agentBackend: flow.pickAgentBackend(agents, store.get('agentBackend')),
+      captionLanguage: flow.pickCaptionLanguage(systemLanguages, languageOptions, store.get('captionLanguage') || ''),
+      remoteLogging: store.get('remoteLogging') === true,
+    };
+  });
+  // The app window's menu opens the wizard through the selected bot (see
+  // supervisor-app.js), the same way it opens App Settings.
+  ipcMain.handle('open-onboarding', () => { createOnboardingWindow(); return { ok: true }; });
   ipcMain.handle('onboarding:claude-status', async () => {
     let installed = false;
     try { installed = (await require('./claude-install.js').detectClaude()).installed; } catch { /* noop */ }

@@ -1342,6 +1342,15 @@ function startAppUpdates() {
   appUpdater.start();
 }
 
+// The setup wizard lives in the bots' code too, so the selected bot opens it.
+// The bots' own menu had "Setup Assistant…", but under the app window the bots
+// run headless and that menu is never shown, so it had quietly disappeared.
+function openSetupAssistant() {
+  if (!relay.port) return;
+  relayPost('/api/panel/invoke', { channel: 'open-onboarding', args: [] })
+    .catch((err) => console.warn('[supervisor] could not open the Setup Assistant:', err.message));
+}
+
 // App settings are machine-wide, but the window that edits them lives in the
 // bots' code, so the selected bot opens it.
 function openAppSettings() {
@@ -1363,6 +1372,7 @@ function installMenu() {
         { label: 'Check for Updates…', click: () => { if (appUpdater) appUpdater.check({ silentWhenCurrent: false }); } },
         { type: 'separator' },
         { label: 'Settings…', accelerator: 'Command+,', enabled: !!relay.port, click: () => openAppSettings() },
+        { label: 'Setup Assistant…', enabled: !!relay.port, click: () => openSetupAssistant() },
         { type: 'separator' },
         { role: 'hide', label: `Hide ${DISPLAY_NAME}` },
         { role: 'hideOthers' },

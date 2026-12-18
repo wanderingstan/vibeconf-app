@@ -12,31 +12,83 @@ const require = createRequire(import.meta.url);
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const {
   PERMISSIONS, STEPS, permissionsFor, normalizePermission, permissionsSummary,
-  looksLikeElevenLabsKey, nextStep, prevStep, stepProgress,
+  looksLikeElevenLabsKey, nextStep, prevStep, stepProgress, pickAgentBackend, pickCaptionLanguage,
 } = require('../electron-app/onboarding-flow.js');
+const { detectAgentClis } = require('../electron-app/agent-detect.js');
 
-test('no ElevenLabs key step: signing in gives a voice out of the box (#1027)', () => {
-  // A key is an upgrade now, set in App Settings, not a first-run chore.
-  assert.ok(!STEPS.includes('voice'), 'the old voice-key step is gone');
-  assert.ok(STEPS.includes('language'), 'the language picker kept its own step');
-  assert.ok(STEPS.indexOf('signin') < STEPS.indexOf('language'));
+test('the wizard is as short as it can be: welcome (with sign-in), permissions, set up, done', () => {
+  // Permissions is dropped by the renderer where there's nothing to ask (non-macOS).
+  assert.deepEqual(STEPS, ['welcome', 'permissions', 'claude', 'done']);
+  for (const gone of ['signin', 'logging', 'voice', 'language', 'bot']) {
+    assert.ok(!STEPS.includes(gone), `${gone} is not a step of its own any more`);
+  }
+});
+
+test('sign-in lives on the welcome page and says it brings the voice (#1027)', () => {
   const html = readFileSync(join(root, 'electron-app/renderer/onboarding.html'), 'utf8');
-  assert.doesNotMatch(html, /id="elKey"/);
-  // The sign-in step is now where the voice comes from, so it says so.
-  const signin = html.slice(html.indexOf('data-step="signin"'), html.indexOf('data-step="logging"'));
-  assert.match(signin, /natural-sounding voice for free/);
+  const welcome = html.slice(html.indexOf('data-step="welcome"'), html.indexOf('data-step="permissions"'));
+  assert.match(welcome, /id="signInBtn"/);
+  assert.match(welcome, /id="calendarChk"/, 'the calendar opt-in moved with it');
+  assert.match(welcome, /natural-sounding voice for free/);
+  assert.doesNotMatch(html, /id="elKey"/, 'no ElevenLabs key field');
   const js = readFileSync(join(root, 'electron-app/renderer/onboarding.js'), 'utf8');
+  assert.match(js, /if \(step === 'welcome'\) loadAuth\(\)/);
   assert.doesNotMatch(js, /ttsApiKey/, 'the wizard no longer reads or writes the key');
 });
 
-test('steps include sign-in and are ordered welcome→done', () => {
-  assert.equal(STEPS[0], 'welcome');
-  assert.equal(STEPS[STEPS.length - 1], 'done');
-  assert.ok(STEPS.includes('signin'), 'has the openmeetings.ai sign-in step');
-  assert.ok(STEPS.includes('permissions') && STEPS.includes('logging'));
-  assert.ok(!STEPS.includes('bot'), 'bot name/emoji are now set live in the guided onboarding call, not the wizard');
-  assert.ok(STEPS.includes('claude'), 'has the Claude Code install step');
-  assert.ok(STEPS.indexOf('claude') < STEPS.indexOf('done'), 'claude comes before done');
+test('Set up holds the agent, the language and an off-by-default logs checkbox', () => {
+  const html = readFileSync(join(root, 'electron-app/renderer/onboarding.html'), 'utf8');
+  const setup = html.slice(html.indexOf('data-step="claude"'), html.indexOf('data-step="done"'));
+  for (const id of ['agentBackend', 'captionLanguage', 'remoteLoggingChk']) assert.match(setup, new RegExp(`id="${id}"`));
+  assert.doesNotMatch(setup, /id="remoteLoggingChk"[^>]*checked/, 'logs are off unless chosen');
+  assert.match(setup, /Send diagnostic logs to Open Meetings/);
+  const js = readFileSync(join(root, 'electron-app/renderer/onboarding.js'), 'utf8');
+  assert.match(js, /set-config', 'remoteLogging', !!\$\('remoteLoggingChk'\)\?\.checked/);
+  assert.match(js, /const SKIPPABLE = new Set\(\);/, 'nothing to skip: everything is optional or pre-filled');
+});
+
+test('pickAgentBackend: a saved choice, else what is installed, else Claude Code', () => {
+  assert.equal(pickAgentBackend({ claude: true, codex: true }), 'claude');
+  assert.equal(pickAgentBackend({ codex: true, gemini: true }), 'codex');
+  assert.equal(pickAgentBackend({ gemini: true }), 'other', 'Gemini is driven as a plain MCP client');
+  assert.equal(pickAgentBackend({}), 'claude', 'nothing found: the step can install Claude Code');
+  assert.equal(pickAgentBackend({ claude: true }, 'codex'), 'codex', 're-running the wizard keeps the earlier choice');
+  assert.equal(pickAgentBackend({ claude: true }, 'bogus'), 'claude');
+});
+
+test("pickCaptionLanguage: saved, else the computer's languages (exact, then same base), else English", () => {
+  const opts = ['en-US', 'en-GB', 'de-DE', 'es-ES', 'es-MX', 'pt-BR'];
+  assert.equal(pickCaptionLanguage(['en-GB'], opts), 'en-GB');
+  assert.equal(pickCaptionLanguage(['de-AT', 'en-US'], opts), 'de-DE', 'same base language');
+  assert.equal(pickCaptionLanguage(['de'], opts), 'de-DE');
+  assert.equal(pickCaptionLanguage(['es_MX'], opts), 'es-MX', 'underscore tags too');
+  assert.equal(pickCaptionLanguage(['sv-SE', 'pt-PT'], opts), 'pt-BR', 'first language with any match');
+  assert.equal(pickCaptionLanguage(['sv-SE'], opts), 'en-US');
+  assert.equal(pickCaptionLanguage(['de-DE'], opts, 'es-ES'), 'es-ES', 'a saved choice wins');
+  assert.equal(pickCaptionLanguage(['de-DE'], opts, 'xx-XX'), 'de-DE', 'unless the wizard cannot show it');
+});
+
+test('detectAgentClis: install folders first, then one login-shell lookup for the rest', async () => {
+  const asked = [];
+  const found = await detectAgentClis({
+    detectClaude: async () => ({ installed: true }),
+    exists: (p) => p.endsWith('/codex'),
+    shellLookup: async (names) => { asked.push(...names); return new Set(names.filter((n) => n === 'gemini')); },
+  });
+  assert.deepEqual(found, { claude: true, codex: true, gemini: true });
+  assert.deepEqual(asked, ['gemini'], 'codex was found on disk, so only gemini goes to the shell');
+  const none = await detectAgentClis({ detectClaude: async () => { throw new Error('boom'); }, exists: () => false, shellLookup: async () => new Set() });
+  assert.deepEqual(none, { claude: false, codex: false, gemini: false });
+});
+
+test('the app window menu has Setup Assistant again', () => {
+  // The bots' own menu had it, but bots run headless under the app window, so
+  // it was never shown. The supervisor relays to the selected bot, as for Settings.
+  const sup = readFileSync(join(root, 'electron-app/supervisor-app.js'), 'utf8');
+  assert.match(sup, /label: 'Setup Assistant…', enabled: !!relay\.port, click: \(\) => openSetupAssistant\(\)/);
+  assert.match(sup, /channel: 'open-onboarding'/);
+  const main = readFileSync(join(root, 'electron-app/main.js'), 'utf8');
+  assert.match(main, /ipcMain\.handle\('open-onboarding', \(\) => \{ createOnboardingWindow\(\);/);
 });
 
 // Microphone and Camera were removed after testing them rather than assuming.

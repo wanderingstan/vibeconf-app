@@ -93,19 +93,8 @@
   <main>
     <section data-step="welcome" class="active">
       <h2>Bring your agent into a video call 👋</h2>
-      <p class="sub">In a few quick steps you'll set up permissions, sign in, and choose the language of your calls. Naming the bot, picking its voice, emoji and background all happen live, in a guided call with the bot itself. Takes about two minutes.</p>
-      <p class="hint">You can re-run this anytime from the app menu → “Setup Assistant”.</p>
-    </section>
-
-    <section data-step="permissions">
-      <h2>Permissions</h2>
-      <p class="sub">Both are optional, and you can grant them later. macOS will ask you to confirm each one.</p>
-      <div id="permList"></div>
-    </section>
-
-    <section data-step="signin">
-      <h2>Sign in to openmeetings.ai</h2>
-      <p class="sub">Optional, but it gives your bot a natural-sounding voice for free (an Amazon voice, with a monthly allowance). Without it, the bot uses your computer's built-in voice. The bot can show a whiteboard in its calls either way.</p>
+      <p class="sub">A couple of quick steps. Naming the bot and picking its voice, emoji and background happen live, in a guided call with the bot itself.</p>
+      <p class="sub">Sign in to openmeetings.ai to give your bot a natural-sounding voice for free (an Amazon voice, with a monthly allowance). It's optional: without it, the bot uses your computer's built-in voice.</p>
       <div class="card">
         <div id="authStatus">Checking…</div>
         <div class="choice">
@@ -122,36 +111,56 @@
           <span>Also let bots read my calendar, so they can join scheduled meetings on their own</span>
         </label>
       </div>
+      <p class="hint">You can re-run this anytime from the app menu → “Setup Assistant”.</p>
     </section>
 
-    <section data-step="logging">
-      <h2>Call logging</h2>
-      <p class="sub">The app can send its own diagnostic logs (timing, errors, and what the bot heard and said, which can include transcript text) to help us improve it.</p>
-      <div class="card">
-        <div class="choice">
-          <button class="btn ghost" id="logYes">Allow logging</button>
-          <button class="btn ghost" id="logNo">No thanks</button>
+    <section data-step="permissions">
+      <h2>Permissions</h2>
+      <p class="sub">Both are optional, and you can grant them later. macOS will ask you to confirm each one.</p>
+      <div id="permList"></div>
+    </section>
+
+
+
+
+    <!-- #231: the QUESTION comes first, and the Claude-specific setup is one
+         possible answer to it. This step used to assume Claude Code and offer
+         "something else" as an afterthought below the install button, which is
+         backwards: choosing a different agent should remove the Claude setup
+         entirely, not leave it on screen to be ignored. -->
+    <section data-step="claude">
+      <h2>Set up your bot</h2>
+      <p class="sub">Your bot is a face and a voice in the call. An AI agent supplies the thinking. We've picked defaults from what's on this computer; change anything that's wrong.</p>
+      <label for="agentBackend" style="display:block; margin-bottom:6px">Agent</label>
+      <select id="agentBackend" style="width:100%">
+        <option value="claude">Claude Code (recommended)</option>
+        <option value="codex">OpenAI Codex (experimental)</option>
+        <option value="other">Other MCP client (LM Studio, custom)</option>
+      </select>
+      <div class="hint" id="agentBackendHint" style="margin-top:8px"></div>
+
+      <!-- Claude Code specific, and is hidden outright for
+           any other backend. -->
+      <div id="claudeSetup">
+        <p class="sub" style="margin-top:16px">Claude Code is the <code>claude</code> command. It's a self-contained install (no Node.js needed) that uses your existing Claude subscription.</p>
+        <div id="claudeStatus" class="card">Checking…</div>
+        <div id="claudeInstallRow" style="margin-top:12px; display:none">
+          <button class="btn cta" id="claudeInstallBtn">Install Claude Code</button>
+          <div class="hint">Runs the official installer from claude.ai in a Terminal — <a href="#" id="claudeCopyLink">or copy the command</a>.</div>
         </div>
-        <div class="hint" id="logState">Not set.</div>
+        <div id="claudeVerifyRow" style="margin-top:12px; display:none">
+          <button class="btn cta" id="claudeVerifyBtn">Sign in &amp; verify</button>
+          <div class="hint">Opens Claude Code so you can sign in with your subscription. This turns green automatically once it's ready.</div>
+        </div>
       </div>
-    </section>
 
-    <section data-step="language">
-      <h2>What language are your calls in?</h2>
-      <p class="sub">The bot follows the call through Meet's captions, so it needs to know which language people speak. You'll pick its voice live, when the bot asks you during its guided setup call.</p>
-
-      <!-- The language the bot LISTENS in. It used to share a step with the
-           ElevenLabs key; that step went once signed-in users got a hosted
-           voice out of the box (#1027). The key is still in App Settings.
-           The bot reads the room through Meet's captions, so this decides
-           whether it understands anything — a mismatch means it hears nonsense
-           and answers the nonsense rather than falling silent. Worth asking here
-           rather than leaving to be discovered mid-call. -->
-      <label for="captionLanguage">Language spoken in calls <span style="color:#8A8A93;font-weight:400">(what the bot listens for)</span></label>
-      <!-- No "don't change it" option here (unlike the same picker in Settings):
-           an unset language is what caused real problems in the field — leaving
-           it up to whatever Meet happened to default to. The wizard is a
-           one-time choice, so it forces a real pick, defaulting to English. -->
+      <!-- Language the bot LISTENS in: it follows the call through Meet's
+           captions, so a mismatch means it hears nonsense and answers the
+           nonsense. Pre-picked from the computer's own languages (see
+           pickCaptionLanguage in onboarding-flow.js); no "don't change it"
+           option, unlike Settings, because an unset language is what caused
+           real problems in the field. -->
+      <label for="captionLanguage" style="display:block; margin:16px 0 6px">Language spoken in calls</label>
       <select id="captionLanguage">
         <option value="en-US">English</option>
         <option value="en-GB">English (UK)</option>
@@ -173,39 +182,14 @@
         <option value="tr-TR">Turkish</option>
         <option value="vi-VN">Vietnamese</option>
       </select>
-      <div class="hint">Set this to the language people actually speak in your calls. The bot applies it to Meet's captions each time it joins.</div>
-    </section>
 
-    <!-- #231: the QUESTION comes first, and the Claude-specific setup is one
-         possible answer to it. This step used to assume Claude Code and offer
-         "something else" as an afterthought below the install button, which is
-         backwards: choosing a different agent should remove the Claude setup
-         entirely, not leave it on screen to be ignored. -->
-    <section data-step="claude">
-      <h2>What drives your bot?</h2>
-      <p class="sub">Your bot is a face and a voice in the call. An AI agent supplies the thinking. Pick the one you'll use on this machine.</p>
-      <label for="agentBackend" style="display:block; margin-bottom:6px">Agent</label>
-      <select id="agentBackend" style="width:100%">
-        <option value="claude">Claude Code (recommended)</option>
-        <option value="codex">OpenAI Codex (experimental)</option>
-        <option value="other">Other MCP client (LM Studio, custom)</option>
-      </select>
-      <div class="hint" id="agentBackendHint" style="margin-top:8px"></div>
+      <!-- Diagnostic logs: off unless chosen (remoteLogging defaults false).
+           They can include transcript text, so the label says so. -->
+      <label style="display:flex;align-items:flex-start;gap:7px;margin-top:16px;font-size:13px;cursor:pointer">
+        <input type="checkbox" id="remoteLoggingChk" style="cursor:pointer;margin-top:2px">
+        <span>Send diagnostic logs to Open Meetings <span style="color:#8A8A93">(timing, errors, and what the bot heard and said; helps us fix problems)</span></span>
+      </label>
 
-      <!-- Everything below is Claude Code specific, and is hidden outright for
-           any other backend. -->
-      <div id="claudeSetup">
-        <p class="sub" style="margin-top:16px">Claude Code is the <code>claude</code> command. It's a self-contained install (no Node.js needed) that uses your existing Claude subscription.</p>
-        <div id="claudeStatus" class="card">Checking…</div>
-        <div id="claudeInstallRow" style="margin-top:12px; display:none">
-          <button class="btn cta" id="claudeInstallBtn">Install Claude Code</button>
-          <div class="hint">Runs the official installer from claude.ai in a Terminal — <a href="#" id="claudeCopyLink">or copy the command</a>.</div>
-        </div>
-        <div id="claudeVerifyRow" style="margin-top:12px; display:none">
-          <button class="btn cta" id="claudeVerifyBtn">Sign in &amp; verify</button>
-          <div class="hint">Opens Claude Code so you can sign in with your subscription. This turns green automatically once it's ready.</div>
-        </div>
-      </div>
     </section>
 
     <section data-step="done">

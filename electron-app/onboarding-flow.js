@@ -64,21 +64,25 @@ function permissionsFor(platform = process.platform) {
   return PERMISSIONS.filter((p) => p.platforms.includes(platform));
 }
 
-// The wizard's steps, in order. `signin` (vibeconferencing.com) is skippable, but
-// skipping disables the shared whiteboard — the wizard says so and lets you go on.
+// The wizard's steps, in order. Kept as short as it can be: everything that
+// can be defaulted is, and everything that can happen in the guided call does.
 //
-// Bot name, voice, emoji and background used to be steps here. They're now set
-// live by the guided onboarding call (mcp-server/onboarding-call-skill.md),
-// which can hear the answer and confirm it (e.g. whether the bot's name is
-// recognizable in its own transcript) — something a dialog box can't do. What's
-// left is exactly what CAN'T happen inside a call: permissions, signing in,
-// the language the bot listens in, and installing the agent.
+//   welcome      — what the app is, plus the openmeetings.ai sign-in (optional,
+//                  but it is what gives the bot a natural voice for free, #1027)
+//   permissions  — macOS only; the renderer drops it where there is nothing to ask
+//   claude       — "Set up": which agent drives the bot (pre-picked from what is
+//                  installed), the language calls are in (pre-picked from the
+//                  computer's), and whether to send diagnostic logs (off). The
+//                  key stays 'claude' because tests and the skip-confirm use it.
+//   done         — start the guided setup call
 //
-// There was an ElevenLabs key step too. It went once signing in gave the bot a
-// hosted voice out of the box (#1027): a key is now an upgrade, set in App
-// Settings, not a first-run chore. A gifted key still lands by itself at launch
-// (checkTtsGrant in main.js), with no step needed.
-const STEPS = ['welcome', 'permissions', 'signin', 'logging', 'language', 'claude', 'done'];
+// Bot name, voice, emoji and background are set live by the guided onboarding
+// call (mcp-server/onboarding-call-skill.md), which can hear the answer and
+// confirm it — something a dialog box can't do. The ElevenLabs key step went
+// once signing in gave a hosted voice (a key is now an upgrade in App Settings;
+// a gifted key lands by itself at launch). Sign-in, call logging and language
+// used to be steps of their own.
+const STEPS = ['welcome', 'permissions', 'claude', 'done'];
 
 // Normalize a raw permission status into { granted, needsAttention, status }.
 // macOS media statuses: 'granted' | 'denied' | 'restricted' | 'not-determined'.
@@ -124,6 +128,37 @@ function looksLikeElevenLabsKey(v) {
   return s === '' || /^sk_[A-Za-z0-9]{8,}$/.test(s);
 }
 
+// Which agent the Set up step starts on. A choice saved earlier (re-running the
+// wizard) wins; otherwise what is installed: Claude Code, then Codex. A machine
+// with only the Gemini CLI gets 'other', since the app drives Gemini as a plain
+// MCP client. With nothing found, Claude Code, which the step can install.
+function pickAgentBackend(found = {}, saved) {
+  if (saved === 'claude' || saved === 'codex' || saved === 'other') return saved;
+  if (found.claude) return 'claude';
+  if (found.codex) return 'codex';
+  if (found.gemini) return 'other';
+  return 'claude';
+}
+
+// The caption language the Set up step starts on: a saved one, else the
+// computer's preferred languages matched against the options the wizard offers
+// (exact tag first, then the same base language, e.g. 'de' or 'de-AT' -> 'de-DE'),
+// else English. `options` is the wizard's own list, passed in so the two can't
+// drift.
+function pickCaptionLanguage(systemLanguages = [], options = [], saved = '') {
+  if (saved && options.includes(saved)) return saved;
+  const norm = (t) => String(t || '').replace('_', '-');
+  for (const raw of systemLanguages) {
+    const tag = norm(raw);
+    const exact = options.find((o) => o.toLowerCase() === tag.toLowerCase());
+    if (exact) return exact;
+    const base = tag.split('-')[0].toLowerCase();
+    const sameBase = options.find((o) => o.split('-')[0].toLowerCase() === base);
+    if (sameBase) return sameBase;
+  }
+  return options.includes('en-US') ? 'en-US' : (options[0] || 'en-US');
+}
+
 // Step navigation helpers (kept pure so the renderer can't walk off the ends).
 function nextStep(current) {
   const i = STEPS.indexOf(current);
@@ -145,6 +180,8 @@ module.exports = {
   normalizePermission,
   permissionsSummary,
   looksLikeElevenLabsKey,
+  pickAgentBackend,
+  pickCaptionLanguage,
   nextStep,
   prevStep,
   stepProgress,

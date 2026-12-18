@@ -11,17 +11,16 @@ const DEFAULT_BOT_NAME = 'Unnamed bot';
 
 const steps = [...document.querySelectorAll('section[data-step]')].map((s) => s.dataset.step);
 const TITLE = {
-  welcome: 'Welcome', permissions: 'Permissions', signin: 'Sign in',
-  // 'Brains' rather than 'Claude Code' (#231): the step now asks which agent
-  // drives the bot, and naming it after one of the three answers made the other
-  // two look like afterthoughts. The step KEY stays 'claude' — it is referenced
-  // by SKIPPABLE, the skip-confirm and the section's data-step.
-  logging: 'Call logging', language: 'Language', claude: 'Brains', done: 'All set',
+  welcome: 'Welcome', permissions: 'Permissions',
+  // The step KEY stays 'claude' (#231): the skip-confirm, the section's
+  // data-step and tests use it. It is the whole setup now: agent, language and
+  // diagnostic logs, all pre-filled, so most people just press Next.
+  claude: 'Set up', done: 'All set',
 };
-// claude is skippable (you CAN finish without it, but the bot won't run until it's
-// installed) — the step says so; signin is the other optional step. Language is
-// not skippable: the wizard forces a real pick (see onboarding.html).
-const SKIPPABLE = new Set(['signin', 'claude']);
+// Nothing is skippable any more: every step either has nothing required
+// (welcome: sign-in is optional, Next works without it) or is pre-filled (Set
+// up). Saying "I use another agent" used to need Skip; it's in the dropdown now.
+const SKIPPABLE = new Set();
 let i = 0;
 
 const $ = (id) => document.getElementById(id);
@@ -37,8 +36,8 @@ function render() {
   $('skipBtn').style.display = SKIPPABLE.has(step) ? '' : 'none';
   $('nextBtn').textContent = i === steps.length - 1 ? 'Finish' : 'Next';
   if (step === 'permissions') loadPermissions();
-  if (step === 'signin') loadAuth();
-  if (step === 'claude') { loadClaude(); loadAgentBackend(); }
+  if (step === 'welcome') loadAuth();
+  if (step === 'claude') { loadClaude(); loadSetupDefaults(); }
   if (step === 'done') paintDoneStep();
 }
 
@@ -75,12 +74,41 @@ function paintAgentBackendHint() {
   if (setup) setup.style.display = sel.value === 'claude' ? '' : 'none';
 }
 
-async function loadAgentBackend() {
+// The agent dropdown's labels, plus whether each agent's CLI was found here.
+const AGENT_LABEL = {
+  claude: 'Claude Code (recommended)',
+  codex: 'OpenAI Codex (experimental)',
+  other: 'Other MCP client (LM Studio, custom)',
+};
+function paintAgentOptions(agents = {}) {
+  const sel = $('agentBackend');
+  if (!sel) return;
+  for (const opt of sel.options) {
+    const base = AGENT_LABEL[opt.value] || opt.textContent;
+    if (opt.value === 'other') {
+      opt.textContent = agents.gemini ? 'Other MCP client (Gemini CLI found)' : base;
+    } else {
+      opt.textContent = `${base} \u00b7 ${agents[opt.value] ? 'installed' : 'not found'}`;
+    }
+  }
+}
+
+// Pre-fill the Set up step once per wizard run: main detects the installed
+// agents and matches the computer's languages (onboarding:defaults), and a
+// choice saved by an earlier run wins over both. Later visits to the step keep
+// whatever is on screen.
+let setupDefaultsLoaded = false;
+async function loadSetupDefaults() {
+  if (setupDefaultsLoaded) { paintAgentBackendHint(); return; }
+  setupDefaultsLoaded = true;
   try {
-    const cfg = await api.invoke('get-config', ['agentBackend']);
-    const sel = $('agentBackend');
-    if (sel && cfg?.agentBackend) sel.value = cfg.agentBackend;
-  } catch { /* leave the default selected */ }
+    const languageOptions = [...($('captionLanguage')?.options || [])].map((o) => o.value);
+    const d = await api.invoke('onboarding:defaults', { languageOptions });
+    paintAgentOptions(d?.agents);
+    if (d?.agentBackend && $('agentBackend')) $('agentBackend').value = d.agentBackend;
+    if (d?.captionLanguage && $('captionLanguage')) $('captionLanguage').value = d.captionLanguage;
+    if ($('remoteLoggingChk')) $('remoteLoggingChk').checked = d?.remoteLogging === true;
+  } catch { /* leave the page's own defaults: Claude Code, English, logs off */ }
   paintAgentBackendHint();
 }
 $('agentBackend')?.addEventListener('change', paintAgentBackendHint);
@@ -89,13 +117,12 @@ async function saveCurrent() {
   // Whatever is on screen is the choice.
   const step = steps[i];
   try {
-    if (step === 'language') {
-      // Set unconditionally: every option in the wizard is a real language.
-      await api.invoke('set-config', 'captionLanguage', $('captionLanguage').value);
-    }
     if (step === 'claude') {
       const backend = $('agentBackend')?.value;
       if (backend) await api.invoke('set-config', 'agentBackend', backend);
+      // Set unconditionally: every option in the wizard is a real language.
+      await api.invoke('set-config', 'captionLanguage', $('captionLanguage').value);
+      await api.invoke('set-config', 'remoteLogging', !!$('remoteLoggingChk')?.checked);
     }
   } catch (e) { console.warn('save failed', e); }
 }
@@ -134,7 +161,7 @@ $('skipBtn').addEventListener('click', () => go(1));
 
 // Same as panel.js's CREATE_MEET_ERRORS: every way POST /api/meet/create fails.
 const CREATE_MEET_ERRORS = {
-  'signed-out': 'Sign in at openmeetings.ai to start a call (the Sign in step earlier in this setup).',
+  'signed-out': 'Sign in at openmeetings.ai to start a call (on the first page of this setup).',
   'rate-limited': 'Too many calls started just now. Try again in a few minutes.',
   'upstream': "Google couldn't create the room. Try again.",
   'bad-request': 'The app sent a malformed request. This is a bug, please report it.',
@@ -231,18 +258,8 @@ $('signInBtn').addEventListener('click', async () => {
   authPollTimer = setInterval(async () => { tries += 1; await loadAuth(); if (tries > 60) stopAuthPoll(); }, 2000);
 });
 $('signOutBtn').addEventListener('click', async () => { try { await api.invoke('logout'); } catch {} setTimeout(loadAuth, 500); });
-window.addEventListener('focus', () => { if (steps[i] === 'signin') loadAuth(); });
+window.addEventListener('focus', () => { if (steps[i] === 'welcome') loadAuth(); });
 
-// ── logging consent ──────────────────────────────────────────────────────
-// Highlight the chosen button via a `.selected` class — never by adding/removing
-// `.btn`, which also carries `flex:1` (removing it made the buttons different widths).
-function paintLog(v) {
-  $('logState').textContent = v === true ? 'Logging is ON.' : v === false ? 'Logging is OFF.' : 'Not set.';
-  $('logYes').classList.toggle('selected', v === true);
-  $('logNo').classList.toggle('selected', v === false);
-}
-$('logYes').addEventListener('click', async () => { await api.invoke('set-config', 'remoteLogging', true); paintLog(true); });
-$('logNo').addEventListener('click', async () => { await api.invoke('set-config', 'remoteLogging', false); paintLog(false); });
 
 // ── Claude Code (install + sign-in via the /claude-ready feedback loop) ─────
 let claudeIsGreen = false;
@@ -329,7 +346,7 @@ async function suggestName(exclude = []) {
     }
   } catch { /* leave the step in — better an extra click than a wrong guess */ }
   try {
-    savedCfg = await api.invoke('get-config', ['botName', 'remoteLogging', 'captionLanguage']);
+    savedCfg = await api.invoke('get-config', ['botName']);
     if (savedCfg) {
       // Silently name the bot if it has none yet, so it isn't stuck as "Unnamed
       // bot" until the guided call runs (which is optional — "Finish" alone
@@ -343,11 +360,6 @@ async function suggestName(exclude = []) {
         const name = await suggestName();
         if (name) await api.invoke('set-config', 'botName', name);
       }
-      // No empty option to fall back to anymore (#see the wizard's captionLanguage
-      // note) — an unset preference defaults the picker to English rather than
-      // landing on nothing selected.
-      if ($('captionLanguage')) $('captionLanguage').value = savedCfg.captionLanguage || 'en-US';
-      paintLog(savedCfg.remoteLogging);
     }
   } catch (e) { console.warn('initial load failed', e); }
   render();

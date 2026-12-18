@@ -143,8 +143,8 @@ test('the step asks the question before offering one answer to it', () => {
   // a string someone has to remember to fork later. "machine" needs no variant.
   const step = onbHtml.slice(onbHtml.indexOf('data-step="claude"'));
   assert.doesNotMatch(step.slice(0, step.indexOf('</section>')), /\bMac\b/);
-  // Named for the question, not for one of the three answers.
-  assert.match(onbJs, /claude: 'Brains'/);
+  // Named for what the step is (the whole setup now), not one of the answers.
+  assert.match(onbJs, /claude: 'Set up'/);
   assert.doesNotMatch(onbJs, /claude: 'Claude Code'/);
   // The step KEY stays 'claude' — SKIPPABLE, the skip-confirm and data-step all
   // reference it, and renaming it would be a silent behaviour change.

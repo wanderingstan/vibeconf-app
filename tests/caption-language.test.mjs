@@ -217,33 +217,29 @@ test('the settings picker offers only Meet non-BETA languages, plus leave-as-is'
   }
 });
 
-test('the onboarding wizard asks for the language', () => {
+test('the onboarding wizard asks for the language, pre-filled', () => {
   // A newcomer who works in German shouldn't discover mid-call that the bot is
-  // listening in English. It has its own step since the voice-key step went (#1027).
+  // listening in English. It sits in the Set up step, pre-picked from the
+  // computer's own languages (pickCaptionLanguage), so most people just accept it.
   const html = readFileSync(join(root, 'electron-app/renderer/onboarding.html'), 'utf8');
-  const langStep = html.slice(html.indexOf('data-step="language"'), html.indexOf('data-step="claude"'));
-  assert.match(langStep, /id="captionLanguage"/, 'the picker has its own step');
-
+  const setup = html.slice(html.indexOf('data-step="claude"'), html.indexOf('data-step="done"'));
+  assert.match(setup, /id="captionLanguage"/, 'the picker is in the Set up step');
   const js = readFileSync(join(root, 'electron-app/renderer/onboarding.js'), 'utf8');
-  // Saved unconditionally, same as before — no guard needed now that every
-  // option is a real language (no more falsy "don't change it" choice to skip).
+  // Saved unconditionally: every option is a real language.
   assert.match(js, /set-config', 'captionLanguage', \$\('captionLanguage'\)\.value/);
-  // And prefilled, so re-running the wizard doesn't silently reset it.
-  assert.match(js, /savedCfg\.captionLanguage/);
+  // Pre-filled from main, which knows the computer's languages and the saved choice.
+  assert.match(js, /onboarding:defaults', \{ languageOptions \}/);
+  assert.match(js, /\$\('captionLanguage'\)\.value = d\.captionLanguage/);
 });
 
 test('the wizard forces a real language choice, unlike the Settings picker', () => {
-  // #see onboarding.html's captionLanguage note: an unset language is what
-  // caused real problems in the field. The wizard is a one-time first-run
-  // choice, so — unlike the Settings picker, which legitimately offers
-  // "leave Meet alone" for later changes — it doesn't offer that escape hatch,
-  // and defaults to English rather than landing on nothing selected.
+  // An unset language is what caused real problems in the field, so the
+  // wizard offers no "leave Meet alone" option, and falls back to English.
   const html = readFileSync(join(root, 'electron-app/renderer/onboarding.html'), 'utf8');
-  const langStep = html.slice(html.indexOf('data-step="language"'), html.indexOf('data-step="claude"'));
-  assert.doesNotMatch(langStep, /<option value="">/, 'the wizard must not offer an unset/leave-as-is language');
-  assert.match(langStep, /<option value="en-US">English<\/option>/);
-
-  const js = readFileSync(join(root, 'electron-app/renderer/onboarding.js'), 'utf8');
-  assert.match(js, /savedCfg\.captionLanguage \|\| 'en-US'/,
-    'an unset saved preference should default the picker to English, not nothing');
+  const setup = html.slice(html.indexOf('data-step="claude"'), html.indexOf('data-step="done"'));
+  const at = setup.indexOf('id="captionLanguage"');
+  const select = setup.slice(at, setup.indexOf('</select>', at));
+  assert.doesNotMatch(select, /<option value="">/, 'the wizard must not offer an unset/leave-as-is language');
+  assert.match(select, /<option value="en-US">English<\/option>/);
 });
+

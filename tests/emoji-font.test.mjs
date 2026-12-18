@@ -260,7 +260,7 @@ test("a bundled set's NOTICE states a count that matches the files on disk", () 
   // of being written, because a follow-up PR added 15 more faces and nobody
   // reopened the NOTICE. A licence/provenance file that quietly stops being true
   // is worse than none, since it reads as authoritative.
-  for (const set of ['redpanda', 'felt-puppet']) {
+  for (const set of ['redpanda', 'felt-puppet', 'geometric']) {
     const dir = join(root, 'electron-app/emoji', set);
     const actual = readdirSync(dir).filter((f) => f.toLowerCase().endsWith('.png')).length;
     const notice = readFileSync(join(dir, 'NOTICE.md'), 'utf8');

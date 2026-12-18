@@ -745,7 +745,7 @@ const PREFERENCES = {
   emojiSet: {
     type: 'string',
     default: 'fluent3d',
-    enum: ['native', 'twemoji', 'openmoji', 'noto', 'fluent3d', 'redpanda', 'felt-puppet'],
+    enum: ['native', 'twemoji', 'openmoji', 'noto', 'fluent3d', 'redpanda', 'felt-puppet', 'geometric'],
     enumPattern: /^(font:[A-Za-z0-9 _-]{1,120}(#[0-9A-Fa-f]{3,8})?|dir:[~/][^\n"']{0,400})$/,
     description:
       'How the avatar\'s face is drawn. Either a bundled set, or "font:<Family>" to '
@@ -777,6 +777,9 @@ const PREFERENCES = {
       'librarian character (a curated face set, same fallback behavior as fluent3d). ' +
       '"felt-puppet" = a fuzzy teal felt TV-style puppet (a curated face set, same ' +
       'fallback behavior; pairs with the "felt-puppet-sky" background preset). ' +
+      '"geometric" = no face at all: one circle or square per state in the Open Meetings ' +
+      'colours, for professional calls (covers only the states; emojis you pass to speak ' +
+      'show as native; pairs with the "black" background preset). ' +
       'All bundled in the app — no network. ' +
       'Any emoji not in the chosen set falls back to the native glyph. Reskin the ' +
       'bot\'s face (#316).',

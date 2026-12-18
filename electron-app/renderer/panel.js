@@ -4870,7 +4870,7 @@ function setupHostedLayout() {
     tools.append(b);
   };
   tool('eyes', "Bot's view: see what the bot sees", () => document.querySelector('.botview-toggle-btn')?.click());
-  tool('brain', 'Brain: what the agent is thinking and doing', () => document.getElementById('openBrainBtn')?.click());
+  tool('brain', 'Brain: what the agent is thinking and doing', () => [...document.querySelectorAll('.brain-open-btn')].find((b) => b.offsetParent)?.click()); // the visible 🧠 of the pair (#658)
   tool('info', 'Troubleshoot: live call state, captions, and the agent\'s view', () => document.getElementById('openTroubleshootingBtn')?.click());
   hero.append(tools);
   // The share window's Show/Hide, on the card too, opposite the inspectors:

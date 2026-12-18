@@ -19,7 +19,7 @@ const {
   formatSrtTime, formatVttTime, wrapLines, chunkText,
 } = require('../electron-app/subtitles.js');
 const { writeSubtitleSidecars, resolveAnchorMs } = require('../electron-app/call-subtitles-write.js');
-const { CallRecordingSession } = require('../electron-app/call-recorder.js');
+const { CallRecordingSession } = require('../packages/calls/recording/call-recorder.js');
 
 const T0 = 1_700_000_000_000; // an arbitrary but fixed wall clock
 

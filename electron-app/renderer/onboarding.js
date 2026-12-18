@@ -48,9 +48,27 @@ async function paintDoneStep() {
   try { backend = (await api.invoke('get-config', ['agentBackend']))?.agentBackend || 'claude'; } catch { /* assume claude */ }
   const appLaunches = backend === 'claude';
   $('setupCallBlock').style.display = appLaunches ? '' : 'none';
-  $('claudeJoinTip').style.display = appLaunches ? '' : 'none';
-  $('otherAgentJoinTip').style.display = appLaunches ? 'none' : '';
+  $('joinTipLead').textContent = appLaunches
+    ? 'Prefer to skip the guided call? Ask your agent:'
+    : 'To try your bot, ask your agent:';
+  $('otherAgentHint').style.display = appLaunches ? 'none' : '';
 }
+
+// Copy the start prompt. navigator.clipboard first; the textarea fallback
+// covers a window that lost focus (the async API refuses then).
+$('copyPromptBtn')?.addEventListener('click', async () => {
+  const text = $('startPrompt').textContent.trim();
+  let ok = false;
+  try { await navigator.clipboard.writeText(text); ok = true; } catch {
+    const t = document.createElement('textarea');
+    t.value = text; document.body.appendChild(t); t.select();
+    try { ok = document.execCommand('copy'); } catch { /* noop */ }
+    t.remove();
+  }
+  const btn = $('copyPromptBtn');
+  btn.textContent = ok ? 'Copied' : 'Copy failed';
+  setTimeout(() => { btn.textContent = 'Copy prompt'; }, 1500);
+});
 
 // #231: which agent drives bots on this machine. Only 'claude' makes the app
 // responsible for launching it, and only then do the install / sign-in warnings

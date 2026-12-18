@@ -186,3 +186,15 @@ test('step navigation is clamped at both ends', () => {
   assert.equal(p.index, 0); assert.equal(p.isFirst, true); assert.equal(p.total, STEPS.length);
   assert.equal(stepProgress('done').isLast, true);
 });
+
+test('the last step offers one plain prompt, with a Copy button, for every agent', () => {
+  // "/join-call" was a Claude Code command; a plain request maps to start_call
+  // in any MCP client (Codex, Gemini, LM Studio...).
+  const html = readFileSync(join(root, 'electron-app/renderer/onboarding.html'), 'utf8');
+  const done = html.slice(html.indexOf('data-step="done"'));
+  assert.match(done, /<code id="startPrompt"[^>]*>Start a call with Open Meetings<\/code>/);
+  assert.match(done, /id="copyPromptBtn"[^>]*>Copy prompt</);
+  assert.doesNotMatch(done.replace(/<!--[\s\S]*?-->/g, ''), /\/join-call/);
+  const js = readFileSync(join(root, 'electron-app/renderer/onboarding.js'), 'utf8');
+  assert.match(js, /navigator\.clipboard\.writeText\(text\)/);
+});

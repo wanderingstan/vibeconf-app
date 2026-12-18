@@ -209,16 +209,17 @@
         <p class="hint" id="setupCallError" style="display:none; color:#c0392b"></p>
       </div>
 
-      <!-- A tip for advanced users, not a step of the flow itself — most people
-           finish via the guided call above, not by typing a slash command. -->
-      <div id="claudeJoinTip">
-        <p class="sub" style="margin-top:24px">Prefer to skip the call? Start a Google Meet in Chrome or Brave, then in Claude Code type:</p>
-        <div class="card"><code style="font-size:15px">/join-call</code></div>
-      </div>
-      <div id="otherAgentJoinTip" style="display:none">
-        <p class="sub">To try your bot, start a Google Meet in Chrome or Brave, then ask your agent:</p>
-        <div class="card"><code style="font-size:15px">Join my Google Meet with the Open Meetings tools.</code></div>
-        <p class="hint">It asks the app for the call it found in your browser. If your agent doesn't have the Open Meetings tools yet, restart it first.</p>
+      <!-- One plain-language prompt for every agent (Claude Code, Codex, any MCP
+           client): it maps to the start_call tool, which makes a fresh Meet,
+           sends the bot in and opens it in the browser. "/join-call" was a
+           Claude Code command and meant nothing to the other agents. -->
+      <div id="joinTip">
+        <p class="sub" id="joinTipLead" style="margin-top:24px">Prefer to skip the guided call? Ask your agent:</p>
+        <div class="card" style="display:flex;align-items:center;gap:10px">
+          <code id="startPrompt" style="font-size:15px;flex:1">Start a call with Open Meetings</code>
+          <button type="button" class="btn" id="copyPromptBtn" style="flex:none;padding:6px 12px">Copy prompt</button>
+        </div>
+        <p class="hint" id="otherAgentHint" style="display:none">If your agent doesn't have the Open Meetings tools yet, restart it first.</p>
       </div>
       <p class="hint">Your bot will join and ask to be admitted. Click Admit, then just talk.</p>
     </section>

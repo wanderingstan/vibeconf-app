@@ -58,6 +58,10 @@ function readConfigFields(dir) {
     // #301: epoch ms this bot was last in a call; the app's bot list is
     // ordered by it. null for a bot that predates the stamp.
     lastCallAt: Number.isFinite(cfg.lastCallAt) ? cfg.lastCallAt : null,
+    // The supervisor's reaper never stops this bot for being idle: a hosted
+    // pool bot, or a warm spare, is idle on purpose. Set by hand (or by the
+    // box's provisioning) in the profile's agent/config.json; not an agent pref.
+    keepRunning: cfg.keepRunning === true,
   };
 }
 

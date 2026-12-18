@@ -315,6 +315,31 @@ test('the selected bot, a bot in any call state, and a hand-opened bot are never
   assert.deepEqual(r.idleSince, {}, 'being in use resets the clock');
 });
 
+test('a keepRunning bot is never stopped, selected or not (a hosted pool bot is idle on purpose)', () => {
+  const long = { pool: NOW - 60 * REAP_IDLE_MS, spare: NOW - 60 * REAP_IDLE_MS };
+  const fleet = [{ name: 'pool', keepRunning: true }, { name: 'spare', keepRunning: false }];
+  const r = decideReaping({ instances: [idle('pool'), idle('spare')], fleet, selected: 'test-bot', idleSince: long, now: NOW });
+  assert.deepEqual(r.quit, ['spare'], 'only the bot without keepRunning is reaped');
+  assert.equal(r.idleSince.pool, undefined, 'a keepRunning bot has no idle clock');
+});
+
+test('readFleet carries keepRunning from the profile config, and only an explicit true counts', () => {
+  const configs = { pool: { botName: 'Bob', keepRunning: true }, quoted: { keepRunning: 'true' }, plain: {} };
+  const profileManager = {
+    listProfileNames: () => Object.keys(configs),
+    readConfigFields: (dir) => require('../electron-app/profile-manager.js').readConfigFields(dir),
+  };
+  const fs = require('node:fs'); const os = require('node:os'); const path = require('node:path');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'reaper-'));
+  for (const [name, cfg] of Object.entries(configs)) {
+    fs.mkdirSync(path.join(root, name, 'agent'), { recursive: true });
+    fs.writeFileSync(path.join(root, name, 'agent', 'config.json'), JSON.stringify(cfg));
+  }
+  const byName = Object.fromEntries(readFleet(root, { profileManager }).map((p) => [p.name, p.keepRunning]));
+  assert.deepEqual(byName, { pool: true, quoted: false, plain: false });
+  fs.rmSync(root, { recursive: true, force: true });
+});
+
 test('a bot with its own meeting coming up is spared, even if idle for ages', () => {
   const fleet = [bethany];
   const meeting = event({ start: soon(8 * 60_000) }); // bethany is on it

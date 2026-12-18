@@ -140,6 +140,7 @@ function readFleet(profilesRoot, { profileManager = require('./profile-manager.j
         // folder (agent/calls), which changes once per call, so it is a fair
         // stand-in; its logs folder would not be, since every launch writes there.
         lastCallAt: fields.lastCallAt || mtimeOf(fs, path.join(profilesRoot, name, 'agent', 'calls')),
+        keepRunning: !!fields.keepRunning,
       });
     } catch { /* skip this one, keep the fleet */ }
   }
@@ -320,6 +321,10 @@ function decideReaping({ instances, selected = null, fleet = [], events = [], id
     const name = inst && inst.profile;
     if (!name || !inst.headless) continue;
     const busy = inst.callStatus && inst.callStatus !== 'idle';
+    // keepRunning: idle on purpose (a hosted pool bot, a warm spare). Being
+    // selected used to be the only shield, and the selection moves: on
+    // 2026-12-18 it moved to a test bot and the hosted demo bot was reaped.
+    if (byName.get(name)?.keepRunning) continue;
     if (busy || name === selected || meetingSoon(name)) continue; // in use: the clock restarts
     const since = Number.isFinite(idleSince[name]) ? idleSince[name] : now;
     if (now - since >= idleMs) quit.push(name);

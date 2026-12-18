@@ -106,7 +106,7 @@ function paintAgentOptions(agents = {}) {
     if (opt.value === 'other') {
       opt.textContent = agents.gemini ? 'Other MCP client (Gemini CLI found)' : base;
     } else {
-      opt.textContent = `${base} \u00b7 ${agents[opt.value] ? 'installed' : 'not found'}`;
+      opt.textContent = `${base} \u00b7 ${agents[opt.value] ? '✓ installed' : 'not found'}`;
     }
   }
 }

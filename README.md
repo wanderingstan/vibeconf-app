@@ -132,7 +132,6 @@ Any MCP-capable agent can drive the bot. **Claude Code is wired up automatically
 Worth knowing before your first call:
 
 - **Admitting the bot:** if Meet shows a *"review potential risks"* prompt with only a **Deny** button, **Admit is in that prompt's ⋮ menu**.
-- **One shared whiteboard:** bots in the same room share one board and each update replaces it, so two bots writing at once can overwrite each other. Your agent can list and read back earlier versions with `read_whiteboard`.
 - **The default voice:** without signing in it uses a default OS voice; [Configuring voices](#configuring-voices) shows better options.
 
 If a call goes wrong, the bot's info panel has a **📤 Share this call's log** button. Clicking it sends that call's log so far and keeps sending it until the call ends; logs can contain transcript text. (Continuous remote logging is a separate setting and is off by default.)

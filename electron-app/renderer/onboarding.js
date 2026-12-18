@@ -49,8 +49,8 @@ async function paintDoneStep() {
   const appLaunches = backend === 'claude';
   $('setupCallBlock').style.display = appLaunches ? '' : 'none';
   $('joinTipLead').textContent = appLaunches
-    ? 'Prefer to skip the guided call? Ask your agent:'
-    : 'To try your bot, ask your agent:';
+    ? 'Or give this prompt to your agent:'
+    : 'To try your bot, give this prompt to your agent:';
   $('otherAgentHint').style.display = appLaunches ? 'none' : '';
 }
 

@@ -10207,7 +10207,7 @@ app.whenReady().then(async () => {
       })) {
         try {
           const bgDir = backgroundPresetsDir();
-          const chosen = nbb.pickBackgroundPreset(fs.readdirSync(bgDir));
+          const chosen = nbb.pickBackgroundPreset(fs.readdirSync(bgDir), Math.random, profileStore.get('emojiSet'));
           if (chosen) {
             const svg = await buildBackgroundSvgFromImage(path.join(bgDir, chosen));
             profileStore.set('avatarBackgroundSvg', svg);

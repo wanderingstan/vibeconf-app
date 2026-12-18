@@ -100,3 +100,14 @@ test('main.js: startup seeds via the helper (not isBrandNewProfile alone) and co
     'the old filesystem-only gate is what missed pre-seeded bots');
   assert.match(block, /profileStore\.delete\(nbb\.SEED_BACKGROUND_MARKER\)/);
 });
+
+// A new Geometric bot gets the plain black frame its shapes are drawn for, not a
+// random landscape; any other set still rolls the dice.
+test('a new Geometric bot gets the black background; other sets stay random', () => {
+  const files = ['black.png', 'forest.png', 'ocean.png'];
+  assert.equal(nbb.pickBackgroundPreset(files, () => 0.9, 'geometric'), 'black.png');
+  assert.equal(nbb.pickBackgroundPreset(files, () => 0.9, 'redpanda'), 'ocean.png');
+  assert.equal(nbb.pickBackgroundPreset(files, () => 0.9), 'ocean.png');
+  // Without the paired file it falls back to the random pick rather than nothing.
+  assert.equal(nbb.pickBackgroundPreset(['forest.png'], () => 0, 'geometric'), 'forest.png');
+});

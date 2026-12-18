@@ -4612,6 +4612,18 @@ if (captionLanguageInput) captionLanguageInput.addEventListener('change', () => 
 
 if (emojiSetInput) emojiSetInput.addEventListener('change', async () => {
   await setConfig('emojiSet', emojiSetInput.value);
+  // Geometric comes with its own background: picking it switches to the plain
+  // black preset (new-bot-background.js PAIRED_BACKGROUNDS), through the preset
+  // dropdown's own change handler so the preview and tiles follow. Only on this
+  // pick: choosing another background afterwards is left alone.
+  if (emojiSetInput.value === 'geometric' && avatarBgPreset) {
+    await avatarBgPresetsReady;
+    const black = [...avatarBgPreset.options].find((o) => o.dataset.caption === 'black');
+    if (black && avatarBgPreset.value !== black.value) {
+      avatarBgPreset.value = black.value;
+      avatarBgPreset.dispatchEvent(new Event('change'));
+    }
+  }
   // Repaint OUR avatar now. set-config pushes the new set to the in-call camera
   // immediately, but the panel's own face is painted by renderAgentAvatar on a
   // 60s timer — so picking a set used to change the bot's face in the call while

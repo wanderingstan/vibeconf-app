@@ -1061,7 +1061,7 @@ async function openBot(name) {
 
 const EMOJI_SETS = [
   { id: 'fluent3d', label: 'Fluent 3D' },
-  { id: 'geometric', label: 'Geometric' },
+  { id: 'geometric', label: 'Geometric (Business)' },
   { id: 'redpanda', label: 'Red Panda' },
   { id: 'felt-puppet', label: 'Felt puppet' },
   { id: 'native', label: 'System' },

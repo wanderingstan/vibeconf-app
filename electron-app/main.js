@@ -5121,7 +5121,7 @@ function pushShareLogEntry(map, id, entry) {
 function installShareNetworkListeners() {
   if (shareNetworkListenersInstalled) return;
   shareNetworkListenersInstalled = true;
-  const sess = session.fromPartition(SESSION_PARTITION);
+  const sess = session.fromPartition(sharePartition());
   const pending = new Map(); // request id -> { method, url, startedAt }
   sess.webRequest.onBeforeRequest((details, callback) => {
     pending.set(details.id, { method: details.method, url: details.url, startedAt: Date.now() });
@@ -5469,6 +5469,10 @@ function broadcastShareWindowState() {
 }
 
 function createWhiteboardWindow(roomUrl) {
+  // Signed out (#1039): the empty partition needs the same CSP, UA, Accept-
+  // Language and permission handlers the bot's partition has, or pages would
+  // render differently from the default mode. Idempotent per partition.
+  if (SHARE_SIGNED_OUT) ensureMeetSessionConfigured(sharePartition());
   // Re-read the preference each time: it is the user's standing choice, and the
   // window is rebuilt on every share.
   try {
@@ -5517,16 +5521,23 @@ function createWhiteboardWindow(roomUrl) {
     // Construction-only in Electron, which is why this is a window-creation
     // setting rather than something toggled on a live window.
     frame: shareTitleBar,
-    // Share the bot's identity partition (same as meetView) so this shared-screen
-    // surface inherits ALL the bot's credentials — Google, Slack, and cached HTTP
-    // Basic-Auth. Without this it landed on Electron's default session, so a site
-    // you'd logged into in the Meet webview showed up logged-OUT when shared.
+    // Which browser storage this window uses depends on a launch setting
+    // (sharePartition()):
+    //   - Default: the bot's identity partition (same as meetView), so this
+    //     shared-screen surface inherits ALL the bot's credentials: Google, Slack,
+    //     and cached HTTP Basic-Auth. Without this it landed on Electron's default
+    //     session, so a site you'd logged into in the Meet webview showed up
+    //     logged-OUT when shared.
+    //   - --share-signed-out=true (the hosted bot, #1039): an in-memory partition
+    //     that starts empty every launch and never sees the bot's logins, so
+    //     whoever drives the bot can't use load_url to read the bot's accounts.
+    //     It gets the same headers, UA and permission setup, minus the cookies.
     // #424: never throttle. This window is normally HIDDEN (not off-screen — an
     // earlier version of this comment said off-screen, but shareWindowPosition
     // deliberately clamps it into the work area, since macOS won't reliably keep
     // a window off it). Hidden or occluded, Chromium would throttle its
     // timers/rAF and freeze whiteboard/page animations in what participants see.
-    webPreferences: { contextIsolation: true, nodeIntegration: false, partition: SESSION_PARTITION, backgroundThrottling: false, offscreen: shareWindowOffscreen },
+    webPreferences: { contextIsolation: true, nodeIntegration: false, partition: sharePartition(), backgroundThrottling: false, offscreen: shareWindowOffscreen },
   });
   if (shareWindowOffscreen) {
     // Offscreen rendering paces itself on this clock, not on a display, so it
@@ -5556,6 +5567,15 @@ function createWhiteboardWindow(roomUrl) {
   win.loadURL(roomUrl);
   win.webContents.on('did-finish-load', () => {
     console.log('[electron] Whiteboard window loaded OK:', win.webContents.getURL());
+    // Signed out (#1039): say whether the share partition holds a Google
+    // sign-in, so the hosted box's log shows the setting works. A yes/no from
+    // cookie names only, never values.
+    if (SHARE_SIGNED_OUT) {
+      isSignedInToGoogle(session.fromPartition(sharePartition())).then((signedIn) => {
+        if (signedIn) console.warn('[electron] ⚠️ signed-out share window holds Google sign-in cookies (#1039)');
+        else if (signedIn === false) console.log('[electron] signed-out share window: no Google sign-in cookies');
+      });
+    }
   });
   win.webContents.on('did-fail-load', (_e, code, desc, url) => {
     console.warn('[electron] Whiteboard window FAILED to load:', code, desc, url,
@@ -6359,6 +6379,16 @@ const CHROME_UA = require('@vibeconferencing/calls/hosts/electron/slack-ua').ENG
 // keeps slack.com cookies in one consistent place (they're domain-scoped, so
 // they never collide with google.com's).
 const SESSION_PARTITION = 'persist:session';
+// The shared screen's own partition when it runs signed out (#1039). No
+// `persist:` prefix, so it lives in memory and starts empty every launch, and
+// nothing ever copies the bot's cookies into it.
+const SHARE_SIGNED_OUT_PARTITION = 'share-signed-out';
+// The partition the share window uses: the bot's own (the default, so shared
+// pages appear signed in), or the empty one under --share-signed-out. Every
+// share-window session lookup goes through here.
+function sharePartition() {
+  return SHARE_SIGNED_OUT ? SHARE_SIGNED_OUT_PARTITION : SESSION_PARTITION;
+}
 
 // The idle Meet view: instead of a custom branded placeholder, show the real
 // Google Meet home page. Lets the operator see sign-in state at a glance, start
@@ -7053,6 +7083,16 @@ if (cliArgs['dom-probe']) {
 if (cliArgs['record-calls'] === 'true') {
   process.env.VIBECONF_RECORD_CALL = '1';
 }
+
+// --share-signed-out=true (or VIBECONF_SHARE_SIGNED_OUT=1): give the shared
+// screen its own empty, signed-out browser storage instead of the bot's (#1039).
+// Off by default, which keeps the share window on SESSION_PARTITION so pages the
+// bot shows appear signed in. The hosted bot turns it on: anyone can drive it,
+// and load_url + get_shared_screenshot would otherwise read back whatever the
+// bot's Google account can see. A launch setting on purpose, never a preference:
+// a caller in the call must not be able to turn it off.
+const SHARE_SIGNED_OUT = cliArgs['share-signed-out'] === 'true' || process.env.VIBECONF_SHARE_SIGNED_OUT === '1';
+if (SHARE_SIGNED_OUT) console.log('[electron] shared screen runs signed out (--share-signed-out)');
 
 function requestedProfileName() {
   const raw = cliArgs.profile || process.env.VIBECONF_PROFILE;
@@ -15568,7 +15608,9 @@ function setupIPC() {
   // same partition as meetView, deliberately, so the shared surface inherits
   // the bot's credentials (see createWhiteboardWindow). One cookie jar: a login
   // completed here is live in the Meet view, which is the whole point of the
-  // command. Nothing about the call is touched.
+  // command. Nothing about the call is touched. Under --share-signed-out (#1039)
+  // the share window has its own empty partition instead, so this command can
+  // show a page but a login done here no longer reaches the Meet view.
   // What the Navigate Webview prompt pre-fills and warns about, for the Bot
   // accounts button (the menu item works this out itself).
   ipcMain.handle('navigate-webview-context', () => {
@@ -15619,8 +15661,11 @@ function setupIPC() {
     // Only the bot's own surfaces — the Meet webview and the shared-screen window.
     // Both sit on SESSION_PARTITION, so credentials the operator enters here cache
     // once and are reused across both (log in in one, it's live in the other).
+    // A signed-out share window (#1039) gets no prompt: it holds no credentials,
+    // and whoever drives it must not be able to pop a password prompt on the
+    // operator's panel. Electron's default then cancels the challenge (a 401).
     const isMeet = meetView && !meetView.webContents.isDestroyed() && webContents === meetView.webContents;
-    const isShared = whiteboardWindow && !whiteboardWindow.isDestroyed()
+    const isShared = !SHARE_SIGNED_OUT && whiteboardWindow && !whiteboardWindow.isDestroyed()
       && !whiteboardWindow.webContents.isDestroyed() && webContents === whiteboardWindow.webContents;
     if (!isMeet && !isShared) return;
     event.preventDefault();

@@ -55,7 +55,11 @@
 // website). Clients register by DCR (POST /oauth/register) or use a Client ID
 // Metadata Document URL as their client_id (CIMD). Every tool carries a title
 // and hints from mcp-server/tool-annotations.js. For directory listings (#982):
-//   MCP_ALLOWED_EMAILS         who may sign in; "*" lets any Google account in
+//   MCP_ALLOWED_EMAILS         who may sign in; "*" lets any Google account in. Accounts
+//                              named here are the team: no daily allowance.
+//   MCP_PUBLIC_CALL_MINUTES    longest call for everyone else (default 15)
+//   MCP_PUBLIC_DAILY_CALLS     their calls per rolling 24 hours (default 5)
+//   MCP_PUBLIC_DAILY_MINUTES   their call minutes per rolling 24 hours (default 45)
 //   OPENAI_APPS_CHALLENGE      served at /.well-known/openai-apps-challenge
 //
 // Operator endpoints, under /admin/, with "Authorization: Bearer <ADMIN_TOKEN>"
@@ -459,6 +463,70 @@ function firstJoin(email) {
   } catch (e) { console.warn(`[gateway] couldn't save known users: ${e.message}`); }
   return true;
 }
+// The daily allowance for accounts that aren't on the team (#982): once sign-in
+// is open to any Google account, one person could otherwise keep the shared bot
+// busy all day. Per account (hashed, like known-users), over a rolling 24
+// hours, kept on disk so a deploy doesn't reset it. The team, the accounts
+// MCP_ALLOWED_EMAILS names, has none, and neither do MCP_TOKENS sessions.
+const PUBLIC_CALL_MINUTES = Number(env.MCP_PUBLIC_CALL_MINUTES || 15);
+const PUBLIC_DAILY_CALLS = Number(env.MCP_PUBLIC_DAILY_CALLS || 5);
+const PUBLIC_DAILY_MINUTES = Number(env.MCP_PUBLIC_DAILY_MINUTES || 45);
+const DAY_MS = 24 * 3600_000;
+const USAGE_FILE = env.USAGE_FILE || path.join(path.dirname(fileURLToPath(import.meta.url)), "usage.json");
+const usage = new Map(); // account hash -> [[startMs, usedMs], ...], within the last day
+try { for (const [h, calls] of Object.entries(JSON.parse(readFileSync(USAGE_FILE, "utf8")))) usage.set(h, calls); }
+catch (e) { if (e.code !== "ENOENT") console.warn(`[gateway] couldn't read ${USAGE_FILE}: ${e.message}`); }
+function saveUsage() {
+  const cutoff = Date.now() - DAY_MS;
+  for (const [h, calls] of usage) {
+    const live = calls.filter(([t]) => t > cutoff);
+    if (live.length) usage.set(h, live); else usage.delete(h);
+  }
+  try {
+    writeFileSync(`${USAGE_FILE}.tmp`, JSON.stringify(Object.fromEntries(usage)));
+    renameSync(`${USAGE_FILE}.tmp`, USAGE_FILE);
+  } catch (e) { console.warn(`[gateway] couldn't save usage: ${e.message}`); }
+}
+const onTeam = (email) => ALLOWED_EMAILS.has(String(email || "").toLowerCase());
+const limited = (s) => !!s.userEmail && !onTeam(s.userEmail);
+const fmtWhen = (ms) => {
+  const mins = Math.max(1, Math.ceil((ms - Date.now()) / 60_000));
+  return mins < 90 ? `in ${mins} minute${mins === 1 ? "" : "s"}` : `in about ${Math.round(mins / 60)} hours`;
+};
+// Before a call starts: null if the account may start one (and sets this call's
+// length to what's left), or the reason it can't.
+function allowanceCheck(s) {
+  if (!limited(s)) { s.callMs = MCP_CALL_MINUTES * 60_000; return null; }
+  const cutoff = Date.now() - DAY_MS;
+  const calls = (usage.get(userHash(s.userEmail)) || []).filter(([t]) => t > cutoff);
+  const usedMs = calls.reduce((a, [, ms]) => a + ms, 0);
+  const leftMs = PUBLIC_DAILY_MINUTES * 60_000 - usedMs;
+  const more = " For unlimited calls, the Open Meetings desktop app runs the bot on your own computer: https://openmeetings.ai/#app";
+  if (calls.length >= PUBLIC_DAILY_CALLS) {
+    return `This account has used its ${PUBLIC_DAILY_CALLS} hosted calls for today. The next one frees up ${fmtWhen(calls[0][0] + DAY_MS)}.` + more;
+  }
+  if (leftMs < 60_000) {
+    return `This account has used its ${PUBLIC_DAILY_MINUTES} minutes of hosted calls for today. More frees up ${fmtWhen(calls[0][0] + DAY_MS)}.` + more;
+  }
+  s.callMs = Math.min(PUBLIC_CALL_MINUTES * 60_000, leftMs);
+  return null;
+}
+// When the bot is in: count the call. When it ends: record how long it ran.
+function chargeStart(s) {
+  if (!limited(s)) return;
+  const h = userHash(s.userEmail);
+  const entry = [Date.now(), 0];
+  usage.set(h, [...(usage.get(h) || []), entry]);
+  s.usageEntry = entry;
+  saveUsage();
+}
+function chargeEnd(s, startedAt) {
+  if (!s.usageEntry) return;
+  s.usageEntry[1] = Math.max(0, Date.now() - startedAt);
+  s.usageEntry = null;
+  saveUsage();
+}
+
 const APPROVAL_NOTE = "\n\nFirst call from this account: the user's app may ask them to approve each Open Meetings tool " +
   "(speak, wait_for_speech, update_whiteboard and the rest) the first time you use it. Tell them so in one line now, and " +
   "suggest they allow this server's tools for the session: while a tool waits for approval, the bot sits silent in the call.";
@@ -526,6 +594,8 @@ function startCall(s, url) {
       return [504, `The bot couldn't get into the call (status: ${st || "unknown"}). Try ${cmd(s, "join")} again in a minute.`];
     }
     s.state = "in-call";
+    s.callStartedAt = Date.now();
+    chargeStart(s);
     s.callEndsAt = Date.now() + s.callMs;
     s.timers.push(setTimeout(() => endCall(s, "time is up"), s.callMs));
     if (s.callMs > 2 * 60_000) {
@@ -559,6 +629,7 @@ async function endCall(s, reason, { retryable = false } = {}) {
   const bot = s.bot;
   if (!bot) return;
   s.timers.forEach(clearTimeout); s.timers = [];
+  chargeEnd(s, s.callStartedAt);
   if (s.createdSpace) { // a Meet start_call made: close it, so nobody can wander back in
     const spaceName = s.createdSpace; s.createdSpace = null;
     meetRequest({ action: "end", email: s.userEmail, spaceName })
@@ -1061,7 +1132,11 @@ async function mcpCall(s, name, args = {}) {
     const raw = String(args.url || args.room_id || "").trim();
     const url = /^[a-z]{3}-[a-z]{4}-[a-z]{3}$/.test(raw) ? `https://meet.google.com/${raw}` : raw;
     if (!s.bound && !roomOf(url)) return mcpText("Pass a Google Meet, Zoom or Microsoft Teams meeting link, e.g. https://meet.google.com/abc-defg-hij.", true);
-    if (s.state !== "joining") await refreshHealth();
+    if (s.state !== "joining") {
+      const no = allowanceCheck(s);
+      if (no) return mcpText(no, true);
+      await refreshHealth();
+    }
     const until = Date.now() + JOIN_WAIT_MS;
     const [code, text] = await joinWithin(s, until, s.state === "joining" ? s.joinPromise : startCall(s, s.bound ? s.meetUrl : url));
     const note = code < 400 && s.userEmail && firstJoin(s.userEmail) ? APPROVAL_NOTE : "";
@@ -1070,6 +1145,8 @@ async function mcpCall(s, name, args = {}) {
   if (name === "start_call") {
     if (s.state === "in-call" || s.state === "joining") return mcpText("The bot is already in a call. leave_call first.", true);
     if (!s.userEmail) return mcpText("start_call needs a signed-in connector (OAuth). Use join_call with a meeting link instead.", true);
+    const no = allowanceCheck(s);
+    if (no) return mcpText(no, true);
     await refreshHealth();
     if (!bots.some(isFree)) return mcpText("The hosted bot is busy in another call. Try again in a few minutes.", true);
     let room;
@@ -1456,7 +1533,7 @@ const userSessions = new Map(); // email -> session
 function sessionForUser(email) {
   let s = userSessions.get(email);
   if (!s || s.state === "ended") {
-    s = makeSession({ hours: Infinity, label: `mcp ${email}`, minutes: MCP_CALL_MINUTES, speechBudget: 200_000 });
+    s = makeSession({ hours: Infinity, label: `mcp ${email}`, minutes: MCP_CALL_MINUTES, speechBudget: onTeam(email) ? 200_000 : 30_000 });
     s.userEmail = email;
     userSessions.set(email, s);
   }

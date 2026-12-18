@@ -778,8 +778,9 @@ const PREFERENCES = {
       '"felt-puppet" = a fuzzy teal felt TV-style puppet (a curated face set, same ' +
       'fallback behavior; pairs with the "felt-puppet-sky" background preset). ' +
       '"geometric" = no face at all: one circle or square per state in the Open Meetings ' +
-      'colours, for professional calls (covers only the states; emojis you pass to speak ' +
-      'show as native; pairs with the "black" background preset). ' +
+      'colours, for professional calls. Covers only the states: any emoji you pass to speak ' +
+      'or set_avatar_emoji shows as a plain orange diamond, so with this set there is no ' +
+      'point choosing expressive emojis. Pairs with the "black" background preset. ' +
       'All bundled in the app — no network. ' +
       'Any emoji not in the chosen set falls back to the native glyph. Reskin the ' +
       'bot\'s face (#316).',

@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <!-- Open Meetings: the four-shape mark on the site's ink, for directory listings (#982). -->
+  <rect width="512" height="512" fill="#111114"/>
+  <g transform="translate(96 96) scale(10)">
+    <circle cx="8" cy="8" r="7.5" fill="#D97757"/>
+    <rect x="17" y="2" width="13" height="13" fill="#7765E3"/>
+    <rect x="2" y="17" width="13" height="13" fill="#E8547A"/>
+    <circle cx="24" cy="24" r="7.5" fill="#3ECFCF"/>
+  </g>
+</svg>

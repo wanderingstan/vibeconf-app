@@ -190,12 +190,47 @@ function audioTranscription() {
   return _audioTranscription;
 }
 
+// Telling voices apart (#839, the voiceLabels preference): one speaker model
+// for the app, built the first time a call wants it (its ~55 MB downloads
+// then), and a FRESH tracker per call (re-entering the same room, e.g. after a
+// reconnect, keeps it), so no voice carries over to the next call. Until the
+// model is loaded, turns go out under the stream's name.
+let _speakerEngine = null;
+let _speakerReady = false;
+let _callVoices = null; // { roomId, namer }: kept while the call is the same room
+function voiceLabelsForCall() {
+  const roomId = localServer.roomId || null;
+  if (_callVoices && roomId && _callVoices.roomId === roomId) return _callVoices.namer;
+  const { SpeakerEmbedEngine, THRESHOLD } = require('./speaker-embed.js');
+  const { SpeakerTracker, voiceNamer } = require('@vibeconferencing/calls/hearing/speaker-tracker.js');
+  if (!_speakerEngine) {
+    _speakerEngine = new SpeakerEmbedEngine({
+      root: path.join(app.getPath('userData'), 'stt', 'speaker'),
+      log: (m) => console.log(ts(), m),
+    });
+  }
+  _speakerEngine.ready().then(
+    () => { _speakerReady = true; },
+    (err) => { _speakerReady = false; console.warn(ts(), '[voices] speaker model failed to load:', err.message); },
+  );
+  const namer = voiceNamer(_speakerEngine, new SpeakerTracker({ threshold: THRESHOLD }), {
+    available: () => _speakerReady,
+    onAssign: (r) => {
+      if (r.isNew) console.log(ts(), `[voices] new voice ${r.name} (${(r.durationMs / 1000).toFixed(1)} s on ${r.stream})`);
+    },
+  });
+  _callVoices = { roomId, namer };
+  return namer;
+}
+
 // Pick how this call is heard, now that it's live (and the provider is known).
 function applyListenSource() {
-  const listen = resolveListenSource({ pref: store.get('listenSource'), providerId: activeProviderName() });
+  const voiceLabels = store.get('voiceLabels') === true;
+  const listen = resolveListenSource({ pref: store.get('listenSource'), providerId: activeProviderName(), voiceLabels });
   const router = captionSource();
   if (listen.source === 'audio') {
     const audio = audioTranscription();
+    audio.setVoices(voiceLabels ? voiceLabelsForCall() : null);
     router.use(audio);
     const lang = String(store.get('captionLanguage') || '').trim();
     if (lang) audio.setLanguage(lang).then((r) => { if (!r.ok) console.warn(ts(), '[stt]', r.error); });
@@ -206,6 +241,7 @@ function applyListenSource() {
     if (providerCapabilities(activeProviderName()).captions) startCaptionShadow();
   } else {
     router.use(_platformCaptions);
+    if (voiceLabels) console.log('[voices] off for this call: it is heard through the platform\'s captions (listenSource), which name speakers themselves');
   }
   console.log(`[electron] Hearing this call through ${listen.source === 'audio' ? 'on-device transcription of the call audio' : 'the platform\'s captions'} (${listen.reason})`);
 }

@@ -43,6 +43,7 @@ function harness(opts = {}) {
     attribute: opts.attribute || (() => 'Stan James'),
     keywords: () => ['Melinda', 'Stan James'],
     engineLanguage: (t) => (t ? t.split('-')[0] : null),
+    voices: opts.voices,
   });
   const events = [];
   for (const ev of Object.values(SOURCE_EVENTS)) src.on(ev, (p) => events.push([ev, p]));
@@ -111,7 +112,8 @@ test('two utterances are two turns, in order; the turn shape matches the platfor
   const turns = lastTurns(h.events);
   assert.equal(turns.length, 2);
   assert.ok(turns[0].turnId < turns[1].turnId);
-  assert.deepEqual(Object.keys(turns[0]).sort(), ['isBottommost', 'speaker', 'text', 'turnId']);
+  assert.deepEqual(Object.keys(turns[0]).sort(), ['final', 'isBottommost', 'speaker', 'text', 'turnId'], 'the platform shape, plus final');
+  assert.deepEqual(turns.map((t) => t.final), [true, true]);
   assert.deepEqual(turns.map((t) => t.isBottommost), [false, true]);
 });
 
@@ -201,4 +203,103 @@ test('1:1 attribution: the one other human, else a neutral label (never a guess)
   assert.equal(oneToOneSpeaker([me, { name: 'Stan James' }, { name: 'Anya' }]), UNATTRIBUTED_SPEAKER);
   assert.equal(oneToOneSpeaker([me]), UNATTRIBUTED_SPEAKER);
   assert.equal(oneToOneSpeaker(null), UNATTRIBUTED_SPEAKER);
+});
+
+// SPIKE (#839): several voices on one stream, named per turn by voice.
+test('voice labelling names each turn once, before its first words go out, and never relabels it', async () => {
+  const asked = [];
+  const names = ['Speaker 1', 'Speaker 2', 'WRONG'];
+  const voices = { name: async (stream, audio) => { asked.push(audio.length / RATE); return names[asked.length - 1]; } };
+  const h = harness({ voices, attribute: () => 'Caller' });
+  h.src.start();
+  // A long turn: partials go out while it is still open.
+  h.feed('mic', silence(1000));
+  h.feed('mic', tone(5000));
+  await h.settle();
+  const live = lastTurns(h.events);
+  assert.equal(live.length, 1);
+  assert.equal(live[0].speaker, 'Speaker 1', 'the first words already carry the voice label');
+  assert.ok(!h.events.some(([e, p]) => e === SOURCE_EVENTS.turns && p.turns.some((t) => t.speaker === 'Caller')),
+    'nothing ever goes out under the stream name, so no phantom turn is left behind');
+  h.feed('mic', silence(1500));
+  // A second, short turn (no partials): labelled at its final.
+  h.feed('mic', tone(1800));
+  h.feed('mic', silence(1500));
+  await h.settle();
+  assert.deepEqual(lastTurns(h.events).map((t) => t.speaker), ['Speaker 1', 'Speaker 2']);
+  assert.equal(asked.length, 2, 'one voiceprint per turn, not one per partial');
+});
+
+test('a handoff inside one segment (a pause too short to end it) is split into two turns', async () => {
+  const compared = [];
+  let named = 0;
+  const voices = {
+    threshold: 0.6,
+    name: async () => `Speaker ${++named}`, // each turn asks once
+    compare: async (a, b) => { compared.push([a.length / RATE, b.length / RATE]); return 0.1; },
+  };
+  const h = harness({ voices, attribute: () => 'Caller' });
+  h.src.start();
+  h.feed('mic', silence(500));
+  h.feed('mic', tone(3000));
+  h.feed('mic', silence(300)); // shorter than the gate's 600 ms gap: one segment
+  h.feed('mic', tone(3000));  // the second voice, still talking
+  await h.settle();           // the voice check answers "different voices"
+  h.feed('mic', silence(1500));
+  await h.settle();
+  assert.ok(compared.length >= 1);
+  assert.deepEqual(lastTurns(h.events).map((t) => t.speaker), ['Speaker 1', 'Speaker 2']);
+});
+
+test('the same voice on both sides of a pause stays one turn', async () => {
+  const voices = { threshold: 0.6, name: async () => 'Speaker 1', compare: async () => 0.9 };
+  const h = harness({ voices });
+  h.src.start();
+  h.feed('mic', silence(500));
+  h.feed('mic', tone(3000));
+  h.feed('mic', silence(300));
+  h.feed('mic', tone(3000));
+  await h.settle();
+  h.feed('mic', silence(1500));
+  await h.settle();
+  assert.equal(lastTurns(h.events).length, 1);
+});
+
+test('a turn is held back until there is enough audio to name the voice', async () => {
+  let asked = 0;
+  const voices = { name: async () => { asked++; return 'Speaker 1'; } };
+  const h = harness({ voices, attribute: () => 'Caller' });
+  h.src.start();
+  h.feed('mic', silence(1000));
+  h.feed('mic', tone(1700)); // open, past the first partial (1.5 s) but under 2 s
+  await h.settle();
+  assert.equal(lastTurns(h.events), undefined, 'no words out yet');
+  assert.equal(asked, 0);
+  h.feed('mic', silence(1500));
+  await h.settle();
+  assert.equal(lastTurns(h.events)[0].speaker, 'Speaker 1');
+});
+
+test('a voice labeller that fails or has no answer leaves the stream name', async () => {
+  const voices = { name: async () => { throw new Error('model missing'); } };
+  const h = harness({ voices, attribute: () => 'Caller' });
+  h.src.start();
+  h.feed('mic', silence(1000));
+  h.feed('mic', tone(2500));
+  h.feed('mic', silence(1500));
+  await h.settle();
+  assert.equal(lastTurns(h.events)?.[0]?.speaker, 'Caller');
+});
+
+test('setVoices turns labelling on and off between calls', async () => {
+  const h = harness({ attribute: () => 'Caller' });
+  h.src.setVoices({ name: async () => 'Speaker 1' });
+  h.src.start();
+  h.feed('mic', silence(1000)); h.feed('mic', tone(2500)); h.feed('mic', silence(1500));
+  await h.settle();
+  assert.equal(lastTurns(h.events).at(-1).speaker, 'Speaker 1');
+  h.src.setVoices(null);
+  h.feed('mic', tone(2500)); h.feed('mic', silence(1500));
+  await h.settle();
+  assert.equal(lastTurns(h.events).at(-1).speaker, 'Caller');
 });

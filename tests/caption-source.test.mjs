@@ -123,3 +123,20 @@ test('main.js hears through the source, not the provider channels', () => {
   assert.match(main, /captionSource\(\)\.recover\(\)/, 'self-heal goes through the source');
   assert.match(main, /captionSource\(\)\.setLanguage\(want\)/, 'language goes through the source');
 });
+
+test('voice labels move "auto" onto our own transcription; an explicit "platform" still wins (#839)', () => {
+  const on = resolveListenSource({ pref: 'auto', providerId: 'meet', voiceLabels: true });
+  assert.equal(on.source, 'audio');
+  assert.match(on.reason, /voices apart/);
+  assert.equal(resolveListenSource({ pref: 'platform', providerId: 'meet', voiceLabels: true }).source, 'platform');
+  assert.equal(resolveListenSource({ pref: 'auto', providerId: 'meet' }).source, 'platform', 'off by default');
+});
+
+test('the voiceLabels preference is off by default and main.js wires it per call', async () => {
+  const { readFileSync } = await import('node:fs');
+  assert.equal(PREFERENCES.voiceLabels.type, 'boolean');
+  assert.equal(PREFERENCES.voiceLabels.default, false);
+  const main = readFileSync(new URL('../electron-app/main.js', import.meta.url), 'utf8');
+  assert.match(main, /resolveListenSource\(\{[^}]*voiceLabels/);
+  assert.match(main, /audio\.setVoices\(voiceLabels \? voiceLabelsForCall\(\) : null\)/);
+});

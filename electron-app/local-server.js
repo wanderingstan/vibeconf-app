@@ -3451,11 +3451,18 @@ class LocalServer {
     // old rows on a long call and a rejoin empties the pane, so it can drop at
     // any time — see the re-anchoring below, which is what makes this safe.
     const bySpeaker = new Map(); // speaker -> ordered text[]
+    // A source that knows a turn has ended (our own transcription, `final`)
+    // says so; captions scraped from the page never do. Record whether each
+    // speaker's NEWEST row is final, so it can be closed below without waiting
+    // for that speaker's next turn (#839: with voice labels each voice is its
+    // own speaker, and a voice that never speaks again was never closed).
+    const newestFinal = new Map(); // speaker -> boolean
     for (const t of incoming) {
       if (!t || !t.speaker || typeof t.text !== 'string') continue;
       if (!t.text.trim()) continue;
       const list = bySpeaker.get(t.speaker);
       if (list) list.push(t.text); else bySpeaker.set(t.speaker, [t.text]);
+      newestFinal.set(t.speaker, t.final === true);
     }
 
     this._noteCaptionActivity(bySpeaker, now);
@@ -3663,6 +3670,16 @@ class LocalServer {
       console.log(ts(), '🔁 [#12-diag] container re-render observed:', unknownTurnIds,
         'previously-unseen scraper turnId(s) arrived, only', createdThisBatch,
         'were genuinely new turns — harmless under the per-speaker design (identity never depended on turnId)');
+    }
+
+    for (const [speaker, isFinal] of newestFinal) {
+      if (!isFinal) continue;
+      const turn = this.turns.get(this._openTurnBySpeaker.get(speaker));
+      if (turn && !turn.settled) {
+        turn.settled = true;
+        changed = true;
+        this._logHeard(turn.speaker, turn.text);
+      }
     }
 
     // #12: a turn nobody has added to in a while is very likely closed — Meet

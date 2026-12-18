@@ -15,12 +15,10 @@
 //
 // The engine is synchronous and not thread-safe, so it lives in ONE worker
 // thread: transcriptions queue there and never block the main process. The
-// worker source is an eval'd string so it loads the same way from an asar.
+// download, verification and worker plumbing are shared with every other
+// on-device model (on-device-model.js); this file is only what is Whistle's.
 
-const { Worker } = require('node:worker_threads');
-const { createHash, randomUUID } = require('node:crypto');
-const fs = require('node:fs');
-const path = require('node:path');
+const { WorkerEngine, prepareArtifacts: prepare } = require('./on-device-model.js');
 
 const ENGINE = 'https://huggingface.co/Cactus-Compute/needle3/resolve/2ae11323dc000f5e70c49f7403efa6af12ba9e67';
 const MODEL = 'https://huggingface.co/Cactus-Compute/whistle/resolve/b358ddadd89b7a713b5aa131f23032d3cca1b251';
@@ -30,7 +28,6 @@ const ARTIFACTS = [
   { name: 'whistle.cact', url: `${MODEL}/whistle.cact`, sha256: 'b6e02f048568ac5d01a2042556c658061e699acbc0aa2a1439f52f3d461dffeb' },
   { name: 'LICENSE', url: `${MODEL}/LICENSE`, sha256: 'cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30' },
 ];
-const ARTIFACT_ID = createHash('sha256').update(JSON.stringify(ARTIFACTS)).digest('hex').slice(0, 16);
 
 // Whistle's languages. Anything else transcribes with auto-detect, which #845
 // found drifts (German phrases on an English call), so callers should know.
@@ -42,29 +39,9 @@ function whistleLanguage(tag) {
   return LANGUAGES.includes(base) ? base : null;
 }
 
-const sha256 = (buf) => createHash('sha256').update(buf).digest('hex');
-
 /** Download + verify into <root>/<artifactId>/. Resolves the directory. */
-async function prepareArtifacts(root, { progress = () => {}, fetchImpl = fetch } = {}) {
-  const dir = path.join(root, ARTIFACT_ID);
-  fs.mkdirSync(dir, { recursive: true });
-  for (const a of ARTIFACTS) {
-    const dest = path.join(dir, a.name);
-    try {
-      if (sha256(fs.readFileSync(dest)) === a.sha256) continue;
-    } catch (err) { if (err.code !== 'ENOENT') throw err; }
-    progress(`Downloading speech model: ${a.name}`);
-    const res = await fetchImpl(a.url);
-    if (!res.ok) throw new Error(`Whistle download failed (${res.status}): ${a.name}`);
-    const bytes = Buffer.from(await res.arrayBuffer());
-    if (sha256(bytes) !== a.sha256) throw new Error(`Whistle checksum mismatch: ${a.name}`);
-    const tmp = `${dest}.${randomUUID()}.tmp`;
-    try {
-      fs.writeFileSync(tmp, bytes, { flag: 'wx', mode: 0o600 });
-      fs.renameSync(tmp, dest); // a partial download never becomes the artifact
-    } finally { fs.rmSync(tmp, { force: true }); }
-  }
-  return dir;
+function prepareArtifacts(root, { progress = () => {}, fetchImpl = fetch } = {}) {
+  return prepare(root, ARTIFACTS, { progress, fetchImpl, label: 'speech model' });
 }
 
 const WORKER_SOURCE = String.raw`
@@ -101,45 +78,13 @@ const path = require('node:path');
 })().catch((err) => parentPort.postMessage({ type: 'fatal', message: err && err.message || String(err) }));
 `;
 
-class WhistleEngine {
+class WhistleEngine extends WorkerEngine {
   /** @param {{ root: string, log?: Function }} opts  root: where artifacts are cached */
   constructor({ root, log = () => {} }) {
-    this.root = root;
-    this.log = log;
-    this._worker = null;
-    this._ready = null;
-    this._pending = new Map();
-    this._seq = 0;
+    super({ root, artifacts: ARTIFACTS, workerSource: WORKER_SOURCE, label: 'Whistle', log });
   }
 
   static get id() { return 'whistle'; }
-
-  /** Download (first time) and load. Idempotent; resolves when transcribe() can run. */
-  ready() {
-    if (this._ready) return this._ready;
-    this._ready = (async () => {
-      const t0 = Date.now();
-      const dir = await prepareArtifacts(this.root, { progress: (m) => this.log(m) });
-      await new Promise((resolve, reject) => {
-        const w = new Worker(WORKER_SOURCE, { eval: true, workerData: dir });
-        this._worker = w;
-        w.on('message', (msg) => {
-          if (msg.type === 'ready') return resolve();
-          if (msg.type === 'fatal') return reject(new Error(msg.message));
-          const p = this._pending.get(msg.id);
-          if (!p) return;
-          this._pending.delete(msg.id);
-          if (msg.type === 'result') p.resolve({ text: msg.text.trim(), language: msg.language, ms: msg.ms });
-          else p.reject(new Error(msg.message));
-        });
-        w.on('error', (err) => { reject(err); this._failAll(err); });
-        w.on('exit', (code) => { if (code !== 0) this._failAll(new Error(`Whistle worker exited (${code})`)); this._worker = null; this._ready = null; });
-      });
-      this.log(`[stt] Whistle ready in ${Date.now() - t0} ms`);
-    })();
-    this._ready.catch(() => { this._ready = null; });
-    return this._ready;
-  }
 
   /**
    * @param {Float32Array} audio 16 kHz mono, <= 30 s
@@ -147,25 +92,8 @@ class WhistleEngine {
    * @returns {Promise<{ text: string, language: string, ms: number }>}
    */
   async transcribe(audio, { language = null, keywords = [] } = {}) {
-    await this.ready();
-    const id = ++this._seq;
-    return new Promise((resolve, reject) => {
-      this._pending.set(id, { resolve, reject });
-      this._worker.postMessage({ id, audio, language, keywords });
-    });
-  }
-
-  _failAll(err) {
-    for (const p of this._pending.values()) p.reject(err);
-    this._pending.clear();
-  }
-
-  async close() {
-    const w = this._worker;
-    this._worker = null;
-    this._ready = null;
-    this._failAll(new Error('Whistle engine closed'));
-    if (w) await w.terminate();
+    const r = await this.request({ audio, language, keywords });
+    return { text: r.text.trim(), language: r.language, ms: r.ms };
   }
 }
 

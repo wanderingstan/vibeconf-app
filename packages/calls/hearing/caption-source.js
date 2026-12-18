@@ -16,7 +16,8 @@
 //     ├─ PlatformCaptions   the provider's own captions (today's scrapers)
 //     └─ AudioTranscription transcribes tapped call audio (phase 2)
 //
-// The turn shape is unchanged, { turnId, speaker, text, isBottommost }, so
+// The turn shape is the same, { turnId, speaker, text, isBottommost } (plus
+// `final` from AudioTranscription, which knows a segment has settled), so
 // everything downstream of localServer.updateTurns stays source-agnostic.
 //
 // Pure module: no electron requires. PlatformCaptions takes the IPC surface it
@@ -42,6 +43,19 @@ const LISTEN_SOURCES = ['auto', 'platform', 'audio'];
 // The IPC channel the provider preloads forward the page's STT tap on
 // (page-inject.js sttTap → preload-stt-bridge.js → here).
 const STT_AUDIO_CHANNEL = 'stt-audio';
+
+// With voice labelling on, a turn's first words wait until this much of it has
+// been heard (2 s at 16 kHz): a shorter voiceprint is too noisy to name a voice,
+// and the tracker won't start a new voice from under 1.5 s (speaker-tracker.js).
+const VOICE_PARTIAL_SAMPLES = 32000;
+
+// Handoff check (#839): at a pause inside an open segment, compare the voice
+// in up to HANDOFF_BEFORE_SAMPLES before it with the voice after it, once
+// there is HANDOFF_AFTER_SAMPLES after it. Shorter than that, a voiceprint is
+// too noisy to split a turn on.
+const HANDOFF_BEFORE_SAMPLES = 4 * 16000;
+const HANDOFF_AFTER_SAMPLES = 1.5 * 16000;
+const HANDOFF_MIN_SAMPLES = 1.5 * 16000; // a part this short is not split off
 
 class CaptionSource extends EventEmitter {
   /** e.g. 'platform', 'audio' */
@@ -139,10 +153,15 @@ class AudioTranscription extends CaptionSource {
    * @param {() => string[]} [io.keywords]               names to bias toward
    * @param {(tag: string) => string|null} [io.engineLanguage]  BCP-47 → engine code
    * @param {Function} [io.gateFactory]  (callbacks) => SpeechGate; for tests
+   * @param {{name: (stream: string, audio: Float32Array) => Promise<string|null>}} [io.voices]
+   *   SPIKE (#839): name a turn by its voice, for a stream that carries
+   *   several people (one mic, a "Merged audio" tile). Asked once per turn,
+   *   before its first words go out; overrides `attribute` for that turn when
+   *   it returns a name. See speaker-tracker.js.
    * @param {Function} [io.log]
    */
   constructor({ ipcMain, startTap, stopTap, engine, attribute = () => 'unknown', keywords = () => [],
-    engineLanguage = (t) => t || null, gateFactory = null, log = () => {} }) {
+    engineLanguage = (t) => t || null, gateFactory = null, voices = null, log = () => {} }) {
     super();
     this._ipcMain = ipcMain;
     this._startTap = startTap;
@@ -152,6 +171,7 @@ class AudioTranscription extends CaptionSource {
     this._keywords = keywords;
     this._engineLanguage = engineLanguage;
     this._gateFactory = gateFactory || ((cb) => new (require('./speech-gate.js').SpeechGate)(cb));
+    this._voices = voices;
     this._log = log;
     this._listener = null;
     this._streams = new Map();   // stream -> { gate, chain: Promise }
@@ -194,6 +214,9 @@ class AudioTranscription extends CaptionSource {
 
   recover() { this._stopTap(); this._startTap(); }
 
+  /** Turn voice labelling on (a namer, see speaker-tracker.js voiceNamer) or off (null), per call. */
+  setVoices(voices) { this._voices = voices || null; }
+
   _onAudio({ stream, pcm, at, event }) {
     if (!stream) return;
     if (event === 'detached') {
@@ -206,12 +229,39 @@ class AudioTranscription extends CaptionSource {
     if (!st) {
       st = { chain: Promise.resolve(), turn: null };
       st.gate = this._gateFactory({
-        onPartial: (seg) => this._segment(stream, st, seg, false),
+        onPartial: (seg) => { this._checkHandoff(stream, st, seg); this._segment(stream, st, seg, false); },
         onFinal: (seg) => this._segment(stream, st, seg, true),
+        onDrop: (d) => this._log(`[stt] gate dropped ${(d.ms / 1000).toFixed(1)} s on ${stream} (${d.speechMs} ms of speech, ${Math.round(d.ratio * 100)}% of its span)`),
       });
       this._streams.set(stream, st);
     }
     st.gate.push(pcm, at);
+  }
+
+  // Several people handing off quickly share one segment, so with voice labels
+  // on, look at each pause in it: a different voice after it than before it
+  // means a handoff, and the segment is cut there (SpeechGate.split). One check
+  // at a time per stream, each pause checked once. Runs beside transcription,
+  // so a late answer can find its segment already closed: split() ignores it.
+  _checkHandoff(stream, st, seg) {
+    if (!this._voices || !this._voices.compare || st.checking) return;
+    st.checked = st.checked && st.checked.id === seg.id ? st.checked : { id: seg.id, upTo: 0 };
+    const cut = seg.cuts.find((c) => c > st.checked.upTo
+      && c >= HANDOFF_MIN_SAMPLES && seg.audio.length - c >= HANDOFF_AFTER_SAMPLES);
+    if (cut === undefined) return;
+    st.checked.upTo = cut;
+    st.checking = true;
+    const before = seg.audio.subarray(Math.max(0, cut - HANDOFF_BEFORE_SAMPLES), cut);
+    const after = seg.audio.subarray(cut, cut + HANDOFF_BEFORE_SAMPLES);
+    this._voices.compare(before, after)
+      .then((score) => {
+        if (score === null || score >= this._voices.threshold) return;
+        if (st.gate.split(seg.id, cut)) {
+          this._log(`[voices] handoff on ${stream} at ${(cut / 16000).toFixed(1)} s (voices ${score.toFixed(2)} alike): new turn`);
+        }
+      })
+      .catch((err) => this._log(`[stt] handoff check failed (${stream}): ${err.message}`))
+      .finally(() => { st.checking = false; });
   }
 
   // One transcription at a time per stream, in order, so a slow partial can
@@ -225,6 +275,20 @@ class AudioTranscription extends CaptionSource {
     const ticket = (st.ticket = (st.ticket || 0) + 1);
     st.chain = st.chain.then(async () => {
       if (!final && ticket !== st.ticket) return; // superseded partial
+      // Voice labelling (#839): ONE label per turn, decided before its first
+      // words go out, and never changed after. Downstream tracks turns by
+      // speaker, so a turn that goes out as "Caller" and settles as "Speaker 2"
+      // leaves a phantom "Caller" turn behind (first live test, 2026-12-17).
+      // The voiceprint needs enough audio to be trusted, so an early partial
+      // shorter than that is held back rather than shown under the wrong name.
+      if (this._voices && !turn.voice) {
+        if (final || seg.audio.length >= VOICE_PARTIAL_SAMPLES) {
+          turn.voice = this._voices.name(stream, seg.audio)
+            .catch((err) => { this._log(`[stt] voice labelling failed (${stream}): ${err.message}`); return null; });
+        } else {
+          return; // too early to name this voice: wait for the next partial or the final
+        }
+      }
       let text = '';
       let engineMs = 0;
       try {
@@ -245,6 +309,11 @@ class AudioTranscription extends CaptionSource {
         this._log(`[stt] final ${stream}: ${secs}s of speech, engine ${engineMs} ms, ready ${Math.max(0, Date.now() - seg.endAt)} ms after it ended: "${text}"`);
       }
       if (!text) { if (final) this._drop(turn); return; }
+      if (turn.voice && !turn.voiced) {
+        const name = await turn.voice;
+        turn.voiced = true;
+        if (name) turn.speaker = name;
+      }
       turn.text = text;
       turn.final = final;
       if (!this._turns.includes(turn)) this._turns.push(turn);
@@ -265,6 +334,11 @@ class AudioTranscription extends CaptionSource {
       speaker: t.speaker,
       text: t.text,
       isBottommost: i === this._turns.length - 1,
+      // We know when a segment has settled; captions scraped from a page
+      // don't, so only this source sends it. Lets the transcript close the
+      // turn now instead of when the same speaker next talks, which with
+      // voice labels may be never (#839).
+      final: t.final === true,
     }));
     this.emit(SOURCE_EVENTS.turns, { turns });
   }
@@ -321,10 +395,15 @@ function oneToOneSpeaker(participants, { selfName = '', botNames = [] } = {}) {
 // Which source a bot should hear through, given its preference and what the
 // call platform can do. Returns { source, reason }, where source is a
 // CaptionSource id ('platform' | 'audio').
-function resolveListenSource({ pref, providerId }) {
+//
+// `voiceLabels` (#839): telling voices apart needs the audio itself, so it moves
+// 'auto' onto our own transcription even where captions exist. An explicit
+// 'platform' still wins (the caller then knows labels are off).
+function resolveListenSource({ pref, providerId, voiceLabels = false }) {
   const caps = providerCapabilities(providerId);
   const want = LISTEN_SOURCES.includes(pref) ? pref : 'auto';
   if (want === 'audio') return { source: 'audio', reason: 'preference' };
+  if (voiceLabels && want === 'auto') return { source: 'audio', reason: 'telling voices apart needs the call audio' };
   if (caps.captions) {
     return { source: 'platform', reason: want === 'platform' ? 'preference' : 'provider has captions' };
   }

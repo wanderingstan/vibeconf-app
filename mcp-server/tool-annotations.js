@@ -1,7 +1,7 @@
 // MCP tool annotations (#982): a human title for every tool, plus the hints MCP
 // directories check (readOnlyHint, destructiveHint, idempotentHint,
 // openWorldHint). server.js applies them to its own tools, and the hosted
-// gateway (experiments/demo-gateway) applies them to the tools it passes
+// gateway (private, openmeetings-web gateway/) applies them to the tools it passes
 // through, so a bot running an older app still gets them remotely.
 //
 // What the hints mean here:

@@ -1,7 +1,7 @@
 // The call, as an agent is told it: who is in it (callRoster), and the call
 // summary that get_room_info opens with (callSummary). Used by the desktop MCP
 // server and by the hosted gateway's get_room_info / join_call / call_status
-// (experiments/demo-gateway, whose deploy.sh copies this file in next to
+// (in the private openmeetings-web repo, whose gateway/deploy.sh copies this file in next to
 // gateway.mjs as participants.mjs).
 //
 // Only call-scoped facts belong here: what anyone in the call could see or

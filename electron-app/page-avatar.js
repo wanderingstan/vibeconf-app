@@ -572,16 +572,10 @@
       // no colour was asked for preserves the previous behaviour exactly.
       if (emojiFontColorGlobal) ctx.fillStyle = emojiFontColorGlobal;
 
-      // Glow when speaking
-      if (this.speaking) {
-        ctx.shadowColor = '#8ab4f8';
-        ctx.shadowBlur = 30;
-      }
-      // Subtle glow when thinking
-      if (this.state === 'thinking') {
-        ctx.shadowColor = '#ffc107';
-        ctx.shadowBlur = 20;
-      }
+      // No glow (#666). There used to be a blue glow while speaking and an amber
+      // one while thinking; judged live with the Geometric set, the face reads
+      // cleaner without it in every style, and the state already shows in the
+      // face itself.
 
       // Not-yet-connected "arrival" rise (Kilroy-style), while the emoji is 🫥.
       // The glyph peeks up from the bottom edge — only its top half showing — then
@@ -740,8 +734,21 @@
       // decodes, or forever if the emoji isn't in the set.
       // Only IMAGE sets (fluent3d) go through drawImage. A font-backed set falls
       // to fillText below, where emojiFontStack has already put its family first.
-      const emojiImg = (this.emojiSet && this.emojiSet !== 'native' && _isImageSetName(this.emojiSet))
-        ? _emojiImage(this.emojiSet, emoji) : null;
+      const imageSet = !!(this.emojiSet && this.emojiSet !== 'native' && _isImageSetName(this.emojiSet));
+      let emojiImg = imageSet ? _emojiImage(this.emojiSet, emoji) : null;
+      // Still decoding: hold this face's last picture from the same set rather
+      // than flash the native glyph for a few frames (#1041). Only a picture
+      // that is truly ABSENT falls back to the glyph.
+      // With no earlier picture to hold (the camera's first frames), draw no
+      // face at all for those few frames: still better than a real emoji.
+      let blankWhileLoading = false;
+      if (imageSet) {
+        if (emojiImg) { this._lastEmojiImg = emojiImg; this._lastEmojiImgSet = this.emojiSet; }
+        else if (_emojiImageLoading(this.emojiSet, emoji)) {
+          if (this._lastEmojiImg && this._lastEmojiImgSet === this.emojiSet) emojiImg = this._lastEmojiImg;
+          else blankWhileLoading = true;
+        }
+      }
       // NOT ON THE LINE: draw an arrival card instead of a tile-filling face.
       //
       // 🫥 was meant to say "the agent isn't here yet", and it does not work.
@@ -758,6 +765,8 @@
         try { this._renderArrivalCard(emojiImg, emoji); } catch (e) { /* overlay-only */ }
       } else if (emojiImg) {
         ctx.drawImage(emojiImg, -emojiSize / 2, -emojiSize / 2, emojiSize, emojiSize);
+        ctx.restore();
+      } else if (blankWhileLoading) {
         ctx.restore();
       } else {
         ctx.fillText(emoji, 0, 0);
@@ -1257,6 +1266,25 @@
   //   twemoji  — lowercase hex, "-", drops FE0F (except in ZWJ sequences)
   //   openmoji — UPPERCASE hex, "-", fully qualified (keeps FE0F)
   const _emojiImgCache = new Map(); // relPath -> Image (loaded) | null (loading/failed)
+  // Keys whose Image is still decoding. Kept apart from the cache because null
+  // there means both "loading" and "absent", and only ABSENT should fall back to
+  // the native glyph: drawing it while a picture decodes flashed a real emoji
+  // for a few frames on every new face (#1041, seen with the Geometric set).
+  const _emojiImgPending = new Set();
+  // Load one image under `key`, sharing the decoded Image with every alias that
+  // resolves to the same file (a set's fallback serves many emojis).
+  function _loadEmojiImg(key, uri) {
+    if (_emojiImgCache.has(key)) return _emojiImgCache.get(key);
+    _emojiImgCache.set(key, null);
+    _emojiImgPending.add(key);
+    const img = new Image();
+    img.onload = () => { _emojiImgCache.set(key, img); _emojiImgPending.delete(key); };
+    img.onerror = () => { _emojiImgCache.set(key, null); _emojiImgPending.delete(key); };
+    img.src = uri;
+    return null;
+  }
+  // relPath -> the key actually loaded for it (itself, or the set's fallback).
+  const _emojiImgAlias = new Map();
   function _emojiHex(emoji, { sep, upper, dropFe0f }) {
     let cps = Array.from(String(emoji)).map((c) => c.codePointAt(0));
     if (dropFe0f && !cps.includes(0x200d)) cps = cps.filter((cp) => cp !== 0xfe0f);
@@ -1328,30 +1356,52 @@
       if (!resolveDir) return null;
       const key = 'dir:' + dir + '|' + emoji;
       if (_emojiImgCache.has(key)) return _emojiImgCache.get(key);
-      _emojiImgCache.set(key, null);
       let uri = null;
       try { uri = resolveDir(dir, emoji); } catch { uri = null; }
-      if (!uri) return null;
-      const dimg = new Image();
-      dimg.onload = () => { _emojiImgCache.set(key, dimg); };
-      dimg.onerror = () => { _emojiImgCache.set(key, null); };
-      dimg.src = uri;
-      return null;
+      if (!uri) { _emojiImgCache.set(key, null); return null; }
+      return _loadEmojiImg(key, uri);
     }
     const set = EMOJI_SETS[setName];
     const resolve = (typeof globalThis !== 'undefined') && globalThis.__vibeEmojiDataUri;
     if (!set || !resolve) return null;
     const rel = set.dir + '/' + set.file(emoji);
-    if (_emojiImgCache.has(rel)) return _emojiImgCache.get(rel);
-    _emojiImgCache.set(rel, null); // mark seen; native glyph until (if) it decodes
-    // Not in the set → the set's fallback image if it has one, else native glyph.
-    const dataUri = resolve(rel) || (set.fallback ? resolve(set.dir + '/' + set.fallback) : null);
-    if (!dataUri) return null;
-    const img = new Image();
-    img.onload = () => { _emojiImgCache.set(rel, img); };
-    img.onerror = () => { _emojiImgCache.set(rel, null); };
-    img.src = dataUri;
-    return null;
+    if (!_emojiImgAlias.has(rel)) {
+      // Not in the set → the set's fallback image if it has one, else native
+      // glyph. Every missing emoji aliases the SAME fallback key, so once it has
+      // decoded a new emoji shows it on its first frame.
+      let key = rel;
+      let uri = resolve(rel);
+      if (!uri && set.fallback) { key = set.dir + '/' + set.fallback; uri = _emojiImgCache.has(key) ? 'cached' : resolve(key); }
+      if (!uri) { _emojiImgAlias.set(rel, null); return null; }
+      _emojiImgAlias.set(rel, key);
+      if (uri !== 'cached') _loadEmojiImg(key, uri);
+    }
+    const key = _emojiImgAlias.get(rel);
+    return key ? (_emojiImgCache.get(key) || null) : null;
+  }
+  // True while the picture for this emoji is still decoding (not when the set
+  // simply lacks it). The face holds its last picture meanwhile.
+  function _emojiImageLoading(setName, emoji) {
+    const dir = _dirOf(setName);
+    if (dir) return _emojiImgPending.has('dir:' + dir + '|' + emoji);
+    const set = EMOJI_SETS[setName];
+    if (!set) return false;
+    const key = _emojiImgAlias.get(set.dir + '/' + set.file(emoji));
+    return !!key && _emojiImgPending.has(key);
+  }
+  // Start decoding every face the app can show on its own, so the first time a
+  // state appears in a call its picture is already there.
+  function _warmEmojiSet(setName) {
+    if (!_isImageSetName(setName)) return;
+    const faces = new Set([
+      ...Object.values(AvatarFace.MODE_EMOJIS), ...Object.values(AvatarFace.ACTIVITY_EMOJIS),
+      ...Object.values(AvatarFace.CALL_STATUS_EMOJIS), AvatarFace.IDLE_EMOJI,
+      AvatarFace.HEARING_EMOJI, AvatarFace.SETTLING_EMOJI,
+      '\u{1F649}', '\u{1F974}', '\u{1F645}', // 🙉 🥴 🙅
+    ]);
+    // A set with a fallback: one unknown emoji decodes it for all of them.
+    if (EMOJI_SETS[setName] && EMOJI_SETS[setName].fallback) faces.add('\u{1F389}');
+    for (const e of faces) { try { _emojiImage(setName, e); } catch { /* best effort */ } }
   }
 
   // Last-known avatar/call state, kept at module scope for the SAME reason as the
@@ -1612,6 +1662,7 @@
             && (raw === 'native' || EMOJI_SETS[raw] || EMOJI_FONT_SETS[raw] || _dirOf(raw)))
             ? raw : 'native';
           _ensureEmojiFont(emojiSetGlobal);
+          _warmEmojiSet(emojiSetGlobal);
           avatarState.emojiSet = emojiSetGlobal;
           for (const cam of faces) cam.emojiSet = emojiSetGlobal;
           console.log('[bots-in-calls] Emoji set:', emojiSetGlobal,

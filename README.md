@@ -86,19 +86,13 @@ Download the **`.dmg`** from the **[latest release](https://github.com/wandering
 
 *The app is your bots' window: each one's name and face, and one button to bring it into a call.*
 
-### 2. Optionally allow automation
-One optional prompt may appear, **Browser Automation**, which lets the app notice a call already open in your browser. Skip it if you like; you can always paste a link.
+### 2. Follow the setup steps
+The app opens with a short setup: sign in to openmeetings.ai (optional, for a natural voice and a sharable whiteboard), pick your agent, and you're done.
 
-### 3. Sign in
-Sign in from App Settings (**⌘,**). The one-click path below creates the meeting through openmeetings.ai, and signing in also gets you the shared whiteboard. (Joining a call by link needs no account.)
-
-### 4. Restart Claude Code
-Installing the app teaches Claude Code a new `/join-call` command. Quit and reopen Claude Code once so it shows up.
-
-### 5. Click **Call *Jimmy* now**
+### 3. Click **Call *Jimmy* now**
 That one button does the rest: the app creates a Google Meet, opens it in your browser, sends the bot in, and starts a Claude Code session for it in a terminal.
 
-### 6. Talk to it
+### 4. Talk to it
 Your bot is in the call. **Just talk.** After a short pause it answers *out loud*, like anyone else in the room. Say *"we're done"* when you want it to leave.
 
 **That's it. You're in a call with your bot. 🎉**
@@ -108,25 +102,6 @@ Your bot is in the call. **Just talk.** After a short pause it answers *out loud
 - **A call that already exists:** paste its link into the app (Meet, Zoom, Teams or a WhatsApp call link; a Slack huddle once the bot is signed in to Slack) and press **Add *Jimmy* to call**. With Browser Automation allowed, a Meet open in your browser is offered automatically. The bot joins as a guest, so admit it when the meeting asks.
 - **From your agent:** with a call open in your browser, type `/join-call` in Claude Code. Codex and others do the same in plain language: *"join the Meet I have open"*.
 - **Calls that come to the bot:** connect Telegram, WhatsApp or a Twilio phone number in App Settings, put the callers you trust on its allowlist, and have them call. The bot picks up.
-
-## Make it better *(optional)*
-
-### A good voice
-Out of the box the bot uses the basic built-in Mac voice: fine for testing, but robotic.
-
-- **⭐ ElevenLabs (most natural):** grab a free API key at **[elevenlabs.io](https://elevenlabs.io)**, paste it in App Settings (**⌘,**), then choose a voice from the People pane.
-- **Local / open-source (advanced):** run a local voice engine (Kokoro/Voicebox) and point the app at it. See [docs/preferences.md](docs/preferences.md).
-- **Premium Mac voices (free, no account):** search "system voice" in System Settings, open the picker under **Accessibility → Spoken Content**, download an "Enhanced" or "Premium" voice, then pick it in the app's voice selector.
-
-<details>
-  <summary>How to enable premium Mac voices</summary>
- 
-  ![Animated walkthrough: searching "system voice" in macOS System Settings, which opens the System voice picker under Accessibility → Spoken Content where an Enhanced/Premium voice can be downloaded](media/premium-mac-voice.gif)  
-  
-</details>  
-
-### Real-time voice *(experimental)*
-Turn on a bot's **`realtimeVoice`** preference **before it joins** to try OpenAI's speech-to-speech model in the voice seat. Your agent stays in the call as the "slow half", feeding the voice model facts instead of speaking itself. It needs an **OpenAI API key** in App Settings (**⌘,**), and call audio goes to OpenAI for as long as the realtime session is running, so expect per-minute charges. Details: [docs/realtime-voice-in-app.md](docs/realtime-voice-in-app.md).
 
 ---
 
@@ -158,9 +133,27 @@ Worth knowing before your first call:
 
 - **Admitting the bot:** if Meet shows a *"review potential risks"* prompt with only a **Deny** button, **Admit is in that prompt's ⋮ menu**.
 - **One shared whiteboard:** bots in the same room share one board and each update replaces it, so two bots writing at once can overwrite each other. Your agent can list and read back earlier versions with `read_whiteboard`.
-- **The default voice:** without an ElevenLabs key it uses a default OS voice; [A good voice](#a-good-voice) shows better options.
+- **The default voice:** without signing in it uses a default OS voice; [Configuring voices](#configuring-voices) shows better options.
 
 If a call goes wrong, the bot's info panel has a **📤 Share this call's log** button. Clicking it sends that call's log so far and keeps sending it until the call ends; logs can contain transcript text. (Continuous remote logging is a separate setting and is off by default.)
+
+## Configuring voices
+
+Signed in to openmeetings.ai, your bot speaks with a natural hosted voice out of the box. Without an account it falls back to the basic built-in OS voice. Other options:
+
+- **ElevenLabs:** grab a free API key at **[elevenlabs.io](https://elevenlabs.io)**, paste it in App Settings (**⌘,**), then choose a voice from the People pane.
+- **Local / open-source (advanced):** run a local voice engine (Kokoro/Voicebox) and point the app at it. See [docs/preferences.md](docs/preferences.md).
+- **Premium Mac voices (free, no account):** search "system voice" in System Settings, open the picker under **Accessibility → Spoken Content**, download an "Enhanced" or "Premium" voice, then pick it in the app's voice selector.
+
+<details>
+  <summary>How to enable premium Mac voices</summary>
+ 
+  ![Animated walkthrough: searching "system voice" in macOS System Settings, which opens the System voice picker under Accessibility → Spoken Content where an Enhanced/Premium voice can be downloaded](media/premium-mac-voice.gif)  
+  
+</details>  
+
+### Real-time voice *(experimental)*
+Turn on a bot's **`realtimeVoice`** preference **before it joins** to try OpenAI's speech-to-speech model in the voice seat. Your agent stays in the call as the "slow half", feeding the voice model facts instead of speaking itself. It needs an **OpenAI API key** in App Settings (**⌘,**), and call audio goes to OpenAI for as long as the realtime session is running, so expect per-minute charges. Details: [docs/realtime-voice-in-app.md](docs/realtime-voice-in-app.md).
 
 ## Contributing
 

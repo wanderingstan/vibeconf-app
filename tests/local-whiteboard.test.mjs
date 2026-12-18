@@ -130,6 +130,6 @@ test('onboarding no longer says the whiteboard needs sign-in', () => {
   const html = readFileSync(join(root, 'electron-app/renderer/onboarding.html'), 'utf8');
   const js = readFileSync(join(root, 'electron-app/renderer/onboarding.js'), 'utf8');
   assert.doesNotMatch(html + js, /whiteboard is disabled|won't be able to present a whiteboard/);
-  // Said once, in the sign-in card (onboarding.js), not again in the page text.
-  assert.match(js, /The bot still shows a whiteboard in its calls/);
+  // Sign-in is pitched as making the board SHARABLE, not as enabling it.
+  assert.match(html, /natural-sounding voice and sharable whiteboard/);
 });

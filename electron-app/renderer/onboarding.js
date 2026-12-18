@@ -256,9 +256,9 @@ async function loadAuth() {
   // check-auth returns { authenticated, user: { email, name } } (see /api/auth/me).
   const signedIn = !!(auth && auth.authenticated);
   const who = auth?.user?.email || auth?.user?.name || '';
-  $('authStatus').textContent = signedIn
-    ? `Signed in${who ? ' as ' + who : ''}. ✓`
-    : 'Not signed in. The bot still shows a whiteboard in its calls; sign in to keep boards and share links to them.';
+  // Signed out, the button says it all; the line only reports a sign-in.
+  $('authStatus').textContent = signedIn ? `Signed in${who ? ' as ' + who : ''}. ✓` : '';
+  $('authStatus').style.display = signedIn ? '' : 'none';
   $('signInBtn').style.display = signedIn ? 'none' : '';
   $('signOutBtn').style.display = signedIn ? '' : 'none';
   // #754: only meaningful alongside the sign-in button — the scope is chosen

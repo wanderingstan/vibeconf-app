@@ -29,7 +29,7 @@ test('sign-in lives on the welcome page and says it brings the voice (#1027)', (
   const welcome = html.slice(html.indexOf('data-step="welcome"'), html.indexOf('data-step="permissions"'));
   assert.match(welcome, /id="signInBtn"/);
   assert.match(welcome, /id="calendarChk"/, 'the calendar opt-in moved with it');
-  assert.match(welcome, /natural-sounding voice for free/);
+  assert.match(welcome, /natural-sounding voice and sharable whiteboard\. Optional\./);
   assert.doesNotMatch(html, /id="elKey"/, 'no ElevenLabs key field');
   const js = readFileSync(join(root, 'electron-app/renderer/onboarding.js'), 'utf8');
   assert.match(js, /if \(step === 'welcome'\) loadAuth\(\)/);

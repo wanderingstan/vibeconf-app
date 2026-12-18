@@ -248,3 +248,16 @@ test('pollySource is a validated preference', () => {
   assert.ok(PREFERENCES.pollySource);
   assert.deepEqual(PREFERENCES.pollySource.enum, ['', 'aws', 'hosted']);
 });
+
+test('auditioning a Polly voice in the picker can use the hosted relay', () => {
+  // The sample is a throwaway TTSProvider. Built without the relay and the
+  // hosted allowance, it only knew this machine's AWS sign-in, so a signed-in
+  // user with no AWS (or an expired `aws login`) heard no sample at all.
+  const main = readFileSync(join(root, 'electron-app/main.js'), 'utf8');
+  const start = main.indexOf("ipcMain.handle('synth-voice-sample'");
+  const handler = main.slice(start, main.indexOf('preview.synthesize(', start));
+  assert.ok(start > 0, 'synth-voice-sample handler not found');
+  assert.match(handler, /pollyRelay: hostedPollyRequest/);
+  assert.match(handler, /pollySource: store\.get\('pollySource'\)/);
+  assert.match(handler, /preview\.hostedPolly = tts\.hostedPolly/);
+});

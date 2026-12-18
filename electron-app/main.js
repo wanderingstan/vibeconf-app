@@ -16984,7 +16984,14 @@ function setupIPC() {
         ...(opts.pollyVoice ? { pollyVoice: opts.pollyVoice } : {}),
         ...(opts.pollyEngine ? { pollyEngine: opts.pollyEngine } : {}),
         pollyRegion: store.get('pollyRegion') || undefined,
+        pollySource: store.get('pollySource') || '',
+        pollyRelay: hostedPollyRequest,
       });
+      // The hosted allowance lives on the bot's own provider (main.js sets it
+      // after asking the site). Without it a throwaway provider only knows
+      // the machine's AWS sign-in, so a signed-in user with no AWS heard
+      // nothing when auditioning a Polly voice.
+      preview.hostedPolly = tts.hostedPolly;
       const buf = await preview.synthesize(opts.text || 'Hi, this is how I sound.');
       if (!buf) return { ok: false, error: 'no audio' };
       // ElevenLabs returns mp3; the built-in voices (afconvert / SAPI) and Voicebox return WAV.

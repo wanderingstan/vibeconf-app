@@ -43,6 +43,11 @@ const LISTEN_SOURCES = ['auto', 'platform', 'audio'];
 // (page-inject.js sttTap → preload-stt-bridge.js → here).
 const STT_AUDIO_CHANNEL = 'stt-audio';
 
+// With voice labelling on, a turn's first words wait until this much of it has
+// been heard (2 s at 16 kHz): a shorter voiceprint is too noisy to name a voice,
+// and the tracker won't start a new voice from under 1.5 s (speaker-tracker.js).
+const VOICE_PARTIAL_SAMPLES = 32000;
+
 class CaptionSource extends EventEmitter {
   /** e.g. 'platform', 'audio' */
   static get id() { return 'abstract'; }
@@ -140,9 +145,10 @@ class AudioTranscription extends CaptionSource {
    * @param {(tag: string) => string|null} [io.engineLanguage]  BCP-47 → engine code
    * @param {Function} [io.gateFactory]  (callbacks) => SpeechGate; for tests
    * @param {{name: (stream: string, audio: Float32Array) => Promise<string|null>}} [io.voices]
-   *   SPIKE (#839): name a settled segment by its voice, for a stream that
-   *   carries several people (one mic, a "Merged audio" tile). Overrides
-   *   `attribute` for that turn when it returns a name. See speaker-tracker.js.
+   *   SPIKE (#839): name a turn by its voice, for a stream that carries
+   *   several people (one mic, a "Merged audio" tile). Asked once per turn,
+   *   before its first words go out; overrides `attribute` for that turn when
+   *   it returns a name. See speaker-tracker.js.
    * @param {Function} [io.log]
    */
   constructor({ ipcMain, startTap, stopTap, engine, attribute = () => 'unknown', keywords = () => [],
@@ -233,14 +239,22 @@ class AudioTranscription extends CaptionSource {
     const ticket = (st.ticket = (st.ticket || 0) + 1);
     st.chain = st.chain.then(async () => {
       if (!final && ticket !== st.ticket) return; // superseded partial
+      // Voice labelling (#839): ONE label per turn, decided before its first
+      // words go out, and never changed after. Downstream tracks turns by
+      // speaker, so a turn that goes out as "Caller" and settles as "Speaker 2"
+      // leaves a phantom "Caller" turn behind (first live test, 2026-12-17).
+      // The voiceprint needs enough audio to be trusted, so an early partial
+      // shorter than that is held back rather than shown under the wrong name.
+      if (this._voices && !turn.voice) {
+        if (final || seg.audio.length >= VOICE_PARTIAL_SAMPLES) {
+          turn.voice = this._voices.name(stream, seg.audio)
+            .catch((err) => { this._log(`[stt] voice labelling failed (${stream}): ${err.message}`); return null; });
+        } else {
+          return; // too early to name this voice: wait for the next partial or the final
+        }
+      }
       let text = '';
       let engineMs = 0;
-      // Voice labelling runs beside transcription on the settled segment only:
-      // a partial's audio is a prefix of the final's, so labelling it too would
-      // cost an embedding per partial for a label the final replaces anyway.
-      const voice = final && this._voices
-        ? this._voices.name(stream, seg.audio).catch((err) => { this._log(`[stt] voice labelling failed (${stream}): ${err.message}`); return null; })
-        : null;
       try {
         const r = await this._engine.transcribe(seg.audio, {
           language: this._engineLanguage(this._language),
@@ -259,8 +273,11 @@ class AudioTranscription extends CaptionSource {
         this._log(`[stt] final ${stream}: ${secs}s of speech, engine ${engineMs} ms, ready ${Math.max(0, Date.now() - seg.endAt)} ms after it ended: "${text}"`);
       }
       if (!text) { if (final) this._drop(turn); return; }
-      const name = voice && await voice;
-      if (name) turn.speaker = name;
+      if (turn.voice && !turn.voiced) {
+        const name = await turn.voice;
+        turn.voiced = true;
+        if (name) turn.speaker = name;
+      }
       turn.text = text;
       turn.final = final;
       if (!this._turns.includes(turn)) this._turns.push(turn);

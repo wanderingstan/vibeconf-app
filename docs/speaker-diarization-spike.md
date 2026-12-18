@@ -186,7 +186,15 @@ With `voiceLabels` on:
    speaker model plus a fresh `SpeakerTracker`. Re-entering the same room, say
    after a reconnect, keeps the tracker. A new call starts empty, and nothing
    about anyone's voice is stored.
-3. **Nothing waits on the download.** The model downloads in the background on
+3. **One label per turn, decided before its first words go out.** The
+   transcript downstream tracks turns by speaker. The first live test
+   (2026-12-17) labelled turns only when they finished, so the live partial
+   text had already gone out as "Caller". The relabelled turn then left a
+   phantom "Caller" turn behind. Now each turn is named from its first 2 s (or
+   at its end, if it's shorter), and the label never changes. A turn's first
+   words wait for that, so they show up about half a second later than without
+   voice labels.
+4. **Nothing waits on the download.** The model downloads in the background on
    the first call. Until it's loaded, turns go out under the stream's usual
    name. After that, each settled turn is named "Speaker 1", "Speaker 2" and so
    on, and the session log notes each new voice (`[voices] new voice ...`).

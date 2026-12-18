@@ -11,7 +11,7 @@ const DEFAULT_BOT_NAME = 'Unnamed bot';
 
 const steps = [...document.querySelectorAll('section[data-step]')].map((s) => s.dataset.step);
 const TITLE = {
-  welcome: 'Welcome', permissions: 'Permissions',
+  welcome: 'Welcome',
   // The step KEY stays 'claude' (#231): the skip-confirm, the section's
   // data-step and tests use it. It is the whole setup now: agent, language and
   // diagnostic logs, all pre-filled, so most people just press Next.
@@ -35,8 +35,7 @@ function render() {
   $('backBtn').style.visibility = i === 0 ? 'hidden' : 'visible';
   $('skipBtn').style.display = SKIPPABLE.has(step) ? '' : 'none';
   $('nextBtn').textContent = i === steps.length - 1 ? 'Finish' : 'Next';
-  if (step === 'permissions') loadPermissions();
-  if (step === 'welcome') loadAuth();
+  if (step === 'welcome') { loadAuth(); loadPermissions(); }
   if (step === 'claude') { loadClaude(); loadSetupDefaults(); }
   if (step === 'done') paintDoneStep();
 }
@@ -215,14 +214,12 @@ $('runSetupCallBtn')?.addEventListener('click', async () => {
 async function loadPermissions() {
   const list = $('permList');
   let state;
-  try { state = await api.invoke('onboarding:get-permissions'); } catch { list.textContent = 'Could not read permissions.'; return; }
+  // A failed read shows nothing: the permission is optional, and macOS asks
+  // for it anyway the first time the app looks at the browser.
+  try { state = await api.invoke('onboarding:get-permissions'); } catch { list.innerHTML = ''; return; }
   list.innerHTML = '';
-  // Both remaining permissions are macOS-only, so everywhere else this list is
-  // empty. An empty step reads as a broken page; say so instead.
-  if (!state.rows.length) {
-    list.innerHTML = '<div class="hint">Nothing to grant on this system &mdash; the permissions this step covers are macOS-only.</div>';
-    return;
-  }
+  // macOS only: elsewhere there are no rows and the welcome page shows none.
+  if (!state.rows?.length) return;
   for (const p of state.rows) {
     const row = document.createElement('div'); row.className = 'prow';
     const meta = document.createElement('div'); meta.className = 'meta';
@@ -346,23 +343,6 @@ async function suggestName(exclude = []) {
 
 // ── initial load ─────────────────────────────────────────────────────────
 (async () => {
-  // Skip the Permissions step on platforms with nothing to grant. Automation
-  // (the one permission left since Screen Recording was removed — whiteboard
-  // sharing captures via Electron's own frame capture now, never
-  // desktopCapturer) is macOS-only, so onboarding:get-permissions already
-  // returns zero rows on Windows/Linux; the step used to render as a single
-  // "nothing to grant" line there instead of just not existing. Resolved
-  // before the first render, so there's no flash of a step the user then
-  // can't reach.
-  try {
-    const { rows } = await api.invoke('onboarding:get-permissions');
-    const idx = steps.indexOf('permissions');
-    if (idx !== -1 && (!rows || rows.length === 0)) {
-      steps.splice(idx, 1);
-      dots.children[idx]?.remove();
-      if (i > idx) i -= 1;
-    }
-  } catch { /* leave the step in — better an extra click than a wrong guess */ }
   try {
     savedCfg = await api.invoke('get-config', ['botName']);
     if (savedCfg) {

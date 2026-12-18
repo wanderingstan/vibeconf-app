@@ -69,7 +69,6 @@ function permissionsFor(platform = process.platform) {
 //
 //   welcome      — what the app is, plus the openmeetings.ai sign-in (optional,
 //                  but it is what gives the bot a natural voice for free, #1027)
-//   permissions  — macOS only; the renderer drops it where there is nothing to ask
 //   claude       — "Set up": which agent drives the bot (pre-picked from what is
 //                  installed), the language calls are in (pre-picked from the
 //                  computer's), and whether to send diagnostic logs (off). The
@@ -80,9 +79,10 @@ function permissionsFor(platform = process.platform) {
 // call (mcp-server/onboarding-call-skill.md), which can hear the answer and
 // confirm it — something a dialog box can't do. The ElevenLabs key step went
 // once signing in gave a hosted voice (a key is now an upgrade in App Settings;
-// a gifted key lands by itself at launch). Sign-in, call logging and language
-// used to be steps of their own.
-const STEPS = ['welcome', 'permissions', 'claude', 'done'];
+// a gifted key lands by itself at launch). Sign-in, permissions, call logging and
+// language used to be steps of their own. The one permission left (Browser
+// Automation, macOS only) sits on the welcome page under sign-in.
+const STEPS = ['welcome', 'claude', 'done'];
 
 // Normalize a raw permission status into { granted, needsAttention, status }.
 // macOS media statuses: 'granted' | 'denied' | 'restricted' | 'not-determined'.

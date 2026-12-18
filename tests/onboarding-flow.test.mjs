@@ -16,23 +16,23 @@ const {
 } = require('../electron-app/onboarding-flow.js');
 const { detectAgentClis } = require('../electron-app/agent-detect.js');
 
-test('the wizard is as short as it can be: welcome (with sign-in), permissions, set up, done', () => {
-  // Permissions is dropped by the renderer where there's nothing to ask (non-macOS).
-  assert.deepEqual(STEPS, ['welcome', 'permissions', 'claude', 'done']);
-  for (const gone of ['signin', 'logging', 'voice', 'language', 'bot']) {
+test('the wizard is as short as it can be: welcome (sign-in and permission), set up, done', () => {
+  assert.deepEqual(STEPS, ['welcome', 'claude', 'done']);
+  for (const gone of ['signin', 'permissions', 'logging', 'voice', 'language', 'bot']) {
     assert.ok(!STEPS.includes(gone), `${gone} is not a step of its own any more`);
   }
 });
 
 test('sign-in lives on the welcome page and says it brings the voice (#1027)', () => {
   const html = readFileSync(join(root, 'electron-app/renderer/onboarding.html'), 'utf8');
-  const welcome = html.slice(html.indexOf('data-step="welcome"'), html.indexOf('data-step="permissions"'));
+  const welcome = html.slice(html.indexOf('data-step="welcome"'), html.indexOf('data-step="claude"'));
+  assert.match(welcome, /id="permList"/, 'Browser Automation sits under sign-in');
   assert.match(welcome, /id="signInBtn"/);
   assert.match(welcome, /id="calendarChk"/, 'the calendar opt-in moved with it');
   assert.match(welcome, /natural-sounding voice and sharable whiteboard\. Optional\./);
   assert.doesNotMatch(html, /id="elKey"/, 'no ElevenLabs key field');
   const js = readFileSync(join(root, 'electron-app/renderer/onboarding.js'), 'utf8');
-  assert.match(js, /if \(step === 'welcome'\) loadAuth\(\)/);
+  assert.match(js, /if \(step === 'welcome'\) \{ loadAuth\(\); loadPermissions\(\); \}/);
   assert.doesNotMatch(js, /ttsApiKey/, 'the wizard no longer reads or writes the key');
 });
 
@@ -117,10 +117,10 @@ test('permissions are filtered to the platforms that can answer them', () => {
 });
 
 // An empty list must render as a sentence, not as a blank step that looks broken.
-test('the wizard has an empty-state for platforms with nothing to grant', () => {
+test('the welcome page shows no permission row where there is nothing to grant', () => {
   const js = readFileSync(join(root, 'electron-app/renderer/onboarding.js'), 'utf8');
   const fn = js.slice(js.indexOf('async function loadPermissions'));
-  assert.match(fn.slice(0, 900), /if \(!state\.rows\.length\)/);
+  assert.match(fn.slice(0, 900), /if \(!state\.rows\?\.length\) return;/);
 });
 
 test('a platform with no answerable permissions does not wedge the wizard', () => {
@@ -176,8 +176,8 @@ test('looksLikeElevenLabsKey: empty ok (skip → macOS TTS), sk_ ok, junk not', 
 });
 
 test('step navigation is clamped at both ends', () => {
-  assert.equal(nextStep('welcome'), 'permissions');
-  assert.equal(prevStep('permissions'), 'welcome');
+  assert.equal(nextStep('welcome'), 'claude');
+  assert.equal(prevStep('claude'), 'welcome');
   assert.equal(prevStep('welcome'), 'welcome', 'clamped at start');
   assert.equal(nextStep('done'), 'done', 'clamped at end');
   assert.equal(nextStep('bogus'), STEPS[STEPS.length - 1]);

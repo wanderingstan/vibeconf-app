@@ -511,7 +511,7 @@ class TTSProvider {
 
   async _macosSay(text) {
     // Use macOS `say` command to generate audio, then convert to WAV
-    const { execSync } = require('child_process');
+    const { execFileSync } = require('child_process');
     const os = require('os');
     const path = require('path');
     const fs = require('fs');
@@ -526,20 +526,26 @@ class TTSProvider {
     const uniq = `${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
     const aiffPath = path.join(tmpDir, `vibeconf-tts-${uniq}.aiff`);
     const wavPath = aiffPath.replace('.aiff', '.wav');
+    const txtPath = aiffPath.replace('.aiff', '.txt');
 
     try {
-      // Generate speech as AIFF
-      const safeText = text.replace(/'/g, "'\\''");
-      execSync(`say -v "${this.macosVoice}" -o "${aiffPath}" '${safeText}'`, { timeout: 15000 });
+      // Generate speech as AIFF. No shell: the voice name is a stored
+      // preference and the text is model output, and neither may ever be parsed
+      // as a command. The text goes through a file (like the Windows and Linux
+      // paths) so a leading dash cannot be read as an option either.
+      fs.writeFileSync(txtPath, text, 'utf8');
+      const voiceArgs = this.macosVoice ? ['-v', String(this.macosVoice)] : [];
+      execFileSync('say', [...voiceArgs, '-o', aiffPath, '-f', txtPath], { timeout: 15000 });
 
       // Convert AIFF to WAV (Web Audio API decodes WAV reliably)
-      execSync(`afconvert -f WAVE -d LEI16@22050 "${aiffPath}" "${wavPath}"`, { timeout: 5000 });
+      execFileSync('afconvert', ['-f', 'WAVE', '-d', 'LEI16@22050', aiffPath, wavPath], { timeout: 5000 });
 
       // Read WAV as ArrayBuffer
       const buffer = fs.readFileSync(wavPath);
       return buffer.buffer.slice(buffer.byteOffset, buffer.byteOffset + buffer.byteLength);
     } finally {
       // Clean up temp files
+      try { fs.unlinkSync(txtPath); } catch {}
       try { fs.unlinkSync(aiffPath); } catch {}
       try { fs.unlinkSync(wavPath); } catch {}
     }

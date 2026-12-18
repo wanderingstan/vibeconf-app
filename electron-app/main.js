@@ -1927,11 +1927,6 @@ const sync = new globalThis.SyncClient({
   onMembers: (members) => {
     localServer.mergeRemoteMembers(members);
   },
-  onBotSpeech: (text, voice) => {
-    console.log('[electron] Bot speech from sync:', text.slice(0, 80), voice ? `(voice: ${voice})` : '');
-    ackTtsPending = false;
-    speakText(text, voice);
-  },
   // #976: the website refused the room (not signed in), so the app draws the
   // board itself. Hosted again (signed in since) goes back to the website's.
   onRoomHosted: (roomId, hosted) => {
@@ -9039,7 +9034,11 @@ async function launchClaudeTerminal(meetCode, { onboardingCall = false, calendar
   const nameFlag = claudeNameFlag(plan.sessionName);
   const slashCmd = onboardingCall ? 'onboarding-call' : 'join-call';
   const { joinSlashCommand } = require('./agent-spawn.js');
-  const slashLine = joinSlashCommand({ slashCmd, meetCode, botName: botName.replace(/"/g, ''), summoned });
+  // Terminal path only (headless and Linux pass an argv array): this line is
+  // typed into a shell inside double quotes, so it must not carry anything the
+  // shell would expand. See shellInertText.
+  const { shellInertText } = require('./launch-command.js');
+  const slashLine = shellInertText(joinSlashCommand({ slashCmd, meetCode, botName, summoned }));
   // #915: by path, not by name. detectClaude found it; the Terminal's PATH may not.
   const claudeWord = claudeBin === 'claude' ? 'claude' : require('./claude-install.js').shellQuote(claudeBin);
   const claudeCmd = `${claudeWord}${resumeFlag}${nameFlag}${dangerousFlag}${modelFlag}${mcpFlags} \\"${slashLine}\\"`;
@@ -10124,7 +10123,7 @@ app.whenReady().then(async () => {
       if (!fs.existsSync(newCfgPath) && fs.existsSync(oldCfgPath)) {
         migrateAppLevelKeys(appLevelStore, new Store(profileDir));
         const old = JSON.parse(fs.readFileSync(oldCfgPath, 'utf-8'));
-        fs.writeFileSync(newCfgPath, JSON.stringify(aw.perProfileSubset(old, APP_LEVEL_KEYS), null, 2) + '\n');
+        fs.writeFileSync(newCfgPath, JSON.stringify(aw.perProfileSubset(old, APP_LEVEL_KEYS), null, 2) + '\n', { mode: 0o600 });
         console.log('[config] Migrated per-profile config into', newCfgPath);
       }
     } catch (err) {

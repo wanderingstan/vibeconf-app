@@ -13,6 +13,22 @@ function asQuoted(s) {
   return `\\"${String(s == null ? '' : s).replace(/"/g, '\\"')}\\"`;
 }
 
+// Make free text (a bot name, a room code) inert inside the double-quoted shell
+// word that `do script` types into Terminal. Inside double quotes the shell still
+// expands $, backticks and backslashes, an interactive shell expands !, and a
+// newline ends the command; a double quote or backslash would also break out of
+// the AppleScript string around it. Removing a quote alone is not enough: a name
+// like `$(…)` would run. These characters are dropped rather than escaped, since
+// two layers of quoting (AppleScript, then the shell) is where escaping goes
+// wrong, and no bot name needs them. Everything else, emoji and accents
+// included, passes through.
+function shellInertText(s) {
+  return String(s == null ? '' : s)
+    // eslint-disable-next-line no-control-regex
+    .replace(/[\u0000-\u001f\u007f\u2028\u2029]/g, ' ')
+    .replace(/["\\$`!]/g, '');
+}
+
 // `cd "<workdir>" && [VIBECONF_LOCAL_PORT=<port> ][VIBECONF_PORT_BASE=<base> ]<innerCmd>`
 // innerCmd is passed through verbatim (it already carries its own escaping for the
 // /join-call argument). port is optional. portBase is added only when it moves
@@ -105,4 +121,4 @@ function buildTerminalLaunchScript(cmd) {
 end tell`;
 }
 
-module.exports = { asQuoted, buildTerminalCommand, buildTerminalLaunchScript, asShellCommand };
+module.exports = { asQuoted, shellInertText, buildTerminalCommand, buildTerminalLaunchScript, asShellCommand };

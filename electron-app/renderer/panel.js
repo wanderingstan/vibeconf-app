@@ -4749,7 +4749,18 @@ api.on('extension-message', (message) => {
     entry.className = 'transcript-entry';
     entry.dataset.speaker = speaker;
     const time = fmtTime(timestamp, { seconds: true });
-    entry.innerHTML = `<span class="transcript-speaker">${speaker}</span> <span class="transcript-time">${time}</span><br><span class="transcript-text">${text}</span>`;
+    // Built node by node: the speaker name and caption text come from the call
+    // and must only ever be text, never markup.
+    const mk = (cls, value) => {
+      const el = document.createElement('span');
+      el.className = cls;
+      el.textContent = value == null ? '' : String(value);
+      return el;
+    };
+    entry.append(
+      mk('transcript-speaker', speaker), ' ', mk('transcript-time', time),
+      document.createElement('br'), mk('transcript-text', text),
+    );
     transcriptArea.appendChild(entry);
     transcriptArea.scrollTop = transcriptArea.scrollHeight;
   }

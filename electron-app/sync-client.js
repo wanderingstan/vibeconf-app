@@ -17,11 +17,9 @@ class SyncClient {
     this.botName = config.botName || 'AI Assistant';
     this.roomId = config.roomId || null;
     this.lastPollTime = null; // ISO timestamp for incremental polling
-    this.isFirstPoll = true; // skip speaking on first poll (catches up history)
     this.pollInterval = null;
     this.pollIntervalMs = config.pollIntervalMs || 1000;
     this.isPolling = false;
-    this.onBotSpeech = config.onBotSpeech || null; // callback(text)
     this.onWhiteboardUpdate = config.onWhiteboardUpdate || null; // callback(whiteboard)
     // The room's presence list, as the sync server sees it. This is the only
     // roster that spans app instances: every bot posts its own presence to the
@@ -34,7 +32,6 @@ class SyncClient {
     // callback({ healthy, status, consecutive })
     this.onReadHealthChange = config.onReadHealthChange || null;
     this.lastWhiteboardVersion = null;
-    this.spokenEntryIds = new Set(); // track entries we've already spoken
     this.getAuthCookie = config.getAuthCookie || null; // async () => "cookie_value" or null
     // #976: told whether the website will host this room. false means it
     // refused (not signed in), and the app draws the board itself.
@@ -54,7 +51,6 @@ class SyncClient {
       this.roomId = config.roomId;
       this.lastWhiteboardVersion = null;
     }
-    if (config.onBotSpeech) this.onBotSpeech = config.onBotSpeech;
     if (config.onWhiteboardUpdate) this.onWhiteboardUpdate = config.onWhiteboardUpdate;
     if (config.onMembers) this.onMembers = config.onMembers;
     if (config.onReadHealthChange) this.onReadHealthChange = config.onReadHealthChange;
@@ -117,7 +113,7 @@ class SyncClient {
     }
   }
 
-  // Poll for new transcript entries from the bot (i.e., what the bot should say)
+  // Poll the room state: whiteboard version, presence, and read health.
   async poll() {
     if (!this.roomId) return;
 
@@ -152,55 +148,21 @@ class SyncClient {
       }
 
       // Presence rides along on the poll we are already making — no new
-      // endpoint and no new timer. Dispatched BEFORE the first-poll bail-out
-      // below: that early return exists to avoid speaking stale transcript
-      // entries, and it must not also cost us the roster.
+      // endpoint and no new timer.
       if (Array.isArray(data.members) && this.onMembers) {
         this.onMembers(data.members);
       }
 
-      // First poll: just capture the timestamp, don't speak old entries
-      if (this.isFirstPoll) {
-        this.isFirstPoll = false;
-        const count = (data.transcript?.entries || []).length;
-        console.log('[sync] First poll: skipping', count, 'existing entries, synced to', data.asOf);
-        return;
-      }
-
-      const allEntries = data.transcript?.entries || [];
-      if (allEntries.length > 0) {
-        console.log('[sync] Poll received', allEntries.length, 'transcript(s):',
-          allEntries.map(e => `[${e.participantName}] "${e.text?.slice(0, 40)}"`).join(' | '));
-      }
-
-      // Look for bot transcript entries we haven't spoken yet.
-      // The bot's agent posts entries with participantName === botName.
-      // We skip entries we've already spoken (tracked by ID).
-      const botEntries = allEntries.filter(entry => {
-        if (entry.participantName !== this.botName) return false;
-        if (entry.role !== 'bot') return false; // only speak bot-role entries
-        if (this.spokenEntryIds.has(entry.id)) return false;
-        this.spokenEntryIds.add(entry.id);
-        return true;
-      });
-
-      if (botEntries.length > 0) {
-        console.log('[sync] Found', botEntries.length, 'bot speech entry(ies) to speak');
-        if (this.onBotSpeech) {
-          for (const entry of botEntries) {
-            console.log('[sync] >>> Speaking:', entry.text?.slice(0, 80), entry.voice ? `(voice: ${entry.voice})` : '');
-            this.onBotSpeech(entry.text, entry.voice);
-          }
-        } else {
-          console.warn('[sync] onBotSpeech callback not set!');
-        }
-      }
+      // Transcript entries in the room state are deliberately ignored here. The
+      // bot speaks only what its own agent sends to the local API (speak), which
+      // carries the local token. Nothing read from the room is ever spoken: the
+      // room is shared state that other parties can write to.
     } catch (err) {
       console.error('[sync] Poll error:', err.message);
     }
   }
 
-  // Start polling for bot responses
+  // Start polling the room state
   // Reads are healthy until proven otherwise, and it takes a RUN of failures to
   // count: at a 1s poll a single blip is meaningless, and crying wolf mid-call is
   // its own harm. 5 consecutive ≈ 5s of genuine unavailability.

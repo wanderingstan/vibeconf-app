@@ -124,7 +124,8 @@ async function launchThroughSupervisor({ url, name, openSettings = false, extraA
     // The args go in the body because a join link can carry a passcode.
     res = await fetchImpl(`${url}/api/launch?${query}`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      // With the app window's token (it writes one by port, like a bot does).
+      headers: require('./local-token.js').botAuthHeaders(new URL(url).port, { json: true }),
       body: JSON.stringify({ extraArgs }),
       signal: AbortSignal.timeout(timeoutMs),
     });
@@ -138,8 +139,9 @@ async function launchThroughSupervisor({ url, name, openSettings = false, extraA
   return { ok: true, launched: true, port: body.port };
 }
 
-// What a bot may ask the app window to pass to the bot it starts. The endpoint is
-// on localhost but has no token, so it must not become a way to set any flag.
+// What a bot may ask the app window to pass to the bot it starts. The endpoint
+// takes the app window's token, and even with it this must not become a way to
+// set any flag.
 function allowedLaunchArgs(extraArgs) {
   return (Array.isArray(extraArgs) ? extraArgs : [])
     .filter((a) => typeof a === 'string' && (a.startsWith('--join-url=') || a === '--summoned=true'));

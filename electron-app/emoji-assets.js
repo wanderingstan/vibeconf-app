@@ -193,7 +193,7 @@ function relPathFor(setName, emoji) {
 // Read a bundled asset by relative path and return a ready-to-use data URI —
 // SVG text or base64 PNG by extension, so callers stay format-agnostic. Returns
 // null on any read error, which every caller treats as "fall back to the native
-// glyph". Path traversal is stripped: the relative path can come from a pref.
+// glyph". The path is confined to the asset folder: see dataUriForRelPath.
 function readAsDataUri(full) {
   if (full.toLowerCase().endsWith('.png')) {
     return 'data:image/png;base64,' + fs.readFileSync(full).toString('base64');
@@ -203,8 +203,17 @@ function readAsDataUri(full) {
 
 function dataUriForRelPath(relPath, dirname = __dirname) {
   if (!relPath) return null;
-  const clean = String(relPath).replace(/\.\.[/\\]/g, '');
   const dir = baseDir(dirname);
+  // The relative path can come from a pref or from a page in the call view, so
+  // it is confined rather than cleaned: resolve it, then require the result to
+  // sit inside the asset folder and be an image we ship. Stripping "../" from
+  // the string is not a check ("....//" collapses back into "../").
+  const clean = String(relPath);
+  const inside = (p) => {
+    const full = path.resolve(dir, p);
+    return full.startsWith(path.resolve(dir) + path.sep) && /\.(svg|png)$/i.test(full);
+  };
+  if (clean.includes('\0') || path.isAbsolute(clean) || !inside(clean)) return null;
   try {
     return readAsDataUri(path.join(dir, clean));
   } catch { /* fall through to the variation-selector retry */ }

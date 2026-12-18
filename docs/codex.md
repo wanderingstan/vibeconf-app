@@ -1,19 +1,19 @@
 # Running a Codex bot in a call
 
-End-to-end setup for using OpenAI's Codex CLI as a Vibeconferencing bot. Takes ~5 minutes if you already have the app installed.
+End-to-end setup for using OpenAI's Codex CLI as an Open Meetings bot. Takes ~5 minutes if you already have the app installed.
 
 For the bigger picture (multiple bots side by side, profiles, ports), see [multi-bot setups](multi-bot.md). This page is just the linear "get Codex working" path.
 
 ## Prereqs
 
-- The Vibeconferencing macOS app installed and working with at least one Meet call. If you haven't done that yet, start with [Quickstart](quickstart.md).
+- The Open Meetings app installed and working with at least one Meet call. If you haven't done that yet, start with [Quickstart](quickstart.md).
 - Codex CLI installed and you can run a chat session in it.
 
 ## Setup
 
 ### 1. Pick Codex as the agent backend
 
-Open Vibeconferencing's setup assistant or App Settings, set **Agent backend** to **OpenAI Codex**, and restart Codex.
+Open the app's Setup Assistant or App Settings, set **Agent backend** to **OpenAI Codex**, and restart Codex.
 
 The default app instance writes a `[mcp_servers.openmeetings]` block to `~/.codex/config.toml` (backing up any existing config to a timestamped `.bak` next to it). Codex loads MCP servers at startup, so it will not see the new server until it restarts.
 
@@ -22,16 +22,15 @@ The default app instance writes a `[mcp_servers.openmeetings]` block to `~/.code
 ### 2. Optional: launch a Codex-profile app instance
 
 ```bash
-cd ~/Developer/vibeconferencing/electron-app
+cd electron-app    # in your checkout of this repo
 pnpm dev -- --profile=codex --local-port=7866
 ```
 
 You should see:
-- A second Vibeconferencing panel window open
-- A yellow `codex` chip next to the version in the header (confirms it's the right profile)
+- A second bot, named for its profile (`codex`)
 - The default-profile app continues running unaffected
 
-> Permissions are per-binary-path, so you may need to re-grant Microphone and Camera the first time. Sign in to vibeconferencing.com from this new panel window using whichever Google account you want the Codex bot to appear as in Meet.
+> The Codex bot joins Meet as a guest under its bot name. If you want it to appear as a specific Google account instead, sign that profile's bot in to Google from the app.
 
 If you use this profiled instance, run the installer from the repo root to repoint Codex at that profile's port:
 
@@ -44,7 +43,7 @@ npm run install:codex-mcp -- \
 ### 3. Verify the wire (optional but recommended)
 
 ```bash
-cd ~/Developer/vibeconferencing
+cd <your checkout of this repo>
 npm run smoke:codex-mcp -- \
   --base-url=http://127.0.0.1:7866 \
   --bot-name=Codex
@@ -79,7 +78,7 @@ or, if you want to be explicit:
 What should happen:
 
 1. Codex calls `get_room_info` (or `join_call` directly with the Meet code).
-2. The Vibeconferencing window navigates to your Meet and clicks through pre-join.
+2. The app navigates to your Meet and clicks through pre-join.
 3. You click **Admit** in your own Meet window.
 4. Codex receives a response that includes the conversation contract — explicitly telling it to enter a `wait_for_speech` loop and not send a final response while the call is active.
 5. Codex starts calling `wait_for_speech` repeatedly. Each time you finish speaking, it returns a transcript, Codex responds via `speak`, and the loop continues.
@@ -105,7 +104,7 @@ Ask Codex to leave:
 
 It should call `leave_call`. The bot's identity unlocks once the call ends, so a subsequent `join_call` can use a different name if you want.
 
-If Codex just stops responding instead of cleanly leaving, you can also click the End Call button in the panel's troubleshooting screen.
+If Codex just stops responding instead of cleanly leaving, you can also press **Leave call** in the app.
 
 ## Per-Codex-session customization
 

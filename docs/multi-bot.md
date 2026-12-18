@@ -1,6 +1,10 @@
 # Multi-bot setups
 
-Two bots in one call, on one machine. Or a Claude bot and a Codex bot side by side. This page covers the moving parts.
+Two bots in one call, on one machine. Or a Claude bot and a Codex bot side by side.
+
+**The short way:** press **New bot** at the top of the app's sidebar. Each bot gets its own profile, port and settings, the app starts and stops it, and an agent session finds its bot through the app's directory on port 7864. Most people need nothing more.
+
+The rest of this page covers the moving parts underneath, for launching bots by hand from source, scripting, or debugging.
 
 <img width="760" alt="A Google Meet with three people and three bots, Pepper, Melinda and a third, while an iOS app runs in a simulator beside the call and Pepper posts a chat message saying it is making the claymation sizzle now" src="../media/multi-bot-three-bots-in-a-meet.webp">
 
@@ -49,13 +53,13 @@ cd electron-app
 pnpm dev -- --profile=codex --local-port=7866
 ```
 
-Both panel windows are now open. The second one shows a yellow `codex` chip in the header so you know which is which.
+Both bots are now running, each under its profile name.
 
 ### Pointing a second MCP client at the second instance
 
 The MCP server reads `VIBECONF_BASE_URL` at spawn to decide which local app it's connected to.
 
-**For Claude Code (second instance):** edit `~/.claude/mcp_settings.json` (or the relevant per-project config) to add a second MCP server entry pointing at port 7866. Or use the [Codex installer template](#codex-cli) as a reference.
+**For Claude Code (second instance):** edit `~/.claude.json` (or the relevant per-project `.mcp.json`) to add a second MCP server entry pointing at port 7866. Or use the [Codex installer template](#codex-cli) as a reference.
 
 **For Codex CLI:** the default app can install Codex MCP config automatically when Agent backend is set to Codex. For this second profiled app on port 7866, use the ready-made installer to point Codex at the profile:
 
@@ -92,7 +96,7 @@ With no call named, it joins the call a running bot on this machine is already i
 
 ### Each profile has its own Google login
 
-This is a feature, not a bug. The Codex profile can be signed into a different Google account than the default profile — so the two bots appear in the call as distinct participants with their own identities. Sign in once per profile (Vibeconferencing panel → Sign in with Google).
+This is a feature, not a bug. The Codex profile can be signed into a different Google account than the default profile — so the two bots appear in the call as distinct participants with their own identities. Sign in once per profile (from that bot in the app).
 
 ## What lives where
 
@@ -187,7 +191,7 @@ Both resolve paths relative to the checkout they run from (the script is dir-agn
 
 ## Mental model
 
-Think of each profile as a separate **persona** in spirit (your name in Meet, your voice, your Google login, your prefs), even though under the hood "persona" is a future UX concept built on top of these primitives. See issue #207 for where this is headed: a single `--as <persona-name>` launcher that resolves to the right profile + port + MCP install.
+Think of each profile as a separate **persona** in spirit (your name in Meet, your voice, your Google login, your prefs).
 
 ## Troubleshooting
 

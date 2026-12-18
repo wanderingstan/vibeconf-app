@@ -279,7 +279,7 @@ every install, not because you are about to do all of them:
   that earlier?" works because the bot can look back at what already happened in the call.
 - 💬 **Change how it behaves mid-call** — voices, languages, active/passive/silent listening,
   a hard stop time to watch for. All of this is just asking; nothing to install.
-- 🐙 **Contribute on GitHub** — Vibeconferencing is open source. If something is missing or
+- 🐙 **Contribute on GitHub** — Open Meetings is open source. If something is missing or
   broken, they can open an issue or a PR directly:
   `github.com/wanderingstan/openmeetings`.
 
@@ -287,7 +287,7 @@ every install, not because you are about to do all of them:
 
 Once the demo lands, `send_chat` the full capability list so they can browse it later:
 
-> https://vibeconferencing.com/what-you-can-ask
+> https://openmeetings.ai/what-you-can-ask
 
 Say it is there rather than reading it aloud — it has more than fits the board, including
 things that need an add-on.

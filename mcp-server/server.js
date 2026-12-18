@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 
 /**
- * MCP Server for Vibeconferencing Agent
+ * MCP Server for Open Meetings
  *
  * Lets AI agents (Claude Code, etc.) interact with a Google Meet call
  * through the openmeetings.ai sync API. The Chrome extension
@@ -412,7 +412,7 @@ async function displayNameForJoin(argName, routed) {
 // skill, but nothing else does (Codex, any MCP client), so the one thing every
 // agent needs first, how to find the call, is said here (#953).
 const SERVER_INSTRUCTIONS = [
-  "These tools drive a bot in a video call (Google Meet, Zoom, Teams, Slack huddles) through the Vibeconferencing app running on this machine.",
+  "These tools drive a bot in a video call (Google Meet, Zoom, Teams, Slack huddles) through the Open Meetings app running on this machine.",
   "To join a call: call get_room_info with no arguments. If the app is already in a call it says so; otherwise it lists the call URLs it has detected in the user's browser. Pass that URL to join_call. If several bots are running, list_call_instances shows them.",
   "Don't look for calls yourself (AppleScript, osascript, reading browser tabs): the app already scans the browsers, and get_room_info reports what it found. If nothing is detected, ask the user for the link.",
   "Once in the call, call wait_for_speech to hear the room, then answer with speak. speak keeps listening by default and returns what is said next, so answer that with speak again: the loop is speak, speak, speak. Call wait_for_speech again only after a timeout or a speak with listen_after: false.",
@@ -469,7 +469,7 @@ async function waitForSharingState(roomId, expected, { timeoutMs = 7000, interva
 // returned in get_room_info), and persists across MCP polls.
 server.tool(
   "get_session_log",
-  "Read recent lines from a Vibeconferencing session log. By default reads THIS machine's local Electron app (post-mortem mid-call weirdness — failed shares, blank whiteboards, unexpected state). Pass 'instance' to instead read a REMOTE bot's log shipped to the backend (another machine running with the remoteLogging pref on, e.g. for debugging Seth's bots) — list available instance IDs with list_log_instances. Optional 'grep' filters by case-insensitive regex (e.g. 'screen|share|present').",
+  "Read recent lines from an Open Meetings session log. By default reads THIS machine's local Electron app (post-mortem mid-call weirdness — failed shares, blank whiteboards, unexpected state). Pass 'instance' to instead read a REMOTE bot's log shipped to the backend (another machine running with the remoteLogging pref on, e.g. for debugging Seth's bots) — list available instance IDs with list_log_instances. Optional 'grep' filters by case-insensitive regex (e.g. 'screen|share|present').",
   {
     lines: z.number().optional().describe("How many recent log lines to return. Default 200 (local) / 500 (remote). Max 5000."),
     grep: z.string().optional().describe("Case-insensitive regex filter applied before truncation. E.g. 'screen|share' to focus on screen-share activity."),
@@ -534,7 +534,7 @@ server.tool(
 // pref on). Returns instance IDs to pass to get_session_log({ instance }).
 server.tool(
   "list_log_instances",
-  "List remote Vibeconferencing instances that are shipping their session logs to the backend (machines/bots with the remoteLogging pref on). Returns each instance's ID, app version, profile, current room, and how long ago it was last seen. Use the returned instanceId with get_session_log({ instance }) to read that bot's log — handy for debugging another person's bots (e.g. Seth's) without terminal access to their machine.",
+  "List remote Open Meetings instances that are shipping their session logs to the backend (machines/bots with the remoteLogging pref on). Returns each instance's ID, app version, profile, current room, and how long ago it was last seen. Use the returned instanceId with get_session_log({ instance }) to read that bot's log — handy for debugging another person's bots (e.g. Seth's) without terminal access to their machine.",
   {},
   async () => {
     const auth = _logAuthHeaders();
@@ -2097,7 +2097,7 @@ server.tool(
       const why = REASONS[data.code] || `Couldn't start a call (${data.code || "unknown"}).`;
       return { content: [{ type: "text", text: why }] };
     } catch (err) {
-      return { content: [{ type: "text", text: `Error starting a call: ${err.message}. Is the Vibeconferencing app running?` }] };
+      return { content: [{ type: "text", text: `Error starting a call: ${err.message}. Is the Open Meetings app running?` }] };
     }
   }
 );
@@ -2131,7 +2131,7 @@ server.tool(
         : `Couldn't start recording (${data.code || 'unknown'}${data.detail ? ': ' + data.detail : ''}).`;
       return { content: [{ type: "text", text: why }] };
     } catch (err) {
-      return { content: [{ type: "text", text: `Error starting recording: ${err.message}. Is the Vibeconferencing app running?` }] };
+      return { content: [{ type: "text", text: `Error starting recording: ${err.message}. Is the Open Meetings app running?` }] };
     }
   }
 );
@@ -3413,12 +3413,12 @@ server.tool(
 // --- list_call_instances ---
 server.tool(
   "list_call_instances",
-  "List the Vibeconferencing app instances (profiles) currently running on this machine — each is a separate bot on its own local-server port. Returns profile name, port, bot name, and call status. join_call's bot_name selects the instance by PROFILE name (so `/join-call <code> alice2` drives the 'alice2' profile's app, joining under that profile's own display name). Use this to see what you can target, or when join_call reports the name is ambiguous/not found.",
+  "List the Open Meetings bots (profiles) currently running on this machine — each is a separate bot on its own local-server port. Returns profile name, port, bot name, and call status. join_call's bot_name selects the instance by PROFILE name (so `/join-call <code> alice2` drives the 'alice2' profile's app, joining under that profile's own display name). Use this to see what you can target, or when join_call reports the name is ambiguous/not found.",
   {},
   async () => {
     const instances = await discoverInstances();
     if (!instances.length) {
-      return { content: [{ type: "text", text: "No running Vibeconferencing app instances found (probed the local port range). Launch the app for the profile you want to drive." }] };
+      return { content: [{ type: "text", text: "No running Open Meetings bots found (probed the local port range). Launch the app for the profile you want to drive." }] };
     }
     const lines = instances.map((i) =>
       `• ${i.profile} — port ${i.port}${i.botName ? `, bot "${i.botName}"` : ""}${i.callStatus ? `, ${i.callStatus}` : ""}${i.roomId ? `, room ${i.roomId}` : ""}${i.baseUrl === BASE_URL ? "  ← current target" : ""}`);
@@ -3429,7 +3429,7 @@ server.tool(
 // --- join_call ---
 server.tool(
   "join_call",
-  "Tell the Vibeconferencing app to join a call. Don't know the room? Call get_room_info with no arguments first: it lists the calls detected in the user's browser. Supported calls: a Google Meet, a Slack huddle, or (experimental) a Zoom or Microsoft Teams meeting or a WhatsApp call link (https://call.whatsapp.com/...; the bot must be signed in to WhatsApp). Use this when the app is running but idle. For Meet, pass the meet code OR the full Meet URL (either is accepted); the app navigates and joins. For Slack, pass the huddle URL (app.slack.com/client/<team>/<channel>); the app switches to the Slack provider and auto-joins the huddle. For Zoom, pass the meeting link (zoom.us/j/<number>, passcode included); the bot joins through the Zoom web client. For Microsoft Teams, pass the meeting link (teams.live.com/meet/... or teams.microsoft.com/...); the bot joins as a guest and an organizer must admit it from the lobby.",
+  "Tell the Open Meetings app to join a call. Don't know the room? Call get_room_info with no arguments first: it lists the calls detected in the user's browser. Supported calls: a Google Meet, a Slack huddle, or (experimental) a Zoom or Microsoft Teams meeting or a WhatsApp call link (https://call.whatsapp.com/...; the bot must be signed in to WhatsApp). Use this when the app is running but idle. For Meet, pass the meet code OR the full Meet URL (either is accepted); the app navigates and joins. For Slack, pass the huddle URL (app.slack.com/client/<team>/<channel>); the app switches to the Slack provider and auto-joins the huddle. For Zoom, pass the meeting link (zoom.us/j/<number>, passcode included); the bot joins through the Zoom web client. For Microsoft Teams, pass the meeting link (teams.live.com/meet/... or teams.microsoft.com/...); the bot joins as a guest and an organizer must admit it from the lobby.",
   {
     room_id: z.string().describe("Meet code (e.g. abc-defg-hij), a full Meet URL (https://meet.google.com/abc-defg-hij, query string and all), a Slack huddle URL (https://app.slack.com/client/<team>/<channel>), a Zoom meeting link (https://zoom.us/j/<number>?pwd=...), OR a Microsoft Teams meeting link (https://teams.live.com/meet/<code>?p=...)."),
     bot_name: z.string().optional().describe("Which PROFILE to drive, when several app instances are running (see list_call_instances) — the profile keeps its own display name, so `/join-call <code> alice2` joins as whatever alice2 is named. If the name matches no profile and only one instance is running, it is used as a one-off Meet display name instead. Omit to use the sole running instance, or the one this session is pinned to, under its configured name — don't pass a literal default like 'Unnamed bot', that overrides the user's preference."),

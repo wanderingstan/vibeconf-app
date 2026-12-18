@@ -113,7 +113,7 @@ loop:
 
 **Two-bot collaboration:** each bot has its own MCP server, its own local-server port, its own profile. They see the same Meet captions and same whiteboard (via the shared remote sync) — coordinate verbally just like humans would.
 
-## Previously undocumented tools
+## More tools
 
 One-line index, grouped; the canonical description for each is its `server.tool(…)` registration.
 
@@ -122,7 +122,7 @@ One-line index, grouped; the canonical description for each is its `server.tool(
 | Tool | What |
 |---|---|
 | **`start_call`** | Start a BRAND-NEW call: creates a fresh Google Meet that anyone with the link can join, sends the bot into it, and opens the user's own… |
-| **`list_call_instances`** | List the Vibeconferencing app instances (profiles) currently running on this machine — each is a separate bot on its own local-server port. |
+| **`list_call_instances`** | List the bots (profiles) currently running on this machine — each is a separate bot on its own local-server port. |
 
 ### Showing and driving the share
 
@@ -175,7 +175,7 @@ One-line index, grouped; the canonical description for each is its `server.tool(
 | Tool | What |
 |---|---|
 | **`get_call_log`** | Get just one call's slice of this machine's session log — the events between that call's start and end markers, with no earlier or later… |
-| **`list_log_instances`** | List remote Vibeconferencing instances that are shipping their session logs to the backend (machines/bots with the remoteLogging pref on). |
+| **`list_log_instances`** | List remote bots that are shipping their session logs to the backend (machines/bots with the remoteLogging pref on). |
 | **`suggest_bot_names`** | A list of candidate names for this bot, from the app's own curated pool — the same one the panel's name spinner draws from. |
 | **`list_visual_assets`** | Absolute paths to the sample art bundled with the app: one smiling face per emoji set, and every background preset. |
 | **`list_fonts`** | Font families installed on the machine running the app. |

@@ -1,6 +1,6 @@
-# Vibeconferencing Local API: endpoint reference
+# Open Meetings Local API: endpoint reference
 
-Generated from [`openapi.yaml`](openapi.yaml) (version 0.8.64) by `scripts/gen-api-reference.py`. Do not edit by hand; edit the spec.
+Generated from [`openapi.yaml`](openapi.yaml) (version 0.8.80) by `scripts/gen-api-reference.py`. Do not edit by hand; edit the spec.
 
 Base URL `http://127.0.0.1:7865` unless the endpoint says otherwise. Every request needs `Authorization: Bearer <token>` unless marked open. See the [guide](README.md) for the model, and the [explorer](https://vibeconferencing.com/api) for try-it.
 
@@ -48,10 +48,10 @@ Join and leave calls on any supported platform.
 
 **Create a new Google Meet and join it**
 
-Asks vibeconferencing.com for a fresh Meet that anyone with the link
+Asks openmeetings.ai for a fresh Meet that anyone with the link
 can join, sends the bot into it, and by default opens the link in
 your browser. Google Meet only. The bot must be signed in to
-vibeconferencing.com.
+openmeetings.ai.
 
 Request body (`application/json`):
 
@@ -299,7 +299,7 @@ Responses:
 
 **Earlier versions of the board**
 
-Proxied from vibeconferencing.com, where the board is synced. Always HTTP 200; look at `success`.
+Proxied from openmeetings.ai, where the board is synced. Always HTTP 200; look at `success`.
 
 Parameters:
 
@@ -370,7 +370,7 @@ Example:
 ```json
 {
   "action": "send",
-  "text": "Room link: https://vibeconferencing.com/room/abc-defg-hij"
+  "text": "Room link: https://openmeetings.ai/room/abc-defg-hij"
 }
 ```
 
@@ -846,7 +846,7 @@ The bot's own state. Returned with every room read.
 | `responsePerf` | object |  |
 | `workingMemory` | [WorkingMemory](#workingmemory) |  |
 | `chatUnread` | integer |  |
-| `roomUrl` | string or null | The room on vibeconferencing.com. |
+| `roomUrl` | string or null | The room on openmeetings.ai. |
 | `whiteboardUrl` | string or null |  |
 | `screenShareUrl` | string or null | What the share window has loaded. |
 | `sessionLogPath` | string or null |  |

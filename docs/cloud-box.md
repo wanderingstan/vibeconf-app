@@ -1,12 +1,12 @@
 # Your cloud box
 
-A Linux machine in AWS running Vibeconferencing, so your bot can join calls
+A Linux machine in AWS running Open Meetings, so your bot can join calls
 without your laptop being open. One box per person.
 
 Everything below goes through `scripts/vibeconf-attach.sh`. Put it on your PATH:
 
 ```bash
-ln -s ~/Developer/vibeconf-app/scripts/vibeconf-attach.sh /usr/local/bin/vibeconf-attach
+ln -s "$PWD/scripts/vibeconf-attach.sh" /usr/local/bin/vibeconf-attach
 echo 'export VIBECONF_BOX=vibeconf-seth' >> ~/.zshrc   # your own box
 ```
 
@@ -82,10 +82,10 @@ the app is actually showing.
 ## Setting up a new box (once per person)
 
 The AMI carries the software. It deliberately does NOT carry anyone's identity,
-so each box needs its own logins. See wanderingstan/openmeetings-web#508.
+so each box needs its own logins.
 
 1. `vibeconf-attach --screen`, connect with Screen Sharing.
-2. In the app, **sign in to vibeconferencing.com** and **connect Calendar
+2. In the app, **sign in to openmeetings.ai** and **connect Calendar
    access**. This is the one that matters: calendar auto-join reads *your*
    Google Calendar through the website and matches events against this bot.
 3. In a terminal on the box (`vibeconf-attach --shell`), run `claude` once and
@@ -187,7 +187,7 @@ again takes about a minute.
 
 Leaving it up is the right call while a bot is expected to join scheduled calls
 on its own — a stopped box cannot watch a calendar. Waking on a calendar event
-is tracked in #301.
+is not built yet.
 
 ## When something is wrong
 

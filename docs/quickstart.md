@@ -1,22 +1,26 @@
-# Quickstart — your first call
+# Quickstart: your first call
 
-You'll start a Google Meet, run `/join-call` in Claude Code, and have a bot show up in the call as a participant you can talk to.
+You'll press one button in the app and be in a Google Meet with a bot you can talk to. Or, if you already have a call open, you'll run `/join-call` in Claude Code and the bot will join that one.
 
-Prereqs: you've [installed](install.md) the app, granted Mic/Camera permissions, signed in to vibeconferencing.com, and restarted Claude Code at least once after install.
+Prereqs: you've [installed](install.md) the app and opened it once, and restarted Claude Code at least once after that. Signing in to openmeetings.ai is optional (it gives the bot a natural voice and a sharable whiteboard).
 
-## The five-step path
+## The quick path: one button
 
-### 1. Start a Google Meet
+1. Open **Open Meetings**. The window shows your bot.
+2. Press **Call *name* now**. The app creates a Google Meet, opens it in your browser, sends the bot in, and starts a Claude Code session for it in a terminal.
+3. Admit the bot if Meet asks, then just talk.
 
-Any Meet works — a personal room, a calendar event, an instant meeting. The bot joins as a guest participant. Open the Meet in your browser like normal.
+## Joining a call you already have
 
-> **Tip:** this walkthrough uses Google Meet. The same steps work for Zoom, Microsoft Teams and Slack huddles (pass the link instead of a Meet code), and the bot can answer Telegram, WhatsApp and phone calls. See [the API docs](api/platforms.md) for what each platform supports.
+### 1. Open your call
 
-### 2. Launch Vibeconferencing
+Any Google Meet works: a personal room, a calendar event, an instant meeting. Open it in your browser like normal. The bot joins as a guest.
 
-Open the app from Applications (or `pnpm dev` from source). The panel window shows the version and an empty Meet URL field.
+> **Tip:** this walkthrough uses Google Meet. The same steps work for Zoom, Microsoft Teams and Slack huddles (pass the link instead of a Meet code), and the bot can answer Telegram, WhatsApp and phone calls. See [the platform notes](api/platforms.md) for what each platform supports.
 
-You don't need to type the Meet URL — the app autodetects it from the next step.
+### 2. Make sure the app is running
+
+Open it from Applications (or `pnpm dev` from source).
 
 ### 3. In Claude Code, run `/join-call`
 
@@ -24,68 +28,68 @@ You don't need to type the Meet URL — the app autodetects it from the next ste
 /join-call
 ```
 
-That's it. The skill:
-- Picks up the Meet URL from your active Chrome/Brave tab automatically
-- Reads your project's `CLAUDE.md` for a bot persona/character name (falls back to whatever you set in the panel's Bot Name field)
-- Calls `join_call` on the MCP server
-- Starts a `wait_for_speech` loop so the bot is listening
+The skill:
+- Finds the call you have open. On macOS, with Browser Automation allowed, it reads the link from Chrome, Brave or Safari; otherwise it asks you for the link.
+- Reads your project's `CLAUDE.md` for a bot persona or character name (falls back to the bot's name in the app).
+- Calls `join_call` on the MCP server.
+- Starts listening.
 
-You'll see the Vibeconferencing window navigate to your Meet, click through pre-join screens, and request to be let in.
+Other agents do the same in plain language: *"join the Meet I have open"*. You can also paste the link into the app and press **Add *name* to call**.
 
 ### 4. Let the bot in
 
-Meet shows "X wants to join" — click **Admit**. The bot shows up as a participant with the persona name, a colored emoji avatar, and the bot's name on the tile.
+Meet shows "X wants to join". Click **Admit**. (If Meet shows a *"review potential risks"* prompt with only a **Deny** button, Admit is in that prompt's ⋮ menu.) The bot shows up as a participant with its name and avatar on the tile.
 
-If captions aren't already on, the bot enables them (it reads captions to "hear" you).
+If captions aren't already on, the bot turns them on (it reads captions to "hear" you).
 
 ### 5. Talk to it
 
-Just talk. After a brief pause, the bot will respond via TTS — you hear it in the call like any other participant. If you don't want it to speak aloud (e.g. shared room), subtitles appear on the bot's avatar instead.
+Just talk. After a brief pause, the bot answers out loud, like any other participant. If you don't want it to speak aloud (a shared room, say), ask it to "go silent" and subtitles appear on its avatar instead.
 
-To end the call: tell the bot ("we're done"), or quit Claude Code, or have the bot `leave_call`.
+To end the call: tell the bot ("we're done"), or press **Leave call** in the app.
 
 ## What just happened under the hood
 
 ```
-You ─── speak in Meet ──→ Meet caption DOM ──→ Electron extension scrape ──→ local-server
-                                                                                  │
-                                                                                  ↓
-                                                       wait_for_speech long-poll resolves
-                                                                                  │
-                                                                                  ↓
-              Claude Code's agent ←──── MCP stdio ─── mcp-server/server.js ──────┘
-                              │
-                              ↓
-                          speak("…") ─── MCP ─── local-server ─── TTS ──→ virtual mic ──→ Meet audio
+You ─── speak in Meet ──→ Meet captions ──→ the app's page script ──→ local server
+                                                                           │
+                                                                           ↓
+                                                wait_for_speech long-poll resolves
+                                                                           │
+                                                                           ↓
+           Claude Code's agent ←──── MCP stdio ─── mcp-server/server.js ───┘
+                           │
+                           ↓
+                       speak("…") ─── MCP ─── local server ─── TTS ──→ virtual mic ──→ Meet audio
 ```
 
-The agent never sees Meet directly. It reads transcripts and writes speech through the local server, which manages the virtual camera, virtual mic, and Meet DOM.
+The agent never sees Meet directly. It reads transcripts and writes speech through the local server, which manages the virtual camera, the virtual mic, and the call's page.
 
 ## Useful first commands
 
-Once the bot is in the call, any of these work from Claude Code:
+Once the bot is in the call, say any of these out loud:
 
 | Want to… | Ask the bot |
 |---|---|
 | See the whiteboard | "Look at the whiteboard" (calls `get_room_info`) |
 | Draft something visually | "Write a list of X on the whiteboard" (calls `update_whiteboard`) |
-| Change the voice | Open the panel → People pane → click the bot → pick a voice |
-| Switch the bot's tone emoji | "Set your idle emoji to 🤔" (calls `set_avatar_emoji`) |
-| Make the bot stop speaking aloud | Set mode to silent: "go silent" or via the panel |
+| Change the voice | "Change your voice" (calls `set_voice`), or the gear on the bot in the app |
+| Change its face | "Set your idle emoji to 🤔" (calls `set_avatar_emoji`) |
+| Make the bot stop speaking aloud | "Go silent" (calls `set_mode`) |
 
 ## Common first-call gotchas
 
 | Symptom | What it means | Fix |
 |---|---|---|
 | Bot sits at "Waiting to be admitted" | You haven't clicked Admit yet | Click Admit in your Meet window |
-| Bot doesn't respond after you speak | Captions might not be on; or speech threshold not crossed | Check that Meet shows the CC button as enabled. Try speaking a full sentence. |
-| Bot speaks over you | DOM speaker tracker missed a speech-start | Pause and let it catch up; this is an active area of work (see issue #187) |
-| Audio sounds robotic | macOS system TTS voice quality varies | Pick a different voice in the panel's People pane |
-| Whiteboard updates don't render | You're not signed in to vibeconferencing.com | Sign in via the panel |
+| Bot doesn't respond after you speak | Captions might not be on, or it didn't hear a full utterance | Check that Meet shows the CC button as enabled. Try speaking a full sentence. |
+| Bot speaks over you | It missed that you started speaking | Pause and let it catch up |
+| Audio sounds robotic | Without an account the bot uses the OS voice | Sign in to openmeetings.ai, or see [Configuring voices](../README.md#configuring-voices) |
+| Others can't open the whiteboard link | The sharable whiteboard needs an account | Sign in from the app |
 
 ## Next
 
-- Two bots in one call → **[Multi-bot setups](multi-bot.md)**
-- Bot modes (active / passive / silent), states (yielding, thinking), avatar tuning → [modes-and-states.md](modes-and-states.md)
-- Full list of MCP tools → [mcp-tools.md](mcp-tools.md)
-- The HTTP API under the tools → [api/README.md](api/README.md)
+- Two bots in one call: **[Multi-bot setups](multi-bot.md)**
+- Bot modes (active, passive, silent), states (yielding, thinking), avatar tuning: [modes-and-states.md](modes-and-states.md)
+- Full list of MCP tools: [mcp-tools.md](mcp-tools.md)
+- The HTTP API under the tools: [api/README.md](api/README.md)

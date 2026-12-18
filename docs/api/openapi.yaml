@@ -1,10 +1,10 @@
 openapi: 3.1.0
 info:
-  title: Vibeconferencing Local API
-  version: 0.8.64
+  title: Open Meetings Local API
+  version: 0.8.80
   summary: One HTTP API that puts a participant into Google Meet, Zoom, Microsoft Teams, Slack huddles and WhatsApp call links, and answers Telegram, WhatsApp and phone calls.
   description: |
-    Vibeconferencing is a calling API and a desktop app that uses it.
+    Open Meetings is a calling API and a desktop app that uses it.
 
     The app runs on your machine and serves this API on `127.0.0.1`. Every
     call it makes to a meeting platform goes through the platform's own web
@@ -87,7 +87,7 @@ info:
     name: MIT
     url: https://github.com/wanderingstan/openmeetings/blob/main/LICENSE
   contact:
-    name: Vibeconferencing
+    name: Open Meetings
     url: https://github.com/wanderingstan/openmeetings
 
 externalDocs:
@@ -398,10 +398,10 @@ paths:
       operationId: startCall
       summary: Create a new Google Meet and join it
       description: |
-        Asks vibeconferencing.com for a fresh Meet that anyone with the link
+        Asks openmeetings.ai for a fresh Meet that anyone with the link
         can join, sends the bot into it, and by default opens the link in
         your browser. Google Meet only. The bot must be signed in to
-        vibeconferencing.com.
+        openmeetings.ai.
       requestBody:
         content:
           application/json:
@@ -540,7 +540,7 @@ paths:
                     text: { type: string, minLength: 1 }
             examples:
               read: { value: { action: read } }
-              send: { value: { action: send, text: "Room link: https://vibeconferencing.com/room/abc-defg-hij" } }
+              send: { value: { action: send, text: "Room link: https://openmeetings.ai/room/abc-defg-hij" } }
       responses:
         "200":
           description: The messages, or the send result.
@@ -794,7 +794,7 @@ paths:
       tags: [Whiteboard]
       operationId: whiteboardHistory
       summary: Earlier versions of the board
-      description: Proxied from vibeconferencing.com, where the board is synced. Always HTTP 200; look at `success`.
+      description: Proxied from openmeetings.ai, where the board is synced. Always HTTP 200; look at `success`.
       parameters:
         - name: room
           in: query
@@ -1335,7 +1335,7 @@ components:
         responsePerf: { type: object, additionalProperties: true }
         workingMemory: { $ref: "#/components/schemas/WorkingMemory" }
         chatUnread: { type: integer }
-        roomUrl: { type: [string, "null"], format: uri, description: "The room on vibeconferencing.com." }
+        roomUrl: { type: [string, "null"], format: uri, description: "The room on openmeetings.ai." }
         whiteboardUrl: { type: [string, "null"], format: uri }
         screenShareUrl: { type: [string, "null"], description: "What the share window has loaded." }
         sessionLogPath: { type: [string, "null"] }

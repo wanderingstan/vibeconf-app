@@ -47,7 +47,7 @@ you're driving this from somewhere else, in which case see "When the user isn't 
 app's machine" below.
 
 If it reports a problem, relay it and stop — the likely ones are being signed out of
-vibeconferencing.com (sign in from the app's panel) or having started several calls in
+openmeetings.ai (sign in from the app's panel) or having started several calls in
 quick succession. Do not retry in a loop; a retry that succeeds gives you a *second*
 room, not another try at the first.
 

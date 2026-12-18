@@ -1,7 +1,7 @@
 {
   "name": "vibeconferencing-mcp",
   "version": "0.1.0",
-  "description": "MCP server for Vibeconferencing Agent - lets AI agents join Google Meet calls",
+  "description": "MCP server for Open Meetings: lets AI agents join Google Meet, Zoom, Teams and Slack calls",
   "type": "module",
   "main": "server.js",
   "scripts": {

@@ -1,6 +1,6 @@
 ---
 name: join-call
-description: Join the user's current Google Meet call as an AI bot participant
+description: Join the user's current call (Google Meet, Zoom, Teams, Slack huddle) as an AI bot participant
 argument-hint: "[meet code | Meet URL] [BotName]  — or just [BotName] to auto-detect"
 disable-model-invocation: true
 allowed-tools: Bash Read mcp__openmeetings__get_room_info mcp__openmeetings__list_call_instances mcp__openmeetings__join_call mcp__openmeetings__wait_for_speech mcp__openmeetings__speak mcp__openmeetings__brief mcp__openmeetings__hold_voice mcp__openmeetings__update_whiteboard mcp__openmeetings__load_url mcp__openmeetings__read_whiteboard mcp__openmeetings__read_transcripts mcp__openmeetings__suggest_bot_names mcp__openmeetings__list_visual_assets mcp__openmeetings__list_fonts mcp__openmeetings__list_voices mcp__openmeetings__set_voice mcp__openmeetings__set_mode mcp__openmeetings__set_caption_language mcp__openmeetings__set_camera mcp__openmeetings__get_call_screenshot mcp__openmeetings__get_shared_screenshot mcp__openmeetings__read_chat mcp__openmeetings__send_chat mcp__openmeetings__leave_call mcp__openmeetings__end_session mcp__openmeetings__start_share mcp__openmeetings__share_whiteboard mcp__openmeetings__share_tab mcp__openmeetings__stop_sharing mcp__openmeetings__scroll_share mcp__openmeetings__set_share_audio mcp__openmeetings__set_share_size mcp__openmeetings__set_share_title_bar mcp__openmeetings__click_share mcp__openmeetings__type_share mcp__openmeetings__inspect_dom mcp__openmeetings__find_share_element mcp__openmeetings__eval_share mcp__openmeetings__read_share_console mcp__openmeetings__read_share_network mcp__openmeetings__list_preferences mcp__openmeetings__set_preference mcp__openmeetings__set_avatar_emoji mcp__openmeetings__set_whiteboard_style mcp__openmeetings__reload_share mcp__openmeetings__play_sound mcp__openmeetings__get_working_memory mcp__openmeetings__post_understanding mcp__openmeetings__bank_probe mcp__openmeetings__get_session_log mcp__openmeetings__get_call_log mcp__openmeetings__list_log_instances mcp__openmeetings__play_audio mcp__openmeetings__start_recording mcp__openmeetings__stop_recording
@@ -35,7 +35,7 @@ Parse `$ARGUMENTS` for the room. **Accept either a bare meet code (`xxx-xxxx-xxx
 
 **Slack huddles:** a Slack huddle is a URL (`https://app.slack.com/client/<team>/<channel>`), not a meet code. `/join-call` handles these directly — pass the **huddle URL** as `join_call`'s `room_id`. `join_call` detects the Slack URL, switches the app to the Slack provider, and auto-joins the huddle; it returns a `slack-<team>-<channel>` room id to use for the rest of the conversation loop. Then run the same loop as Meet — `wait_for_speech` / `speak` / `send_chat` all work against the Slack provider. (The bot's name in the huddle comes from the signed-in Slack account, not the name arg — but the name arg still selects which profile/instance to drive, per below.)
 
-**The name argument selects which PROFILE to drive.** Multiple Vibeconferencing app instances can run at once — each profile is its own bot (its own name, personality, and logins) on its own local-server port. The name you pass becomes `join_call`'s `bot_name`, and the MCP uses it to **route to the running app instance whose profile matches that name**. So `/join-call <code> Alice` drives the "Alice" profile's app regardless of which port the MCP started on. Call `list_call_instances` to see which profiles are currently running and targetable.
+**The name argument selects which PROFILE to drive.** Multiple Open Meetings bots can run at once — each profile is its own bot (its own name, personality, and logins) on its own local-server port. The name you pass becomes `join_call`'s `bot_name`, and the MCP uses it to **route to the running app instance whose profile matches that name**. So `/join-call <code> Alice` drives the "Alice" profile's app regardless of which port the MCP started on. Call `list_call_instances` to see which profiles are currently running and targetable.
 
 **A profile name is an address, not a display name.** When the name matches a running profile, the bot joins under **that profile's own configured name**, not the string you typed. So profiles `alice1`, `alice2` and `alice3` can all be named "Alice" in their panels, and `/join-call <code> alice2` puts "Alice" on the Meet tile. That's what lets the same character run several calls at once — one profile and one terminal per call, since a single instance holds a single call.
 
@@ -73,7 +73,7 @@ Examples:
 - `/join-call https://app.slack.com/client/T0.../C0... Alice` -> join that **Slack huddle** with the "Alice" profile
 - `/join-call` -> auto-detect room; drives the sole running profile (or asks which, if several)
 
-**If no room code in arguments**, first check if the Vibeconferencing app has already detected a call:
+**If no room code in arguments**, first check if the Open Meetings app has already detected a call:
 
 Call `get_room_info` (no room_id needed). Its response tells you one of three things:
 
@@ -88,7 +88,7 @@ Authoritative active-call info wins over detected URLs: detected URLs come from 
 ## Step 2: Ensure the bot is running and in the call
 
 **Ask the MCP, never a fixed port.** Call `list_call_instances`. It asks the
-Vibeconferencing app's own directory of bots (and only falls back to scanning
+Open Meetings app's own directory of bots (and only falls back to scanning
 ports), so it finds a bot on any port, including bots the app runs in the
 background with no window of their own. Do NOT `curl` port 7865 to decide whether
 the app is running: bots are no longer guaranteed to be there, and a wrong
@@ -210,7 +210,7 @@ Guidelines:
 - **The whiteboard is restyleable.** `set_whiteboard_style` takes CSS and restyles the shared board — colors, fonts, spacing, backgrounds. When someone asks the board to look a certain way ("make the whiteboard black-on-white with a curvy font and pastel colors"), translate it to CSS and set it. It's auto-scoped to the board (bare declarations style the board; nested `h1{}`/`code{}`/`a{}` style the content) so it can't touch the call UI. Empty string resets. Separate from `update_whiteboard` (which sets the content). Restyling now **auto-reloads** the shared board so the current content inherits it immediately; if a board ever looks stale, `reload_share` forces a refresh without changing content.
 - **Your emoji style is switchable.** The `emojiSet` preference picks which emoji graphics your face uses: `fluent3d` (glossy Microsoft 3D — the default), `twemoji`, `openmoji`, `noto`, or `native` (the OS font). Change it live mid-call — e.g. if someone says "show me your 3D face" or "switch to flat emojis" — via `set_preference("emojiSet", "twemoji")`. Takes effect immediately.
 - **You have a sound-effect library.** `play_sound` plays a built-in effect into the call (coin, level-up, success/error chimes, button clicks, etc. — a UI/game-feedback set, not comedy SFX) — a fun, sparing way to react. Pass the id as `"<category>/<name>"` (e.g. `play_sound("game/coin")`, `play_sound("notification/success")`); the full catalog is in the tool's description. SFX only play cleanly with the Meet "studio sound" filter OFF — if they're choppy, `set_preference("studioSound", false)` first. Use them as punctuation, not constantly.
-- NEVER kill or relaunch the Vibeconferencing app during the conversation loop. If speech isn't coming through, keep polling — the app handles joining automatically.
+- NEVER kill or relaunch the Open Meetings app during the conversation loop. If speech isn't coming through, keep polling — the app handles joining automatically.
 - **Working memory (maintained for you in the background).** The app keeps a small private read of the conversation — `understanding` (what's being discussed), `stance` (the point the bot would make if the floor opened now), and `people` (who's in the call and what matters about them). This is the bot's internal mind, NOT the shared whiteboard, and it's refreshed automatically in the background as people talk — **you don't maintain it.** You may call `get_working_memory` to read it when it's useful — especially when you're suddenly called on after sitting quiet for a while, to orient fast — but treat it as a helpful sketch, not a script: always author your own reply. (You have no tool to write it; that's intentional for this experiment.)
 
 ### Behavior modes

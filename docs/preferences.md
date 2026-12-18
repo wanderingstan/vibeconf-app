@@ -10,7 +10,7 @@ Every persisted setting the bot exposes to agents lives in `electron-app/prefere
 | **Claude / Codex / MCP** | `list_preferences` returns all keys with current values, defaults, types, and descriptions. `set_preference({key, value})` writes one. |
 | **Config file** | `--config=<path.json>` at launch, or hand-edit `config.json`. The only route that works with no screen — see [Headless setup](#headless-setup-no-screen). |
 
-The schema is authoritative — this page is generated from it. If the two diverge, the schema wins.
+The schema is authoritative. This page covers the preferences people change most; `list_preferences` shows all of them with their current values. If the two diverge, the schema wins.
 
 ## Headless setup (no screen)
 
@@ -98,8 +98,20 @@ Tuning: ask the bot ("add 'sure thing' to your short acks") or `set_preference` 
 
 | Key | Type | Default | Restart? | What |
 |---|---|---|---|---|
-| `botName` | string | `Jimmy` | ✓ | Display name in Meet. Takes effect on the next call. |
-| `ttsVoiceId` | string | `''` (empty = macOS TTS) | — | ElevenLabs voice ID. Empty = use the macOS built-in TTS. Prefer `list_voices` / `set_voice` for in-call swaps. |
+| `botName` | string | `Unnamed bot` | ✓ | Display name in Meet. Takes effect on the next call. |
+| `ttsVoiceId` | string | `''` | — | ElevenLabs voice ID. Empty = the hosted voice when signed in to openmeetings.ai, otherwise the built-in OS voice. Prefer `list_voices` / `set_voice` over editing this. |
+
+### Voice engine
+
+Which engine speaks is normally chosen for you: the hosted voice when signed in, ElevenLabs when a key is set, otherwise the OS voice. `set_voice` switches engine as a side effect of picking a voice, so prefer it to setting these by hand.
+
+| Key | Type | Default | What |
+|---|---|---|---|
+| `ttsProvider` | string | `''` | `''` (automatic), `elevenlabs`, `macos-say`, `voicebox` or `polly`. |
+| `voiceboxProfileId` | string | `''` | The local Voicebox profile to speak with, used when `ttsProvider` is `voicebox`. |
+| `voiceboxEngine` | string | `''` | The engine that renders that profile, for example `kokoro`. A profile id without its engine will not speak. |
+
+For a local, open-source voice: run Voicebox on this machine, then ask the bot to "change your voice" (or call `list_voices` and `set_voice`); its Voicebox profiles appear in the list.
 
 ### Avatar
 
@@ -113,7 +125,7 @@ Avatar emoji overrides (`idle` / `listening` / `yielding`) are *not* persistent 
 
 | Key | Type | Default | Restart? | What |
 |---|---|---|---|---|
-| `websiteUrl` | string | `''` (uses `https://vibeconferencing.com`) | ✓ | Override the website host for auth / sync / room URLs. Useful for pointing at a Vercel preview branch (`https://vibeconferencing-git-BRANCH-lets-vibe.vercel.app`) without rebuilding. Must be a full `http://` or `https://` URL with no trailing slash. |
+| `websiteUrl` | string | `''` (uses `https://openmeetings.ai`) | ✓ | Override the website host for auth / sync / room URLs, for example to point at your own backend. Must be a full `http://` or `https://` URL with no trailing slash. |
 | `syncBaseUrl` | string | `''` | ✓ | **Legacy.** Same purpose as `websiteUrl`, kept as fallback for older configs. Prefer `websiteUrl`. |
 
 ### Conversation timing knobs
@@ -126,6 +138,13 @@ Live-tunable thresholds that shape the bot's conversational rhythm. All read on 
 | `bargeInUrgencyScaling` | boolean | `true` | Scale the barge-in grace by the utterance's self-scored urgency instead of using the fixed `bargeInGraceMs`. On by default. |
 | `bargeInGraceMinMs` | number | `900` | Grace for a zero-urgency (filler) utterance — the bot cedes the floor fastest here. |
 | `bargeInGraceMaxMs` | number | `2400` | Grace for a max-urgency utterance. |
+| `bargeInBotRandomMinMs` | number | `0` | When two bots try to speak simultaneously, each waits a random delay in `[min, max]` before committing — prevents lockstep collision. Floor of that range. |
+| `bargeInBotRandomMaxMs` | number | `3000` | Ceiling of the bot-vs-bot random-delay range. |
+| `bargeInStashMaxAgeMs` | number | `45000` | When the bot yields mid-thought to a human, its queued speech is stashed. On the next silence gap, if the stash is younger than this, the bot auto-replays it (skipping a slow-model round-trip). Older than this, the stash is discarded and the slow model regenerates fresh. |
+| `captionDropoutGraceMs` | number | `2000` | Reserved for caption-dropout detection; not currently wired into logic. |
+| `defaultSilenceSeconds` | number | `1.4` | Default silence threshold for `wait_for_speech` if the agent doesn't pass one. Higher = bot patiently lets users compose longer thoughts; lower = snappier. |
+| `defaultMaxWaitForSpeechSec` | number | `55` | Maximum seconds `wait_for_speech` long-polls before returning empty. Default just under typical HTTP timeouts. Raise only if you have a reason. |
+| `speakingDetectionMode` | string | `meter` | Which per-participant speaking signal the speaker tracker takes its verdict from: `meter` (read Meet's mic meter as a level, which flips on the first sample after someone starts or stops), `mutation` (count tile mutations, 3 in 1200ms, which lands 300 to 600ms late), or `either` (whichever fires first). Both signals always run and always log, so this only picks the verdict. A meter that hasn't been found or hasn't moved yet reports nothing and falls back to mutation counting. The default moved from `mutation` to `meter` after measuring both on labelled turns (#422): the meter reports the end of a turn far sooner. |
 
 **How the scaled grace works:** `ms = min + urgency × (max − min)`, linear, with unscored utterances treated as `0.5`. With the defaults above that gives:
 
@@ -136,13 +155,6 @@ Live-tunable thresholds that shape the bot's conversational rhythm. All read on 
 | 1.0 — house on fire | 2400ms | 98.5% |
 
 Overlap durations in real conversation run p50 400ms, p90 1100ms, p99 2680ms — so most overlap is backchannel, and the grace exists to ride that out without outlasting someone who genuinely wants the floor. The previous `4000ms` ceiling cleared over 99% of *all* overlap, meaning a high-urgency utterance effectively never yielded.
-| `bargeInBotRandomMinMs` | number | `1000` | When two bots try to speak simultaneously, each waits a random delay in `[min, max]` before committing — prevents lockstep collision. Floor of that range. |
-| `bargeInBotRandomMaxMs` | number | `4000` | Ceiling of the bot-vs-bot random-delay range. |
-| `bargeInStashMaxAgeMs` | number | `45000` | When the bot yields mid-thought to a human, its queued speech is stashed. On the next silence gap, if the stash is younger than this, the bot auto-replays it (skipping a slow-model round-trip). Older than this, the stash is discarded and the slow model regenerates fresh. |
-| `captionDropoutGraceMs` | number | `2000` | Reserved for caption-dropout detection (#187); not currently wired into logic. |
-| `defaultSilenceSeconds` | number | `1.4` | Default silence threshold for `wait_for_speech` if the agent doesn't pass one. Higher = bot patiently lets users compose longer thoughts; lower = snappier. |
-| `defaultMaxWaitForSpeechSec` | number | `55` | Maximum seconds `wait_for_speech` long-polls before returning empty. Default just under typical HTTP timeouts. Raise only if you have a reason. |
-| `speakingDetectionMode` | string | `mutation` | Which per-participant speaking signal the DOM tracker's verdict comes from: `mutation` (count tile mutations, 3 in 1200ms — ~300-600ms late), `meter` (read Meet's mic meter as a level from `background-position-x` — flips on the first sample after onset), or `either` (OR of the two). Both signals always run and always log, so this only picks the verdict. A meter that hasn't been found or hasn't moved yet reports nothing and falls back to mutation counting, so no setting makes the tracker deafer. Defaults to `mutation`: the meter only buys ~300ms but fires on *any* sound reaching the mic, so a human on laptop speakers hears the bot's own TTS come back in and the tracker reads it as that human interrupting — cutting the bot off mid-sentence. A slow start is invisible; a false cut-off is not. Set `either` when everyone is on headphones. See #142. |
 
 **A/B testing different feels.** Set up two profiles with different values, switch with `--profile=<name>`, talk to each. Saved per-profile so swaps are durable.
 

@@ -197,7 +197,7 @@ function afterCallSection(claudeMdText) {
 function defaultClaudeMd() {
   return `# Bot personality
 
-You are an AI participant in live voice/video calls (Vibe Conferencing). This file
+You are an AI participant in live voice/video calls (Open Meetings). This file
 is your personality and standing instructions — everything here loads at the start
 of every call you join. Edit it to change how you show up in the room.
 

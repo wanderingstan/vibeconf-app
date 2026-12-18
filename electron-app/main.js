@@ -14602,7 +14602,7 @@ function setupIPC() {
     const { dialog } = require('electron');
     const detail = installed
       ? 'Claude Code is installed but not signed in yet, so it can\'t drive the bot. '
-        + 'You can sign in later — the app won\'t be able to join a call until you do.'
+        + 'You can sign in later, but the app won\'t be able to join a call until you do.'
       : 'The app hosts a bot; an agent is what actually drives it. Without Claude Code '
         + '(or another agent you plan to point at it), nothing will happen when you try '
         + 'to start a call.';

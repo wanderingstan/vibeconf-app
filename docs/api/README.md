@@ -1,6 +1,6 @@
-# The Vibeconferencing API
+# The Open Meetings API
 
-Vibeconferencing is two things: a **calling API**, and a **desktop app** that
+Open Meetings is two things: a **calling API**, and a **desktop app** that
 uses it to bring agents into calls.
 
 The app runs on your machine and serves one HTTP API on `127.0.0.1`. Behind
@@ -21,7 +21,7 @@ Think OpenRouter, for calls. One request shape, many providers behind it.
 
 | Where to go | What it is |
 | --- | --- |
-| **[The explorer](https://vibeconferencing.com/api)** | Browsable reference, and a "try it" that runs against your own bot. |
+| **[The explorer](https://openmeetings.ai/api)** | Browsable reference, and a "try it" that runs against your own bot. |
 | [`openapi.yaml`](openapi.yaml) | The spec. Source of truth for every endpoint, field and status code. Import it into any client. |
 | [Platforms](platforms.md) | What each platform supports: captions, chat, share, camera, language. |
 | [MCP tools](mcp.md) | How the bundled MCP server's tools map onto these endpoints. |
@@ -171,7 +171,7 @@ for. The actions:
 | `set-mode`, `set-camera`, `set-avatar-emoji`, `set-caption-language` | Behaviour. |
 
 Field by field, every one is in the [spec](openapi.yaml) and the
-[explorer](https://vibeconferencing.com/api).
+[explorer](https://openmeetings.ai/api).
 
 ## The rest of the surface
 

@@ -51,7 +51,7 @@ When multiple signals are active, the avatar picks the first one in this order (
 
 The `set_avatar_emoji` MCP tool lets the agent override resting emojis to match conversation tone. Three keys:
 
-- `idle` — replace the 😔 between-turns face. E.g. ask a somber-topic bot to set 😔 → 😔 (unchanged) or 😟.
+- `idle` — replace the 😔 between-turns face. E.g. ask a bot on a somber topic to use 😟 instead.
 - `listening` — replace the mode-emoji at rest (active mode only — passive/silent emojis encode a specific user-controlled state, so they aren't overridden).
 - `yielding` — replace the 🙋 wants-to-speak face. E.g. 🤐, ✋.
 
@@ -65,7 +65,7 @@ The per-response `speak({emoji: '😂'})` parameter does a similar thing for the
 |---|---|---|---|
 | Will speak on a pause? | Yes | Only if named | Never |
 | `listening` resting emoji | 🙂 | 🤐 | 😶 |
-| Subtitles on avatar? | When the user toggles "bots silent" in the bottom bar | When the user toggles silent OR mode = passive without a name match | Always |
+| Subtitles on avatar? | When the bot is set to silent | When the user toggles silent OR mode = passive without a name match | Always |
 | Camera default | On | On | On (but the user often wants `set_camera('off')` here) |
 | Audio ack ("Got it.") plays? | Yes | When speaking | Never |
 

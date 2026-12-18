@@ -29,11 +29,11 @@
 
 <br />
 
-[Open Meetings](https://openmeetings.ai/) (Formerly Vibeconferencing) is a MCP server, desktop app, and a calling API that puts **any AI agent into any major calling platform as a full participant**.
+[Open Meetings](https://openmeetings.ai/) (formerly Vibeconferencing) is an MCP server, desktop app, and a calling API that puts **any AI agent into any major calling platform as a full participant**.
 
 It hears the conversation, speaks when appropriate, posts in chat, and shares its screen. And because it is your *actual* agent, not a notetaker, it **builds, researches and acts on what is said while you are still in the call**, with every skill and integration your agent already has. If your Claude can send an email, so can your bot in the call. If your Codex can update a spreadsheet, so can your bot.
 
-> **Status: early and experimental.** We built this for ourselves and are sharing it as is. It runs on **macOS**, **Linux** and **Windows**; builds for all three are in every release. It drives **Claude Code**, **Codex**, **Grok**, **Meta's Muse**, or anything that speaks MCP or HTTP. It joins **Google Meet**, **Zoom**, **Microsoft Teams**, **Slack huddles** and **WhatsApp call links**, and answers **Telegram**, **WhatsApp** and **phone** calls (a real number, through Twilio). Google Meet is the most travelled; Zoom and Teams arrived in v0.8.57, and Telegram, WhatsApp and phone in v0.8.65. See [Known rough edges](#known-rough-edges) before your first call.
+> **Status: early and experimental.** We built this for ourselves and are sharing it as is. It runs on **macOS**, **Linux** and **Windows**; builds for all three are in every release. It drives **Claude Code**, **Codex**, **Grok**, **Meta's Muse**, or anything that speaks MCP or HTTP. It joins **Google Meet**, **Zoom**, **Microsoft Teams**, **Slack huddles** and **WhatsApp call links**, and answers **Telegram**, **WhatsApp** and **phone** calls (a real number, through Twilio). Google Meet is the most travelled; Zoom arrived in v0.8.56, Teams in v0.8.57, and Telegram, WhatsApp and phone in v0.8.65. See [Known rough edges](#known-rough-edges) before your first call.
 
 ## How people use it
 
@@ -49,7 +49,7 @@ Learnings from the last nine months of dogfooding and early users:
 
 - In a standup, Seth's bot created a video ad for the service itself, within a call. Video link: https://x.com/vibeconf/status/2104427917816234257
 
-- My friend Gabe and I, built a livestreaming YouTube channel in minutes by chatting with my bot: https://youtu.be/YHNtRGYd9Zc?t=330
+- My friend Gabe and I built a livestreaming YouTube channel in minutes by chatting with my bot: https://youtu.be/YHNtRGYd9Zc?t=330
 
 - I've built a WhatsApp bot for my father, an elderly WW2 veteran, that has access to the 20,000 photos he scanned, our home movies, the text of 50 years of my mom's diaries, etc. He can call it to see and hear about any aspect of his life, and follow any thread that interests him. Video: https://youtu.be/Rs-Z1YeLt98
 
@@ -80,7 +80,7 @@ Browse and try it at **[openmeetings.ai/api](https://openmeetings.ai/api)**, rea
 The example below is Claude Code on a Mac joining a Google Meet. The steps are largely the same for every agent and platform: Linux and Windows builds are in the same release (and an always-on Linux box in the cloud is in [docs/cloud-box.md](docs/cloud-box.md)), Codex or any MCP agent swaps in for Claude Code ([see below](#using-codex-cursor-or-another-agent)), and the [platform notes](docs/api/platforms.md) cover Zoom, Teams, Slack, WhatsApp, Telegram and phone.
 
 ### 1. Download and install
-Download the **`.dmg`** from the **[latest release](https://github.com/wanderingstan/openmeetings/releases/latest)**, open it, and drag **Open Meetings** into your Applications folder. Open it once.
+Download the **`.dmg`** from the **[latest release](https://github.com/wanderingstan/openmeetings/releases/latest)** (Apple Silicon only; there is no Intel Mac build), open it, and drag **Open Meetings** into your Applications folder. Open it once.
 
 <img src="media/app-window-jimmy-2.webp" width="560" alt="The Open Meetings app window: a sidebar listing bots (Alice, Bob, Jimmy, Charlie) and recent sessions, and the selected bot Jimmy on the right, a red panda in a cardigan among trees, with a meeting link box, a green 'Call Jimmy now' button, his agent (Claude Code) and his ElevenLabs voice">
 
@@ -140,8 +140,8 @@ If a call goes wrong, the bot's info panel has a **📤 Share this call's log** 
 
 Signed in to openmeetings.ai, your bot speaks with a natural hosted voice out of the box. Without an account it falls back to the basic built-in OS voice. Other options:
 
-- **ElevenLabs:** grab a free API key at **[elevenlabs.io](https://elevenlabs.io)**, paste it in App Settings (**⌘,**), then choose a voice from the People pane.
-- **Local / open-source (advanced):** run a local voice engine (Kokoro/Voicebox) and point the app at it. See [docs/preferences.md](docs/preferences.md).
+- **ElevenLabs:** grab a free API key at **[elevenlabs.io](https://elevenlabs.io)**, paste it in App Settings (**⌘,**), then choose a voice in the bot's settings (the gear on the bot).
+- **Local / open-source (advanced):** run a local voice engine (Kokoro/Voicebox) and point the app at it. See [Voice engine](docs/preferences.md#voice-engine) in the preferences reference.
 - **Premium Mac voices (free, no account):** search "system voice" in System Settings, open the picker under **Accessibility → Spoken Content**, download an "Enhanced" or "Premium" voice, then pick it in the app's voice selector.
 
 <details>
@@ -203,13 +203,14 @@ pnpm dev      # run from source
 pnpm dist     # signed/notarized .dmg (Apple Developer creds needed; dist:fast skips notarization)
 ```
 
-`pnpm dist` reads its Apple credentials from the environment. All three are
-required, and electron-builder fails the build naming the one that's missing:
+`pnpm dist` reads its Apple credentials from the environment. Set all three;
+with only some of them set, electron-builder fails the build naming the one
+that's missing:
 
 ```bash
 export APPLE_ID=...                    # Apple Developer account email
 export APPLE_APP_SPECIFIC_PASSWORD=... # appleid.apple.com → App-Specific Passwords
-export APPLE_TEAM_ID=PNPVJ6J7X2
+export APPLE_TEAM_ID=...               # your Apple Developer team ID
 ```
 
 With none of them set, notarization is skipped with a warning rather than
@@ -221,7 +222,7 @@ The build bundles `../mcp-server` and `../extension`, so keep the repo layout in
 **Tests.** Unit tests need no build or install (just Node ≥ 18):
 
 ```bash
-npm test      # 196 unit tests: config scoping, profile resolution, turn-taking gating, whiteboard layout, updates, …
+npm test      # the unit tests: config scoping, profile resolution, turn-taking gating, whiteboard layout, updates, …
 ```
 
 `tests/e2e/` drives real Meet/Slack calls via the fleet harness (`scripts/`); the nightly runner is `scripts/scheduled-meet-test.sh` (see `scripts/SCHEDULING.md`).

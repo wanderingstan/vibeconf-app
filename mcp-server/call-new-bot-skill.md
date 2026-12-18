@@ -37,7 +37,7 @@ In this order, first match wins:
 1. **A call you named.** A Meet code (`abc-defg-hij`), a Meet URL, a Slack huddle
    URL (`https://app.slack.com/client/<team>/<channel>`), or a Zoom or Teams
    meeting link.
-2. **A call already in progress**: one any running Vibeconferencing bot on this
+2. **A call already in progress**: one any running Open Meetings bot on this
    machine is in (or joining). Several bots in the same meeting count as one call.
    Any provider: for Zoom and Teams the running bot hands over the full link it
    joined with (passcode included), so you do not need to ask for it.

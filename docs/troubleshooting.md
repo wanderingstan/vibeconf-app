@@ -4,7 +4,7 @@ When something's off, the fastest path to a diagnosis is usually:
 
 1. **`get_room_info`** from your agent — shows participants, speaker state, errors, screen-share status, the local server URL, the session log path.
 2. **`get_session_log`** with a `grep` filter — pulls recent lines from the Electron app's session log so you can post-mortem without needing terminal access.
-3. **Session log file directly** — `~/Library/Application Support/Open Meetings/logs/session-{ts}.log` (or `…/profiles/<name>/logs/…` for a profiled instance).
+3. **Session log file directly**: `~/Library/Application Support/Open Meetings/logs/session-{ts}.log` on macOS (`~/.config/Open Meetings/logs/` on Linux, `%APPDATA%\Open Meetings\logs\` on Windows), or `…/profiles/<name>/logs/…` for a bot other than the first.
 
 If you're filing an issue, include the session log path + the rough time the symptom happened. That's enough for someone to reproduce or diagnose.
 
@@ -12,7 +12,7 @@ If you're filing an issue, include the session log path + the rough time the sym
 
 | Symptom | Likely cause | Fix |
 |---|---|---|
-| Launches and immediately quits | Another instance is already running (single-instance lock). | Quit the existing app (Cmd-Q on its panel window) or use `--profile=<name>` to launch as a separate profile. |
+| Launches and immediately quits | Another instance is already running (single-instance lock). | Quit the existing app (Cmd-Q) or use `--profile=<name>` to launch as a separate profile. |
 | Source build: "Electron failed to install correctly" | pnpm skipped Electron's binary download. | From `electron-app/`: `node node_modules/.pnpm/electron@*/node_modules/electron/install.js` |
 | macOS blocks signed DMG | Quarantine bit set. | Right-click the app → Open the first time. |
 | Source build: macOS asks about an unidentified developer | Source builds aren't signed. | Right-click → Open. Or run from terminal. |
@@ -21,9 +21,7 @@ If you're filing an issue, include the session log path + the rough time the sym
 
 | Symptom | Likely cause | Fix |
 |---|---|---|
-| OAuth completes but you land on vibeconferencing.com instead of the app | Old build with the broken OAuth handoff. | Upgrade to v0.6.1 or later. The handoff was fixed for fresh installs. |
 | Sign-in works but the whiteboard pane is empty for viewers | Viewer mode requires the whiteboard sync to be wired. | Check the user-facing whiteboard at `<websiteUrl>/room/<roomId>?mode=whiteboard` directly — if that loads, the bot's local-server isn't seeing remote updates. May indicate sync polling isn't running. Look at session log for `[sync]` lines. |
-| Want to test against a Vercel preview branch | Custom website host. | Set `websiteUrl` pref to `https://vibeconferencing-git-BRANCH-lets-vibe.vercel.app`. Restart the app. |
 
 ## Bot doesn't join Meet
 
@@ -39,22 +37,22 @@ If you're filing an issue, include the session log path + the rough time the sym
 |---|---|---|
 | Captions are off in Meet | The bot reads captions to "hear" — without them it gets nothing. | The bot auto-enables CC on join. If it didn't, manually click the CC button in Meet. |
 | Other participants' names show up in captions but yours doesn't | Google account-level caption setting. | Check your own Meet captions are working for others first. |
-| Captions arrive but `wait_for_speech` never resolves | Silence threshold not reached, or background noise keeps DOMSpeakerTracker alive. | Speak a full sentence and pause. If still stuck, check session log for `[silence]` and `[speech-start]` entries. Background-noise cases are an active issue (see #187). |
+| Captions arrive but `wait_for_speech` never resolves | Silence threshold not reached, or background noise keeps DOMSpeakerTracker alive. | Speak a full sentence and pause. If still stuck, check session log for `[silence]` and `[speech-start]` entries. Background noise that keeps the speaking detector busy can cause this. |
 
 ## Bot speaks over humans
 
 | Symptom | Likely cause | Fix |
 |---|---|---|
-| Bot interrupts mid-sentence | Captions briefly dropped → silence detector treats it as silence → bot fires. | See issue #187. Workaround: speak shorter sentences with explicit pauses. Caption-dropout detection is being worked on (#187 / PR #201). |
-| Bot says "got it" repeatedly during one utterance | Multiple caption turns interpreted as separate finished thoughts. | The #178 snapshot model should prevent this. If it's happening, check session log for accumulating `[transcript]` entries. |
+| Bot interrupts mid-sentence | Captions briefly dropped → silence detector treats it as silence → bot fires. | Workaround: speak shorter sentences with explicit pauses. |
+| Bot says "got it" repeatedly during one utterance | Multiple caption turns interpreted as separate finished thoughts. | This should not happen. If it does, check session log for accumulating `[transcript]` entries. |
 
 ## Whiteboard
 
 | Symptom | Likely cause | Fix |
 |---|---|---|
 | `update_whiteboard` returns success but the shared screen doesn't change | The whiteboard window failed to render the new content — check the app's console log. | Retry `update_whiteboard`, or `reload_share` to force a refresh. |
-| `share_whiteboard` succeeds, then nothing visible to other participants | Meet picker dialog wasn't acknowledged, or the wrong window was selected. | When sharing, Meet asks which window. The whiteboard window should be the only Vibeconferencing window in that list. |
-| Whiteboard shows blank to other bots in the same room | Other bot's local-server isn't seeing remote whiteboard updates. | Fixed in #202. Confirm you're on a build that includes it. |
+| `share_whiteboard` succeeds, then nothing visible to other participants | Meet picker dialog wasn't acknowledged, or the wrong window was selected. | When sharing, Meet asks which window. The whiteboard window should be the only Open Meetings window in that list. |
+| Whiteboard shows blank to other bots in the same room | Other bot's local-server isn't seeing remote whiteboard updates. | Update to the latest release. |
 | A page loaded via `load_url` doesn't render | Site uses iframe-blocking CSP. | Try the site in a normal browser tab first. If it blocks framing, you can't use it via `load_url`. |
 
 ## Multiple bots / profiles
@@ -71,7 +69,7 @@ If you're filing an issue, include the session log path + the rough time the sym
 
 | Symptom | Likely cause | Fix |
 |---|---|---|
-| Bot's voice sounds robotic | macOS system TTS voice quality varies a lot. | Pick a different voice from `list_voices` / panel People pane. Or set up ElevenLabs (`ttsApiKey` + `ttsVoiceId` prefs). |
+| Bot's voice sounds robotic | It is using the built-in OS voice. | Sign in to openmeetings.ai for the hosted voice, pick a different voice (`list_voices`, or the gear on the bot), or add an ElevenLabs key in App Settings. |
 | Bot speech cuts off mid-word | Barge-in deferral cancelled mid-utterance. | Expected behavior when you start speaking. The interrupted text is shown as a subtitle on the avatar. |
 | No audio from bot at all in Meet | Virtual mic not granted, or audio device permission issue. | Check Mic permission in System Settings → Privacy & Security. Re-launch. |
 | You hear the bot in your speakers locally but not other participants | Wrong audio routing — the virtual mic isn't connected to Meet's input. | Check Meet's mic selector (top bar in Meet) — it should show "Default" or a virtual mic device. |

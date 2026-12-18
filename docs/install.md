@@ -1,68 +1,77 @@
 # Install
 
-Vibeconferencing is macOS-only (Apple Silicon). Two install paths: a signed DMG (recommended for normal use) or running from source (for faster iteration / testing unreleased changes).
+Open Meetings runs on macOS (Apple Silicon), Windows and Linux. Every release has a build for each. There are two install paths: a release build (recommended) or running from source (for testing unreleased changes).
 
 ## Requirements
 
-- macOS on Apple Silicon (M1/M2/M3/M4)
-- A Google account that can join the Meet calls you want the bot in
-- An MCP-speaking agent (Claude Code, Codex CLI, etc.) installed and working
-<!-- source: electron-app/main.js /browserScanBlock\('Google Chrome'\)[\s\S]*browserScanBlock\('Safari'\)[\s\S]*browserScanBlock\('Brave Browser'\)/ -->
-<!-- source: electron-app/main.js /Firefox is not supported — it has no AppleScript tab API\./ -->
+- One of:
+  - macOS on Apple Silicon (M1 or later). There is no Intel Mac build.
+  - Windows 10 or 11 (x64).
+  - Linux (x64), as an AppImage or a `.deb`.
+- An agent to drive the bot: Claude Code is set up for you; Codex CLI or any MCP client also works (see [codex.md](codex.md)).
+- No Google account is needed. The bot joins Google Meet as a guest, and someone in the call admits it.
+<!-- source: electron-app/browser-call-scan.js /browserScanBlock\('Google Chrome'\)[\s\S]*browserScanBlock\('Safari'\)[\s\S]*browserScanBlock\('Brave Browser'\)/ -->
+<!-- source: electron-app/browser-call-scan.js /Firefox is not supported — it has no AppleScript tab API\./ -->
 <!-- source: electron-app/main.js /You can also just paste the Meet link into the app/ -->
-- Any browser for joining your own Meet. **Auto-detecting** your open call scans Chrome, Brave, and Safari tabs (`electron-app/main.js` `browserScanBlock`); Firefox can't be scanned (no AppleScript tab API) — paste the Meet link into the app instead. The bot's own Meet view renders inside the app (Electron), not in your browser.
+- Any browser for joining your own calls. On macOS the app can **detect** a call you have open in Chrome, Brave or Safari (`electron-app/browser-call-scan.js`). Firefox can't be scanned, and detection is macOS-only for now, so elsewhere paste the meeting link into the app. The bot's own view of the call renders inside the app, not in your browser.
 
-## Install from DMG (recommended)
+## Install a release build (recommended)
 
-1. Download `Vibeconferencing-<version>-arm64.dmg` from the [GitHub releases page](https://github.com/wanderingstan/openmeetings/releases/latest).
-2. Open the DMG and drag **Vibeconferencing** into Applications.
-3. Launch it once. macOS may ask you to confirm — the app is signed and notarized by Apple.
-4. **Grant macOS permissions** when prompted (or in System Settings → Privacy & Security):
-   - **Microphone** — required. Audio pipeline plumbing, even though the bot uses a virtual mic.
-   - **Camera** — required. The bot's avatar is a virtual camera.
-   - **Screen & System Audio Recording** — required *only if* you want the bot to share its whiteboard window into the call. Without it, the bot can still join, speak, listen, and update the whiteboard — it just can't present the whiteboard onto Meet.
-5. Sign in to vibeconferencing.com when the panel prompts — needed for the shared whiteboard. The sign-in opens in your default browser and hands a token back to the app.
+Download from the [latest release](https://github.com/wanderingstan/openmeetings/releases/latest):
 
-<!-- source: electron-app/main.js /const skillDir = path\.join\(claudeDir, 'skills', 'join-call'\);[\s\S]*fs\.writeFileSync\(skillPath, skillContent\);[\s\S]*ensureClaudeIntegration\(\);/ -->
-The first launch will auto-install the Claude Code integration (writes `~/.claude/skills/join-call/`). Restart Claude Code afterward so it picks up the new MCP tools and slash command.
+| OS | File | Then |
+|---|---|---|
+| macOS | `Open-Meetings-<version>-arm64.dmg` | Open it and drag **Open Meetings** into Applications. The app is signed and notarized by Apple. |
+| Windows | `Open-Meetings-Setup-<version>.exe` | Run the installer. |
+| Linux | `Open-Meetings-<version>-x86_64.AppImage` | `chmod +x` it and run it. |
+| Linux (Debian, Ubuntu) | `vibeconferencing-agent_<version>_amd64.deb` | `sudo apt install ./vibeconferencing-agent_<version>_amd64.deb` (the package still carries the project's old name). |
+
+Open the app once. It starts with a short setup:
+
+1. **Sign in to openmeetings.ai (optional).** Signing in gives your bot a natural hosted voice and a whiteboard link you can share. The sign-in opens in your default browser and hands a token back to the app. You can skip it and sign in later.
+2. **Browser Automation (macOS, optional).** Lets the app see which call you have open in your browser so the bot can join it without a link. Nothing else needs a system permission: the bot's microphone and camera are virtual, so macOS does not ask for Microphone, Camera or Screen Recording.
+3. **Pick your agent.** Claude Code is the default, and the app can install it for you.
+
+You can run the setup again from the app menu: **Setup Assistant**.
+
+<!-- source: electron-app/agent-integration.js /const skillDir = path\.join\(claudeDir, 'skills', 'join-call'\);/ -->
+The first launch also installs the Claude Code integration (the MCP server entry and `~/.claude/skills/join-call/`). Restart Claude Code afterward so it picks up the new tools and the `/join-call` command.
 
 ## Install from source
 
-For dev work or running unreleased main. See [RUNNING-FROM-SOURCE.md](../RUNNING-FROM-SOURCE.md) for the full walkthrough — the short version:
+For development, or to run unreleased `main`. See [RUNNING-FROM-SOURCE.md](../RUNNING-FROM-SOURCE.md) for the full walkthrough. The short version:
 
 ```bash
-git clone git@github.com:wanderingstan/openmeetings.git
-cd vibeconferencing
-pnpm install              # web companion deps (optional unless running the website locally)
-cd electron-app
+git clone https://github.com/wanderingstan/openmeetings.git
+cd openmeetings/electron-app
 pnpm install              # Electron app deps
-pnpm dev                  # launches the app pointed at your checkout
+pnpm dev                  # launches the app from your checkout
 ```
 
 Source-build caveats:
-- Not signed / not notarized — macOS may require right-click → Open the first time.
-- Permissions are scoped to the *dev binary path*, not `/Applications/Open Meetings.app`. A fresh checkout means re-granting Browser Automation.
+- On macOS, permissions are scoped to the *dev binary path*, not `/Applications/Open Meetings.app`. A fresh checkout means granting Browser Automation again.
 <!-- source: electron-app/port-layout.js /const DEFAULT_PORT_BASE = 7865;/ -->
-- **Don't run the signed DMG app and `pnpm dev` simultaneously** — both bind to `127.0.0.1:7865` by default. Use `--profile=<name> --local-port=<n>` to coexist (see [Multi-bot setups](multi-bot.md)).
+- **Don't run the installed app and `pnpm dev` at the same time.** Both use `127.0.0.1:7865` by default. Use `--profile=<name> --local-port=<n>` to run them side by side (see [Multi-bot setups](multi-bot.md)).
 
 ## Verifying the install
 
 After launch:
-- The panel window should show the version (and "profile" chip if you launched with `--profile=…`).
-- `curl http://127.0.0.1:7865/api/sync/no-room` should return JSON with `localServerUrl: http://127.0.0.1:7865`.
-- In Claude Code, the `/join-call` slash command should be available. If not, fully restart Claude Code.
+- The app window shows your bot, with a **Call *name* now** button.
+- In Claude Code, the `/join-call` slash command is available. If not, fully restart Claude Code.
+- `curl http://127.0.0.1:7864/api/health` answers with the app's version. (Each bot's own API, on `7865` and up, needs a bearer token; see [the API guide](api/README.md).)
 
 ## Troubleshooting install
 
 | Symptom | Fix |
 |---|---|
-| App launches and immediately quits | An older instance is already running (single-instance lock). Quit it via Cmd-Q on the panel window, then re-launch. |
 | "Electron failed to install correctly" running from source | pnpm's strict mode skipped the binary download. Run `node node_modules/.pnpm/electron@*/node_modules/electron/install.js` from `electron-app/`. |
-| `/join-call` missing in Claude Code after first launch | Fully restart Claude Code — MCP servers are loaded at startup. |
-| Sign-in just lands on vibeconferencing.com home instead of returning to the app | Make sure you're running v0.6.1+; earlier builds had a broken OAuth handoff for fresh installs. |
-| Bot's whiteboard window is blank for unauthed viewers | Whiteboard read should work without sign-in, but if not, sign in to vibeconferencing.com first. |
+| `/join-call` missing in Claude Code after first launch | Fully restart Claude Code. MCP servers are loaded at startup. |
+| The app won't open on an Intel Mac | The macOS build is Apple Silicon only. |
+| The bot has a robotic voice | You are not signed in, so it is using the OS voice. Sign in, or see [Configuring voices](../README.md#configuring-voices). |
+
+More in [Troubleshooting](troubleshooting.md).
 
 ## Next
 
-- New to the app → **[Quickstart](quickstart.md)** for your first call.
-- Already comfortable → **[Multi-bot setups](multi-bot.md)** for running two bots at once.
+- New to the app: **[Quickstart](quickstart.md)** for your first call.
+- Already comfortable: **[Multi-bot setups](multi-bot.md)** for running several bots.

@@ -1,4 +1,4 @@
-# Running Vibeconferencing from source
+# Running Open Meetings from source
 
 For faster iteration than waiting for a new DMG release. You'll get whatever's on `main` right now and can pull updates with `git pull` + restart.
 
@@ -6,11 +6,8 @@ For faster iteration than waiting for a new DMG release. You'll get whatever's o
 
 ```bash
 # Clone the repo
-git clone git@github.com:wanderingstan/openmeetings.git
-cd vibeconferencing
-
-# Install webapp deps (only needed if you want to run the Vite preview)
-pnpm install
+git clone https://github.com/wanderingstan/openmeetings.git
+cd openmeetings
 
 # Install Electron app deps
 cd electron-app
@@ -129,7 +126,7 @@ Expected output includes `Codex MCP smoke passed`, the app `Profile: codex`, the
 Suggested first prompt for a resident code-review Codex session:
 
 ```text
-You are the Vibeconferencing resident engineering participant. Stay quiet unless addressed or you have a concrete code finding. Use the openmeetings MCP tools to observe the call, but do implementation work in the repo. Draft PRs only, no force-push, no merge, and scan for secrets/transcripts/internal notes before pushing.
+You are the resident engineering participant in an Open Meetings call. Stay quiet unless addressed or you have a concrete code finding. Use the openmeetings MCP tools to observe the call, but do implementation work in the repo. Draft PRs only, no force-push, no merge, and scan for secrets/transcripts/internal notes before pushing.
 ```
 
 ## Updating to latest
@@ -148,7 +145,7 @@ If `pnpm install` updates Electron itself, you may need to redo the binary insta
 
 ## Caveats vs. the signed DMG
 
-- **No code signing / notarization.** macOS will treat this like any other unsigned app. You may need to right-click → Open the first time, or grant permissions in System Settings.
+- **No code signing / notarization.** `pnpm dev` runs Electron straight from your checkout, so there is nothing for Gatekeeper to check, but macOS permissions are granted to that dev binary (next point).
 - **Permissions are scoped to the dev binary path**, not `/Applications/Open Meetings.app`. So a fresh source checkout means re-granting Browser Automation, etc. (System Settings → Privacy & Security).
 - **MCP integration** with Claude Code points at `~/.claude/skills/join-call/`. The app's `ensureClaudeIntegration()` writes the skill files on first launch — make sure those paths reference your checkout's `mcp-server/server.js`, not a stale install.
 - **Running the signed DMG and `pnpm dev` simultaneously is advanced.** The second app instance will move to the next available local port, but an MCP client only controls the instance named by its `VIBECONF_BASE_URL`.

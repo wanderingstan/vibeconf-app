@@ -3,13 +3,13 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Vibeconferencing API</title>
+<title>Open Meetings API</title>
 <meta name="description" content="One HTTP API that puts a participant into Google Meet, Zoom, Microsoft Teams and Slack huddles. Browse it here, and run it against your own bot.">
-<link rel="icon" href="https://vibeconferencing.com/favicon.svg">
+<link rel="icon" href="https://openmeetings.ai/favicon.svg">
 <link href="https://fonts.googleapis.com/css2?family=Syne:wght@700;800&family=DM+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet">
 <!--
   The API explorer. One file, two homes:
-    - vibeconferencing.com/api (copied into the website repo's public/api/)
+    - openmeetings.ai/api (copied into the website repo's public/api/)
     - http://127.0.0.1:<port>/docs, served by any running bot
 
   The spec it renders is docs/api/openapi.yaml in wanderingstan/openmeetings.
@@ -111,10 +111,10 @@
   <div class="wrap">
     <div>
       <div class="eyebrow">API reference</div>
-      <h1>vibeconferencing <span>· one API, every call</span></h1>
+      <h1>Open Meetings <span>· one API, every call</span></h1>
       <nav class="links">
         <a href="#tag/discovery">Skip to the endpoints ↓</a>
-        <a id="specLink" href="openapi.yaml" download="vibeconferencing-openapi.yaml">Download openapi.yaml</a>
+        <a id="specLink" href="openapi.yaml" download="openmeetings-openapi.yaml">Download openapi.yaml</a>
         <a href="https://github.com/wanderingstan/openmeetings/tree/main/docs/api" target="_blank" rel="noopener">Guides on GitHub</a>
       </nav>
     </div>
@@ -167,7 +167,7 @@
     try {
       const blob = await (await fetch(SPEC)).blob();
       const u = URL.createObjectURL(blob);
-      const a = Object.assign(document.createElement('a'), { href: u, download: 'vibeconferencing-openapi.yaml' });
+      const a = Object.assign(document.createElement('a'), { href: u, download: 'openmeetings-openapi.yaml' });
       document.body.appendChild(a); a.click(); a.remove();
       setTimeout(() => URL.revokeObjectURL(u), 10000);
     } catch { location.href = SPEC; }
@@ -178,7 +178,7 @@
     theme: 'none',
     hideDarkModeToggle: true,
     documentDownloadType: 'none',   // the band links the YAML directly instead
-    metaData: { title: 'Vibeconferencing API' },
+    metaData: { title: 'Open Meetings API' },
     servers: [{ url: `http://127.0.0.1:${port}`, description: saved ? `Your bot on ${port}` : 'A bot on this machine' }],
     authentication: saved && saved.token
       ? { preferredSecurityScheme: 'bearerToken', securitySchemes: { bearerToken: { token: saved.token } } }

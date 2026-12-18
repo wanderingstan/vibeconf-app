@@ -78,3 +78,20 @@ test('voiceNamer: embeds settled segments and names them; very short ones keep t
   assert.equal(await namer.name('slot-2', sec(2)), 'Speaker 2');
   assert.equal(await namer.name('slot-3', sec(2)), 'Speaker 1', 'a voice keeps its label on another stream');
 });
+
+test('voiceNamer: while the model is still loading, turns keep the stream name and nothing waits on it', async () => {
+  const { voiceNamer, SpeakerTracker: T } = require('../packages/calls/hearing/speaker-tracker.js');
+  let ready = false;
+  let calls = 0;
+  const engine = { embed: async () => { calls++; return { embedding: say(person()) }; } };
+  const seen = [];
+  const namer = voiceNamer(engine, new T(), { available: () => ready, onAssign: (r) => seen.push(r) });
+  const sec = new Float32Array(16000 * 2);
+  assert.equal(await namer.name('mic', sec), null);
+  assert.equal(calls, 0);
+  ready = true;
+  assert.equal(await namer.name('mic', sec), 'Speaker 1');
+  assert.equal(seen.length, 1);
+  assert.equal(seen[0].isNew, true);
+  assert.equal(seen[0].stream, 'mic');
+});

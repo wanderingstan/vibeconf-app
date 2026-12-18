@@ -226,6 +226,19 @@ const PREFERENCES = {
       'first time). Automatic picks the right one per call; "Transcribe the call audio" ' +
       'forces it everywhere, e.g. to compare it with a platform\'s captions.',
   },
+  voiceLabels: {
+    type: 'boolean',
+    default: false,
+    label: 'Tell voices apart (experimental)',
+    description:
+      'Name each speaker by their voice ("Speaker 1", "Speaker 2") instead of by who ' +
+      'the call says is talking. For several people sharing one microphone: a laptop ' +
+      'that a group joins a call from, or a room around one computer. Turning this on ' +
+      'makes the bot transcribe the call audio on this computer (unless "How the bot ' +
+      'hears the call" is set to the platform\'s captions), and the first call ' +
+      'downloads a speaker model of about 55 MB. Voices are told apart within one ' +
+      'call only; nothing about anyone\'s voice is kept afterwards (#839).',
+  },
   botName: {
     type: 'string',
     // Deliberately NOT a plausible name. "Jimmy" was the default for a long

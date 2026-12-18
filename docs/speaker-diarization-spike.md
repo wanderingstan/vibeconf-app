@@ -4,10 +4,12 @@ Exploration for #839 (speaker attribution, several people at one laptop) and
 #1002 (an "in the room" version). Related: #945 (talk to your bot with no call),
 #257 (Meet's "Merged audio" tile), #850 (caption sources).
 
-**Status:** exploratory. Nothing here is wired into the app yet. The PR adds:
-- a pure clustering module and an optional hook in `AudioTranscription`
+**Status:** experimental, **off by default**. Turn it on with the
+`voiceLabels` preference ("Tell voices apart (experimental)"). The PR adds:
+- a pure clustering module and a voice hook in `AudioTranscription`
 - an on-device speaker model that runs on the same scaffolding as Whistle
   (now shared, in `on-device-model.js`)
+- the wiring in `main.js`, behind that preference
 - a bench script and this write-up
 
 ## The question: does this need the call-less version?
@@ -163,20 +165,40 @@ segment, so *every* segment held two or more speakers, and accuracy dropped to
    say your name"), and an MCP tool so the agent can say "Speaker 2 is Dana"
    (`rename`). The roster gives no names in the one-laptop case.
 5. **Shipping the engine.** Done, on the Whistle scaffolding (see above).
-   Still to do:
-   - **Check TitaNet-small's licence** before it ships.
-   - **Test inside a packaged build.** The engine works in Node and in
-     Electron's own Node (`ELECTRON_RUN_AS_NODE`), but loading from inside the
-     asar is untested.
-   - **Wire it into `main.js`**, behind a preference: `voiceNamer(engine, new
-     SpeakerTracker({ threshold: THRESHOLD }))` passed as `voices`, with one
-     tracker per call.
+   It loads and runs from inside an asar. Still to do: **check TitaNet-small's
+   licence** before it ships, and run it in a signed release build.
 6. **The call-less provider (B)** once A works: mic capture, TTS in the same
    renderer for echo cancellation, a self-voice gate, and the chat stand-in
    from #945.
 
 Cloud STT services that diarize live streams are the other route: less to ship,
 but audio leaves the machine and it costs money per minute. Not benchmarked here.
+
+## How it is wired into the app
+
+With `voiceLabels` on:
+1. **Hearing moves onto our own transcription.** `resolveListenSource` sends
+   `listenSource: 'auto'` to the call audio, because platform captions can't
+   be labelled by voice. An explicit `'platform'` still wins, and the log says
+   voice labels are off for that call.
+2. **One speaker model for the app, one tracker per call.** On entering a call,
+   `applyListenSource` gives `AudioTranscription` a `voiceNamer`: the app's one
+   speaker model plus a fresh `SpeakerTracker`. Re-entering the same room, say
+   after a reconnect, keeps the tracker. A new call starts empty, and nothing
+   about anyone's voice is stored.
+3. **Nothing waits on the download.** The model downloads in the background on
+   the first call. Until it's loaded, turns go out under the stream's usual
+   name. After that, each settled turn is named "Speaker 1", "Speaker 2" and so
+   on, and the session log notes each new voice (`[voices] new voice ...`).
+
+**Checked end to end in Electron's runtime.** I fed a four-voice conversation
+through the real `AudioTranscription`, Whistle and the speaker model. All 9
+turns were labelled correctly, with 4 voices for 4 people. That covers
+everything except the page's audio tap and `main.js` itself.
+
+**Not yet tried in a live call.** The demo for that is route A above: a few
+people around one laptop that has joined a Meet, with a bot in the same Meet
+that has `voiceLabels` on.
 
 ## Reproducing the bench
 

@@ -152,16 +152,20 @@ const UNKNOWN_SPEAKER = 'Someone';
  * keeps its label when a call app moves it to another audio slot (#839).
  * @param {{embed: (audio: Float32Array) => Promise<{embedding: ArrayLike<number>}>}} engine
  * @param {SpeakerTracker} tracker
- * @param {{rate?: number, minMs?: number}} [opts]  segments under minMs keep the stream's name
+ * @param {{rate?: number, minMs?: number, available?: () => boolean, onAssign?: Function}} [opts]
+ *   segments under minMs, or while `available()` is false, keep the stream's name
  */
-function voiceNamer(engine, tracker, { rate = 16000, minMs = 700 } = {}) {
+function voiceNamer(engine, tracker, { rate = 16000, minMs = 700, available = () => true, onAssign = () => {} } = {}) {
   return {
     tracker,
-    async name(_stream, audio) {
+    async name(stream, audio) {
       const durationMs = (audio.length / rate) * 1000;
-      if (durationMs < minMs) return null;
+      // `available` false = the model is still downloading: the turn goes out
+      // under the stream's name now rather than waiting on a 55 MB download.
+      if (durationMs < minMs || !available()) return null;
       const { embedding } = await engine.embed(audio);
       const r = tracker.assign(embedding, { durationMs });
+      onAssign({ ...r, stream, durationMs });
       return r.id ? r.name : null;
     },
   };

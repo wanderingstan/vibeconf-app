@@ -234,3 +234,16 @@ test('a voice labeller that fails or has no answer leaves the stream name', asyn
   await h.settle();
   assert.equal(lastTurns(h.events)?.[0]?.speaker, 'Caller');
 });
+
+test('setVoices turns labelling on and off between calls', async () => {
+  const h = harness({ attribute: () => 'Caller' });
+  h.src.setVoices({ name: async () => 'Speaker 1' });
+  h.src.start();
+  h.feed('mic', silence(1000)); h.feed('mic', tone(2500)); h.feed('mic', silence(1500));
+  await h.settle();
+  assert.equal(lastTurns(h.events).at(-1).speaker, 'Speaker 1');
+  h.src.setVoices(null);
+  h.feed('mic', tone(2500)); h.feed('mic', silence(1500));
+  await h.settle();
+  assert.equal(lastTurns(h.events).at(-1).speaker, 'Caller');
+});

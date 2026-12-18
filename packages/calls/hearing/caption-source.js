@@ -199,6 +199,9 @@ class AudioTranscription extends CaptionSource {
 
   recover() { this._stopTap(); this._startTap(); }
 
+  /** Turn voice labelling on (a namer, see speaker-tracker.js voiceNamer) or off (null), per call. */
+  setVoices(voices) { this._voices = voices || null; }
+
   _onAudio({ stream, pcm, at, event }) {
     if (!stream) return;
     if (event === 'detached') {
@@ -334,10 +337,15 @@ function oneToOneSpeaker(participants, { selfName = '', botNames = [] } = {}) {
 // Which source a bot should hear through, given its preference and what the
 // call platform can do. Returns { source, reason }, where source is a
 // CaptionSource id ('platform' | 'audio').
-function resolveListenSource({ pref, providerId }) {
+//
+// `voiceLabels` (#839): telling voices apart needs the audio itself, so it moves
+// 'auto' onto our own transcription even where captions exist. An explicit
+// 'platform' still wins (the caller then knows labels are off).
+function resolveListenSource({ pref, providerId, voiceLabels = false }) {
   const caps = providerCapabilities(providerId);
   const want = LISTEN_SOURCES.includes(pref) ? pref : 'auto';
   if (want === 'audio') return { source: 'audio', reason: 'preference' };
+  if (voiceLabels && want === 'auto') return { source: 'audio', reason: 'telling voices apart needs the call audio' };
   if (caps.captions) {
     return { source: 'platform', reason: want === 'platform' ? 'preference' : 'provider has captions' };
   }

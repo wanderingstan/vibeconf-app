@@ -879,7 +879,7 @@
 
     _renderRecordingIndicator() {
       const { ctx, canvas } = this;
-      const text = '\u{1F534} Recording';
+      const text = 'Recording';
       // Google Sans, not the debug overlay's monospace — this is a user-facing
       // label, not a diagnostic readout, so it should match the app's own UI
       // font (panel.css's body font-family) rather than look like debug text.
@@ -910,11 +910,26 @@
       ctx.shadowOffsetY = 1;
       const x = insetX;
       const y = insetY;
-      ctx.strokeText(text, x, y);
-      ctx.fillStyle = '#ea4335'; // matches the app's existing red accent (debug overlay's STALE/DEAF color)
+      // The dot is DRAWN, not the 🔴 glyph: the emoji font renders a shaded,
+      // quasi-3D ball in its own red. A flat disc in the label's red reads like
+      // a camcorder's REC light. Centred on the capital letters' height.
+      const red = '#ea4335'; // matches the app's existing red accent (debug overlay's STALE/DEAF color)
+      const cap = ctx.measureText('R');
+      const cy = (cap.actualBoundingBoxAscent != null)
+        ? y + (cap.actualBoundingBoxDescent - cap.actualBoundingBoxAscent) / 2
+        : y + 11;
+      const r = 8;
+      const cx = x + r;
+      const tx = x + 2 * r + 9;
+      ctx.beginPath();
+      ctx.arc(cx, cy, r, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.strokeText(text, tx, y);
+      ctx.fillStyle = red;
       ctx.save();
       ctx.shadowColor = 'transparent';
-      ctx.fillText(text, x, y);
+      ctx.fill();
+      ctx.fillText(text, tx, y);
       ctx.restore();
       ctx.restore();
     }

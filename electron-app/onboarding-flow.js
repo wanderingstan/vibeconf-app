@@ -53,7 +53,7 @@
 // kept because that toggle being off is a real, fixable cause of silence.
 const PERMISSIONS = [
   { key: 'automation', label: 'Browser Automation', required: false, platforms: ['darwin'],
-    why: 'Lets the app see which Google Meet you have open in Chrome, Brave or Safari, so your agent can join it without a link.' },
+    why: 'Lets the app see which Google Meet or Slack huddle you have open in Chrome, Brave or Safari, so your agent can join it without a link.' },
 ];
 
 // The permissions worth asking about on `platform`. An OS with no answerable

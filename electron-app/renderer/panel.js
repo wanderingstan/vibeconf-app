@@ -500,8 +500,12 @@ function paintAvatarBgPreviewFace(dataUri, emojiChar) {
     img.alt = '';
     face.appendChild(img);
   } else {
-    // 'native' set, or an emoji this set doesn't ship — the OS glyph.
+    // A glyph: 'native', a user font, or a bundled font set (twemoji, openmoji,
+    // noto). The font stack is what makes a font set draw as itself; without it
+    // the preview showed the OS emoji for all three while the tile was right.
     face.textContent = emojiChar || RESTING_EMOJI;
+    face.style.fontFamily = avatarFontStack || '';
+    face.style.color = avatarFontColor || '';
   }
 }
 
@@ -649,11 +653,13 @@ async function ensureBundledEmojiFont(setName) {
   if (!EMOJI_FONT_SETS[setName] || _fontsAsked.has(setName)) return;
   _fontsAsked.add(setName);
   try {
-    const bytes = await api.invoke('emoji-font-bytes', setName);
-    if (!bytes) return;                       // falls through to the OS emoji font
-    const buf = bytes.buffer
-      ? bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength)
-      : bytes;
+    // Base64 from main: binary data does not survive contextBridge (see the
+    // 'emoji-font-bytes' handler in main.js).
+    const b64 = await api.invoke('emoji-font-bytes', setName);
+    if (typeof b64 !== 'string' || !b64) return; // falls through to the OS emoji font
+    const bin = atob(b64);
+    const buf = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) buf[i] = bin.charCodeAt(i);
     const ff = new FontFace(bundledFamilyFor(setName), buf);
     await ff.load();
     document.fonts.add(ff);
@@ -4608,6 +4614,18 @@ if (captionLanguageInput) captionLanguageInput.addEventListener('change', () => 
 
 if (emojiSetInput) emojiSetInput.addEventListener('change', async () => {
   await setConfig('emojiSet', emojiSetInput.value);
+  // Geometric comes with its own background: picking it switches to the plain
+  // black preset (new-bot-background.js PAIRED_BACKGROUNDS), through the preset
+  // dropdown's own change handler so the preview and tiles follow. Only on this
+  // pick: choosing another background afterwards is left alone.
+  if (emojiSetInput.value === 'geometric' && avatarBgPreset) {
+    await avatarBgPresetsReady;
+    const black = [...avatarBgPreset.options].find((o) => o.dataset.caption === 'black');
+    if (black && avatarBgPreset.value !== black.value) {
+      avatarBgPreset.value = black.value;
+      avatarBgPreset.dispatchEvent(new Event('change'));
+    }
+  }
   // Repaint OUR avatar now. set-config pushes the new set to the in-call camera
   // immediately, but the panel's own face is painted by renderAgentAvatar on a
   // 60s timer — so picking a set used to change the bot's face in the call while

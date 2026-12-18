@@ -38,9 +38,16 @@ function shouldSeedRandomBackground({ isBrandNewProfile, marker, currentSvg }) {
 
 // Pick one preset filename from a directory listing. `rand` is injectable for
 // tests. Null when there is nothing usable.
-function pickBackgroundPreset(files, rand = Math.random) {
+// Emoji sets that come with their own background. Geometric's plain shapes are
+// meant for a plain black frame, so a new Geometric bot gets that, not a random
+// landscape. The panel makes the same pairing when Geometric is picked.
+const PAIRED_BACKGROUNDS = { geometric: 'black.png' };
+
+function pickBackgroundPreset(files, rand = Math.random, emojiSet = '') {
   const usable = (files || []).filter((f) => BACKGROUND_EXTS.test(f));
   if (!usable.length) return null;
+  const paired = PAIRED_BACKGROUNDS[emojiSet];
+  if (paired && usable.includes(paired)) return paired;
   return usable[Math.floor(rand() * usable.length)];
 }
 
@@ -49,6 +56,7 @@ function presetCaption(filename) {
 }
 
 module.exports = {
+  PAIRED_BACKGROUNDS,
   SEED_BACKGROUND_MARKER,
   BACKGROUND_EXTS,
   shouldSeedRandomBackground,

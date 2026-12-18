@@ -10207,7 +10207,7 @@ app.whenReady().then(async () => {
       })) {
         try {
           const bgDir = backgroundPresetsDir();
-          const chosen = nbb.pickBackgroundPreset(fs.readdirSync(bgDir));
+          const chosen = nbb.pickBackgroundPreset(fs.readdirSync(bgDir), Math.random, profileStore.get('emojiSet'));
           if (chosen) {
             const svg = await buildBackgroundSvgFromImage(path.join(bgDir, chosen));
             profileStore.set('avatarBackgroundSvg', svg);
@@ -14400,7 +14400,16 @@ function setupIPC() {
   // page gets. Returned as a Buffer; the preload hands the renderer an
   // ArrayBuffer for FontFace.
   ipcMain.handle('emoji-font-bytes', (_event, setName) => {
-    try { return require('./emoji-assets.js').fontBytesFor(setName, __dirname); } catch { return null; }
+    // Base64, not bytes. The panel's `api.invoke` hands results through
+    // contextBridge, which turns binary data into a plain object: an
+    // ArrayBuffer arrived empty, a Uint8Array as one key per byte. FontFace
+    // rejected either, so every font set (twemoji, openmoji, noto) drew as the
+    // OS emoji in the panel, with no error. Strings cross intact. The page-world
+    // camera calls fontBytesFor directly and was never affected.
+    try {
+      const ab = require('./emoji-assets.js').fontBytesFor(setName, __dirname);
+      return ab ? Buffer.from(ab).toString('base64') : null;
+    } catch { return null; }
   });
 
   ipcMain.handle('emoji-dir-uri', (_event, dir, emoji) => {
